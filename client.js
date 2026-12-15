@@ -473,9 +473,11 @@ window.__ModuleLoader__.load({
       const [notice, setNotice] = React.useState('')
       const [failure, setFailure] = React.useState(null)
       const loadingRef = React.useRef(false)
+      const requestRef = React.useRef(0)
       const harnesses = ['antigravity', 'codex']
       const loadOptions = async () => {
         if (loadingRef.current) return
+        const request = ++requestRef.current
         loadingRef.current = true
         setLoading(true)
         setLoadFailed(false)
@@ -484,6 +486,7 @@ window.__ModuleLoader__.load({
           const response = await fetch('/antigravity-monitor/options' + query, { credentials: 'same-origin', cache: 'no-store' })
           if (!response.ok) throw new Error('HTTP ' + response.status)
           const data = await response.json()
+          if (request !== requestRef.current) return
           const fallbackPermission = normalizePermission(data && data.defaultPermission) || 'readonly'
           const next = {}
           for (const name of harnesses) {
@@ -496,16 +499,24 @@ window.__ModuleLoader__.load({
           setNotice('')
           setFailure(null)
         } catch (error) {
-          setLoadFailed(true)
+          if (request === requestRef.current) setLoadFailed(true)
         } finally {
-          loadingRef.current = false
-          setLoading(false)
+          if (request === requestRef.current) {
+            loadingRef.current = false
+            setLoading(false)
+          }
         }
       }
+      React.useEffect(() => {
+        if (!open) return
+        requestRef.current++
+        loadingRef.current = false
+        loadOptions()
+      }, [monitorSessionId])
       const toggle = () => {
         const next = !open
         setOpen(next)
-        if (next && !options && !loadingRef.current) loadOptions()
+        if (next && !loadingRef.current) loadOptions()
       }
       const changeModel = (harness) => (event) => {
         const nextModel = event.target.value

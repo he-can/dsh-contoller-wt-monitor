@@ -352,8 +352,10 @@ function defaultsFormHarness(fetchImpl) {
   assert.ok(start >= 0 && end > start, 'DefaultsForm source found')
   const h = (type, props, ...children) => ({ type, props: props || {}, children })
   let hookIndex = 0
+  let effectIndex = 0
   const stateValues = []
   const refs = []
+  const effects = []
   const React = {
     createElement: h,
     useState(initial) {
@@ -368,14 +370,29 @@ function defaultsFormHarness(fetchImpl) {
       if (!(index in refs)) refs[index] = { current: initial }
       return refs[index]
     },
-    useEffect() {},
+    useEffect(effect, deps) {
+      const index = effectIndex++
+      const previous = effects[index]
+      if (!previous || !deps || !previous.deps || deps.length !== previous.deps.length
+        || deps.some((value, position) => !Object.is(value, previous.deps[position]))) {
+        effects[index] = { deps, pending: effect }
+      }
+    },
   }
   const context = vm.createContext({ React, h, console, fetch: fetchImpl })
   vm.runInContext(source.slice(start, end) + '\n;globalThis.__DefaultsForm = DefaultsForm', context)
   const t = key => key
-  const render = () => {
+  const render = (monitorSessionId = 's1') => {
     hookIndex = 0
-    return context.__DefaultsForm({ monitorSessionId: 's1', t })
+    effectIndex = 0
+    const tree = context.__DefaultsForm({ monitorSessionId, t })
+    for (const entry of effects) {
+      if (!entry || !entry.pending) continue
+      const pending = entry.pending
+      entry.pending = null
+      pending()
+    }
+    return tree
   }
   const findAll = (node, predicate, found = []) => {
     if (!node || typeof node !== 'object') return found
@@ -500,6 +517,100 @@ test('DefaultsForm loads, validates and saves subagent settings and permissions'
   })
   tree = harness.render()
   assert.ok(harness.byClass(tree, 'agm-note').some(node => node.children.includes('defaults.saved')))
+})
+
+function defaultsPayload(overrides = {}) {
+  return {
+    defaultPermission: 'readonly',
+    harnesses: {
+      antigravity: {
+        source: 'live', defaultModel: 'm1', defaultEffort: 'low',
+        models: [{ id: 'm1', name: 'M1', efforts: [{ id: 'low' }, { id: 'high' }], defaultEffort: 'low' }],
+      },
+      codex: {
+        source: 'live', defaultModel: 'n1', defaultEffort: 'low',
+        models: [{ id: 'n1', name: 'N1', efforts: [{ id: 'low' }, { id: 'high' }], defaultEffort: 'low' }],
+      },
+    },
+    defaults: {
+      antigravity: { model: 'm1', effort: 'low', source: 'saved', permission: 'allow', allowSubagents: false, maxDepth: 0, maxConcurrent: 2 },
+      codex: { model: 'n1', effort: 'low', source: 'saved', permission: 'readonly', allowSubagents: true, maxDepth: 3, maxConcurrent: 6 },
+    },
+    ...overrides,
+  }
+}
+
+test('DefaultsForm refetches options when collapsed and expanded again', async () => {
+  const flush = async () => { await new Promise(resolve => setTimeout(resolve, 0)); await new Promise(resolve => setTimeout(resolve, 0)) }
+  let payload = defaultsPayload()
+  const calls = []
+  const fetchImpl = async (url) => {
+    calls.push(url)
+    return { ok: true, status: 200, json: async () => payload }
+  }
+  const harness = defaultsFormHarness(fetchImpl)
+  let tree = harness.render()
+  harness.byClass(tree, 'agm-defaults-toggle')[0].props.onClick()
+  await flush()
+  tree = harness.render()
+  assert.equal(calls.length, 1)
+  let selects = harness.findAll(tree, node => node.type === 'select'
+    && node.children.flat(Infinity).some(child => child && child.props && child.props.value === 'allow'))
+  assert.deepEqual(selects.map(node => node.props.value), ['allow', 'readonly'])
+
+  harness.byClass(tree, 'agm-defaults-toggle')[0].props.onClick()
+  tree = harness.render()
+  assert.equal(harness.findAll(tree, node => node.type === 'form').length, 0)
+
+  payload = defaultsPayload({
+    defaults: {
+      antigravity: { model: 'm1', effort: 'high', source: 'saved', permission: 'readonly', allowSubagents: true, maxDepth: 4, maxConcurrent: 7 },
+      codex: { model: 'n1', effort: 'low', source: 'saved', permission: 'allow', allowSubagents: true, maxDepth: 3, maxConcurrent: 6 },
+    },
+  })
+  harness.byClass(tree, 'agm-defaults-toggle')[0].props.onClick()
+  await flush()
+  tree = harness.render()
+  assert.equal(calls.length, 2)
+  assert.match(calls[1], /^\/antigravity-monitor\/options\?sessionId=s1$/)
+  selects = harness.findAll(tree, node => node.type === 'select'
+    && node.children.flat(Infinity).some(child => child && child.props && child.props.value === 'allow'))
+  assert.deepEqual(selects.map(node => node.props.value), ['readonly', 'allow'])
+  const numbers = harness.byClass(tree, 'agm-number')
+  assert.deepEqual(numbers.map(node => node.props.value), ['4', '7', '3', '6'])
+})
+
+test('DefaultsForm refetches options for the new session when session id changes while open', async () => {
+  const flush = async () => { await new Promise(resolve => setTimeout(resolve, 0)); await new Promise(resolve => setTimeout(resolve, 0)) }
+  let payload = defaultsPayload()
+  const calls = []
+  const fetchImpl = async (url) => {
+    calls.push(url)
+    return { ok: true, status: 200, json: async () => payload }
+  }
+  const harness = defaultsFormHarness(fetchImpl)
+  let tree = harness.render('s1')
+  harness.byClass(tree, 'agm-defaults-toggle')[0].props.onClick()
+  await flush()
+  tree = harness.render('s1')
+  assert.equal(calls.length, 1)
+
+  payload = defaultsPayload({
+    defaults: {
+      antigravity: { model: 'm1', effort: 'high', source: 'saved', permission: 'readonly', allowSubagents: true, maxDepth: 5, maxConcurrent: 8 },
+      codex: { model: 'n1', effort: 'low', source: 'saved', permission: 'readonly', allowSubagents: true, maxDepth: 3, maxConcurrent: 6 },
+    },
+  })
+  harness.render('s2')
+  await flush()
+  tree = harness.render('s2')
+  assert.equal(calls.length, 2)
+  assert.match(calls[1], /^\/antigravity-monitor\/options\?sessionId=s2$/)
+  const selects = harness.findAll(tree, node => node.type === 'select'
+    && node.children.flat(Infinity).some(child => child && child.props && child.props.value === 'allow'))
+  assert.deepEqual(selects.map(node => node.props.value), ['readonly', 'readonly'])
+  const numbers = harness.byClass(tree, 'agm-number')
+  assert.deepEqual(numbers.map(node => node.props.value), ['5', '8', '3', '6'])
 })
 
 test('DefaultsForm permission falls back to options defaultPermission then readonly', async () => {
