@@ -4,8 +4,14 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const h = React.createElement
     const NS = 'antigravityMonitor'
+    const TAB_KIND = 'antigravity-monitor'
+    const TAB_ID = '@local/antigravity-monitor/sidebar'
     const zh = {
       'section.title': '外部运行',
+      'tab.title': '外部运行',
+      'tab.description': '在右侧边栏标签页中监控本机的 Antigravity 与 Codex 运行',
+      'sidebar.open': '在侧边栏打开',
+      'sidebar.openHint': '在右侧边栏以标签页打开「外部运行」',
       'meta.updated': '更新于 {time}',
       'meta.count': '{count} 个运行',
       'meta.polling': '轮询 #{count}',
@@ -86,6 +92,10 @@ window.__ModuleLoader__.load({
     }
     const en = {
       'section.title': 'External runs',
+      'tab.title': 'External runs',
+      'tab.description': 'Monitor local Antigravity and Codex runs in a right sidebar tab',
+      'sidebar.open': 'Open in sidebar',
+      'sidebar.openHint': 'Open External runs as a right sidebar tab',
       'meta.updated': 'Updated {time}',
       'meta.count': '{count} runs',
       'meta.polling': 'Poll #{count}',
@@ -223,6 +233,11 @@ window.__ModuleLoader__.load({
 .agm-launch-submit:disabled { opacity: 0.5; cursor: default; }
 .agm-launch-submit:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
 .agm-link-button { padding: 0; border: 0; background: transparent; color: var(--dsw-alias-brand-primary); font: inherit; cursor: pointer; text-decoration: underline; }
+.agm-section-actions { display: flex; justify-content: flex-end; }
+.agm-sidebar-open { padding: 2px 8px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 6px; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 11px; cursor: pointer; }
+.agm-sidebar-open:hover { color: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-border-l3); }
+.agm-sidebar-open:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.agm-section[data-agm-surface='sidebar'] { height: 100%; min-height: 0; box-sizing: border-box; overflow-y: auto; overflow-x: hidden; padding: 12px 14px 18px; gap: 10px; }
 `
     const LAUNCH_ERROR_CODES = [
       'invalidBody', 'invalidSession', 'invalidHarness', 'invalidModel', 'invalidEffort',
@@ -552,7 +567,7 @@ window.__ModuleLoader__.load({
         ]),
       ])
     }
-    function MonitorSection({ monitorSessionId, t }) {
+    function MonitorSection({ monitorSessionId, t, surface, openInSidebar, canOpenInSidebar }) {
       const [snapshot, setSnapshot] = React.useState(null)
       const [failure, setFailure] = React.useState('')
       React.useEffect(() => {
@@ -595,8 +610,18 @@ window.__ModuleLoader__.load({
         else sessionNote = t('meta.sessionMatched', { matched: session.matchedCount })
       }
       const runs = snapshot && Array.isArray(snapshot.runs) ? snapshot.runs : []
-      return h('div', { className: 'agm-section', 'data-agm-section': '' }, [
+      const canOpenSidebar = typeof canOpenInSidebar === 'function' ? canOpenInSidebar() : Boolean(openInSidebar)
+      return h('div', { className: 'agm-section', 'data-agm-section': '', 'data-agm-surface': surface || 'panel' }, [
         h('style', { key: 'style' }, CSS),
+        canOpenSidebar ? h('div', { className: 'agm-section-actions', key: 'open-sidebar' }, [
+          h('button', {
+            key: 'button',
+            type: 'button',
+            className: 'agm-sidebar-open',
+            title: t('sidebar.openHint'),
+            onClick: () => { if (typeof openInSidebar === 'function') openInSidebar() },
+          }, t('sidebar.open')),
+        ]) : null,
         header.length ? h('div', { className: 'agm-meta', key: 'meta' }, header) : null,
         h(LaunchForm, { key: 'launch', monitorSessionId, t }),
         sessionNote ? h('div', { className: 'agm-note', key: 'session' }, sessionNote) : null,
@@ -613,18 +638,64 @@ window.__ModuleLoader__.load({
           : null,
       ])
     }
+    function MonitorSidebarTab({ monitorSessionId, t }) {
+      return h(MonitorSection, { monitorSessionId, t, surface: 'sidebar' })
+    }
     return {
       inject: ['slots', 'locale'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'antigravity-monitor: dictionaries')
         const t = ctx.locale.bind(NS)
+        let tabRegistered = false
+        let openSidebar = null
+        ctx.inject(['sidebarRightTabs'], (sidebarCtx) => {
+          sidebarCtx.effect(() => {
+            tabRegistered = true
+            const dispose = sidebarCtx.sidebarRightTabs.register({
+              id: TAB_ID,
+              kind: TAB_KIND,
+              title: () => t('tab.title'),
+              guide: [{
+                id: 'runs',
+                order: 40,
+                title: () => t('tab.title'),
+                description: () => t('tab.description'),
+              }],
+            })
+            return () => { tabRegistered = false; dispose() }
+          }, 'antigravity-monitor: sidebar tab type')
+          sidebarCtx.effect(() => sidebarCtx.slots.inject('sidebar.right.pane.tab', () => sidebarCtx.slots.register({
+            name: 'sidebar.right.pane.tab',
+            key: TAB_ID,
+            locale: NS,
+            inject: (sessionId) => ({ monitorSessionId: sessionId }),
+          }, MonitorSidebarTab)), 'antigravity-monitor: sidebar tab body')
+        })
+        ctx.inject(['sidebarRight'], (navCtx) => {
+          navCtx.effect(() => {
+            const open = () => {
+              if (!tabRegistered) return
+              try {
+                navCtx.sidebarRight.openTab(TAB_KIND)
+              } catch (error) {
+                console.warn('[antigravity-monitor] openTab failed', error)
+              }
+            }
+            openSidebar = open
+            return () => { if (openSidebar === open) openSidebar = null }
+          }, 'antigravity-monitor: sidebar navigation')
+        })
         ctx.slots.inject('conversation.session.panel.section', () => ctx.slots.register({
           name: 'conversation.session.panel.section',
           id: 'external-runs',
           order: 500,
           label: () => t('section.title'),
           locale: NS,
-          inject: (sessionId) => ({ monitorSessionId: sessionId }),
+          inject: (sessionId) => ({
+            monitorSessionId: sessionId,
+            openInSidebar: () => { if (openSidebar) openSidebar() },
+            canOpenInSidebar: () => Boolean(openSidebar && tabRegistered),
+          }),
         }, MonitorSection))
       },
     }

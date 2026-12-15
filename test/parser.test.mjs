@@ -152,7 +152,7 @@ test('Monitor polls incrementally, matches current-session prompts, and handles 
       zlib.zstdCompressSync(Buffer.from(sessionEvents)),
     )
 
-    const monitor = new Monitor({ pollIntervalMs: 1000, lookbackHours: 24, maxRuns: 30, staleAfterMs: 3600000 }, { home: temp })
+    const monitor = new Monitor({ pollIntervalMs: 1000, lookbackHours: 24, maxRuns: 30, staleAfterMs: 3600000 }, { home: temp, now: () => Date.parse('2026-12-15T02:56:10Z') })
     monitor.poll()
     const snapshot = monitor.snapshot('session123')
     assert.equal(snapshot.runs.length, 2)

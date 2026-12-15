@@ -1,0 +1,200 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import vm from 'node:vm'
+
+const source = fs.readFileSync(path.join(import.meta.dirname, '..', 'client.js'), 'utf8')
+
+function loadPlugin() {
+  let definition
+  vm.runInNewContext(source, {
+    window: { __ModuleLoader__: { load(value) { definition = value } } },
+    console,
+  })
+  assert.ok(definition, 'client module registered itself')
+  assert.equal(definition.id, '@local/antigravity-monitor')
+  const React = {
+    createElement(type, props, ...children) { return { type, props, children } },
+    useState() { throw new Error('unexpected hook call in registration test') },
+    useEffect() { throw new Error('unexpected hook call in registration test') },
+    useRef() { throw new Error('unexpected hook call in registration test') },
+  }
+  const plugin = definition.factory((name) => {
+    assert.equal(name, 'react')
+    return React
+  })
+  return { plugin }
+}
+
+function createHarness({ sidebarRightTabs = true, sidebarRight = true } = {}) {
+  let language = 'zh'
+  const dictionaries = new Map()
+  const tabTypes = []
+  const slotEntries = []
+  const openTabs = []
+  const disposers = []
+  const remove = (list, item) => {
+    const index = list.indexOf(item)
+    if (index >= 0) list.splice(index, 1)
+  }
+  const locale = {
+    register(ns, tables) {
+      dictionaries.set(ns, tables)
+      return () => { if (dictionaries.get(ns) === tables) dictionaries.delete(ns) }
+    },
+    bind(ns) {
+      return (key, params = {}) => {
+        const tables = dictionaries.get(ns)
+        const table = tables ? tables[language] : undefined
+        let text = table && key in table ? table[key] : key
+        for (const [name, value] of Object.entries(params)) text = text.split('{' + name + '}').join(String(value))
+        return text
+      }
+    },
+  }
+  const slots = {
+    inject(key, callback) {
+      const dispose = callback()
+      if (typeof dispose === 'function') disposers.push(dispose)
+      return dispose
+    },
+    register(options, component) {
+      const entry = { name: options.name, options, component }
+      slotEntries.push(entry)
+      return () => { remove(slotEntries, entry) }
+    },
+  }
+  const services = { locale, slots }
+  if (sidebarRight) {
+    services.sidebarRight = {
+      openTab(kind, options) { openTabs.push({ kind, options }) },
+    }
+  }
+  if (sidebarRightTabs) {
+    services.sidebarRightTabs = {
+      register(definition) {
+        tabTypes.push(definition)
+        return () => { remove(tabTypes, definition) }
+      },
+    }
+  }
+  function makeContext(available) {
+    return {
+      ...available,
+      effect(callback) {
+        const dispose = callback()
+        if (typeof dispose === 'function') disposers.push(dispose)
+        return dispose
+      },
+      inject(names, callback) {
+        if (!names.every(name => services[name] !== undefined)) return
+        const extra = {}
+        for (const name of names) extra[name] = services[name]
+        callback(makeContext({ ...available, ...extra }))
+      },
+    }
+  }
+  return {
+    ctx: makeContext({ locale, slots }),
+    tabTypes,
+    slotEntries,
+    openTabs,
+    setLanguage(next) { language = next },
+    dispose() {
+      while (disposers.length) disposers.pop()()
+    },
+  }
+}
+
+function findSlot(harness, name) {
+  const entry = harness.slotEntries.find(item => item.name === name)
+  assert.ok(entry, `slot ${name} registered`)
+  return entry
+}
+
+test('client registers the right-sidebar tab, guide entry and section opener', () => {
+  const { plugin } = loadPlugin()
+  const harness = createHarness()
+  plugin.apply(harness.ctx)
+  const section = findSlot(harness, 'conversation.session.panel.section')
+  assert.equal(section.options.id, 'external-runs')
+  const sectionFace = section.options.inject('session-1')
+  assert.equal(sectionFace.monitorSessionId, 'session-1')
+  assert.equal(sectionFace.canOpenInSidebar(), true)
+  sectionFace.openInSidebar()
+  assert.deepEqual(harness.openTabs, [{ kind: 'antigravity-monitor', options: undefined }])
+  assert.equal(harness.tabTypes.length, 1)
+  const tab = harness.tabTypes[0]
+  assert.equal(tab.kind, 'antigravity-monitor')
+  assert.equal(tab.id, '@local/antigravity-monitor/sidebar')
+  assert.equal(tab.title('ignored'), '外部运行')
+  assert.equal(tab.guide.length, 1)
+  const guide = tab.guide[0]
+  assert.equal(guide.id, 'runs')
+  assert.equal(guide.order, 40)
+  assert.equal(guide.title(), '外部运行')
+  assert.match(guide.description(), /Antigravity/)
+  const body = findSlot(harness, 'sidebar.right.pane.tab')
+  assert.equal(body.options.key, tab.id)
+  assert.equal(body.options.locale, 'antigravityMonitor')
+  assert.equal(body.options.inject('session-2').monitorSessionId, 'session-2')
+  const rendered = body.component({ monitorSessionId: 'session-2', t: key => key })
+  assert.equal(rendered.type, section.component)
+  assert.equal(rendered.props.monitorSessionId, 'session-2')
+  assert.equal(rendered.props.surface, 'sidebar')
+  harness.setLanguage('en')
+  assert.equal(tab.title('ignored'), 'External runs')
+  assert.equal(guide.title(), 'External runs')
+  assert.match(guide.description(), /sidebar/i)
+  harness.setLanguage('zh')
+  assert.equal(section.options.label(), '外部运行')
+})
+
+test('client keeps the session-panel section working without sidebar services', () => {
+  const { plugin } = loadPlugin()
+  const harness = createHarness({ sidebarRightTabs: false, sidebarRight: false })
+  assert.doesNotThrow(() => plugin.apply(harness.ctx))
+  assert.equal(harness.tabTypes.length, 0)
+  assert.equal(harness.slotEntries.filter(entry => entry.name === 'sidebar.right.pane.tab').length, 0)
+  const section = findSlot(harness, 'conversation.session.panel.section')
+  const face = section.options.inject('s')
+  assert.equal(face.monitorSessionId, 's')
+  assert.equal(face.canOpenInSidebar(), false)
+  assert.doesNotThrow(() => face.openInSidebar())
+  assert.deepEqual(harness.openTabs, [])
+})
+
+test('client treats sidebarRightTabs and sidebarRight as independent optional services', () => {
+  const { plugin } = loadPlugin()
+  const tabsOnly = createHarness({ sidebarRight: false })
+  plugin.apply(tabsOnly.ctx)
+  assert.equal(tabsOnly.tabTypes.length, 1)
+  assert.equal(tabsOnly.slotEntries.filter(entry => entry.name === 'sidebar.right.pane.tab').length, 1)
+  const tabsFace = findSlot(tabsOnly, 'conversation.session.panel.section').options.inject('s')
+  assert.equal(tabsFace.canOpenInSidebar(), false)
+  tabsFace.openInSidebar()
+  assert.deepEqual(tabsOnly.openTabs, [])
+  const navOnly = createHarness({ sidebarRightTabs: false })
+  plugin.apply(navOnly.ctx)
+  assert.equal(navOnly.tabTypes.length, 0)
+  const navFace = findSlot(navOnly, 'conversation.session.panel.section').options.inject('s')
+  assert.equal(navFace.canOpenInSidebar(), false)
+  navFace.openInSidebar()
+  assert.deepEqual(navOnly.openTabs, [])
+})
+
+test('client unload removes sidebar registrations and disables the section opener', () => {
+  const { plugin } = loadPlugin()
+  const harness = createHarness()
+  plugin.apply(harness.ctx)
+  const section = findSlot(harness, 'conversation.session.panel.section')
+  const face = section.options.inject('s')
+  assert.equal(face.canOpenInSidebar(), true)
+  harness.dispose()
+  assert.equal(harness.tabTypes.length, 0)
+  assert.equal(harness.slotEntries.filter(entry => entry.name === 'sidebar.right.pane.tab').length, 0)
+  assert.equal(face.canOpenInSidebar(), false)
+  face.openInSidebar()
+  assert.deepEqual(harness.openTabs, [])
+})

@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Session panel that monitors Antigravity and Codex runs from local logs and launches external agent tasks with a selected model, reasoning effort and permission",
+  "description": "Session panel and right sidebar tab that monitor Antigravity and Codex runs from local logs and launch external agent tasks with a selected model, reasoning effort and permission",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -16,7 +16,7 @@
     "client": {
       "platform": "web",
       "immediately": true,
-      "inject": ["@deepseek-ai/dsh-client-locale", "@deepseek-ai/dsh-client-ui-session-panel"]
+      "inject": ["@deepseek-ai/dsh-client-locale", "@deepseek-ai/dsh-client-ui-session-panel", "@deepseek-ai/dsh-client-ui-sidebar-right"]
     }
   }
 }
