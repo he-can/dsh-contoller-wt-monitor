@@ -46,7 +46,7 @@ window.__ModuleLoader__.load({
       'untitled': '（无标题）',
       'step.tokenLine': '输入 {input} · 缓存 {cache} · 输出 {output}',
       'defaults.title': '默认模型',
-      'defaults.hint': 'AI 调用 run_external_agent 时默认使用这里的模型与思考强度；对话中也可以让 AI 指定其他模型。',
+      'defaults.hint': 'AI 调用 run_external_agent 时默认使用这里的模型、思考强度与子代理限制；对话中也可以让 AI 指定其他模型。',
       'defaults.model': '默认模型',
       'defaults.effort': '默认思考强度',
       'defaults.save': '保存',
@@ -61,6 +61,9 @@ window.__ModuleLoader__.load({
       'defaults.error.invalidHarness': '外部 agent 无效。',
       'defaults.error.invalidModel': '模型无效，请重新选择。',
       'defaults.error.invalidEffort': '思考强度无效，请重新选择。',
+      'defaults.error.invalidAllowSubagents': '「允许执行子代理」的取值无效。',
+      'defaults.error.invalidMaxDepth': '嵌套层数上限必须是 0–8 的整数。',
+      'defaults.error.invalidMaxConcurrent': '同时运行的子代理上限必须是 1–16 的整数。',
       'defaults.error.invalidJson': '请求格式无效。',
       'defaults.error.bodyTooLarge': '请求过大。',
       'defaults.error.forbidden': '没有权限。',
@@ -68,6 +71,11 @@ window.__ModuleLoader__.load({
       'defaults.error.unavailable': '插件正在关闭，请稍后重试。',
       'defaults.error.network': '网络错误。',
       'defaults.error.generic': '保存失败（HTTP {status}）。',
+      'defaults.subagents.allow': '允许执行子代理',
+      'defaults.subagents.maxDepth': '嵌套层数上限（0–8）',
+      'defaults.subagents.maxConcurrent': '同时运行上限（1–16）',
+      'defaults.subagents.antigravityNote': 'Antigravity 通过指令约束（软限制），不是硬性拦截。0 层 = 不能再启动子代理；1 层 = 子代理不能再启动子代理。',
+      'defaults.subagents.codexNote': 'Codex 通过启动配置硬性限制（agents.max_depth / max_concurrent_threads_per_session）。0 层 = 不能再启动子代理。',
       'run.model': '模型 {model}',
       'run.effort': '思考强度 {effort}',
       'run.modelEffort': '模型 {model} · 思考强度 {effort}',
@@ -120,7 +128,7 @@ window.__ModuleLoader__.load({
       'untitled': '(untitled)',
       'step.tokenLine': 'in {input} · cache {cache} · out {output}',
       'defaults.title': 'Default models',
-      'defaults.hint': 'These models and reasoning efforts are used by default when the AI calls run_external_agent. The AI can also be asked to use another model.',
+      'defaults.hint': 'These models, reasoning efforts and subagent limits are used by default when the AI calls run_external_agent. The AI can also be asked to use another model.',
       'defaults.model': 'Default model',
       'defaults.effort': 'Default reasoning effort',
       'defaults.save': 'Save',
@@ -135,6 +143,9 @@ window.__ModuleLoader__.load({
       'defaults.error.invalidHarness': 'Invalid external agent.',
       'defaults.error.invalidModel': 'Invalid model. Choose another.',
       'defaults.error.invalidEffort': 'Invalid effort. Choose another.',
+      'defaults.error.invalidAllowSubagents': 'Invalid allow-subagents value.',
+      'defaults.error.invalidMaxDepth': 'Subagent nesting depth must be an integer from 0 to 8.',
+      'defaults.error.invalidMaxConcurrent': 'Concurrent subagent limit must be an integer from 1 to 16.',
       'defaults.error.invalidJson': 'Malformed request.',
       'defaults.error.bodyTooLarge': 'Request is too large.',
       'defaults.error.forbidden': 'Permission denied.',
@@ -142,6 +153,11 @@ window.__ModuleLoader__.load({
       'defaults.error.unavailable': 'The plugin is unloading. Try again shortly.',
       'defaults.error.network': 'Network error.',
       'defaults.error.generic': 'Could not save (HTTP {status}).',
+      'defaults.subagents.allow': 'Allow subagents',
+      'defaults.subagents.maxDepth': 'Max nesting depth (0–8)',
+      'defaults.subagents.maxConcurrent': 'Max concurrent subagents (1–16)',
+      'defaults.subagents.antigravityNote': 'Antigravity enforces this through prompt instructions (advisory, not a hard block). Depth 0 = no subagents; depth 1 = subagents cannot start further subagents.',
+      'defaults.subagents.codexNote': 'Codex enforces this with launch config (agents.max_depth / max_concurrent_threads_per_session). Depth 0 = no subagents.',
       'run.model': 'Model {model}',
       'run.effort': 'Effort {effort}',
       'run.modelEffort': 'Model {model} · Effort {effort}',
@@ -209,6 +225,9 @@ window.__ModuleLoader__.load({
 .agm-defaults-row { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .agm-defaults-harness { color: var(--dsw-alias-label-primary); font-weight: 600; }
 .agm-defaults-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.agm-subagent { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding-top: 6px; border-top: 1px dashed var(--dsw-alias-border-l1); }
+.agm-checkbox { display: flex; align-items: center; gap: 6px; color: var(--dsw-alias-label-secondary); cursor: pointer; }
+.agm-checkbox input { margin: 0; accent-color: var(--dsw-alias-brand-primary); }
 .agm-defaults-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .agm-defaults-save { padding: 4px 12px; border: 1px solid var(--dsw-alias-brand-primary); border-radius: 6px; background: transparent; color: var(--dsw-alias-brand-primary); font: inherit; font-weight: 600; cursor: pointer; }
 .agm-defaults-save:disabled { opacity: 0.5; cursor: default; }
@@ -216,6 +235,9 @@ window.__ModuleLoader__.load({
 .agm-field { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .agm-field-label { color: var(--dsw-alias-label-tertiary); font-size: 11px; }
 .agm-select { width: 100%; box-sizing: border-box; padding: 4px 6px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 6px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font: inherit; }
+.agm-number { width: 100%; box-sizing: border-box; padding: 4px 6px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 6px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font: inherit; }
+.agm-number:disabled { opacity: 0.5; cursor: default; }
+.agm-number:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
 .agm-link-button { padding: 0; border: 0; background: transparent; color: var(--dsw-alias-brand-primary); font: inherit; cursor: pointer; text-decoration: underline; }
 .agm-section-actions { display: flex; justify-content: flex-end; }
 .agm-sidebar-open { padding: 2px 8px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 6px; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 11px; cursor: pointer; }
@@ -225,9 +247,13 @@ window.__ModuleLoader__.load({
 `
     const DEFAULTS_ERROR_CODES = [
       'invalidBody', 'invalidDefaults', 'invalidHarness', 'invalidModel', 'invalidEffort',
+      'invalidAllowSubagents', 'invalidMaxDepth', 'invalidMaxConcurrent',
       'invalidJson', 'bodyTooLarge', 'forbidden', 'saveFailed', 'unavailable', 'network',
     ]
     const RUN_ERROR_CODES = ['spawn', 'protocol', 'timeout', 'stopped', 'turnFailed', 'options', 'cancelled', 'unknown']
+    const SUBAGENT_FALLBACK = { allowSubagents: true, maxDepth: 1, maxConcurrent: 4 }
+    const SUBAGENT_DEPTH_RANGE = [0, 8]
+    const SUBAGENT_CONCURRENT_RANGE = [1, 16]
     function pad(value) { return String(value).padStart(2, '0') }
     function clock(ms, withDate) {
       if (!ms) return ''
@@ -275,12 +301,27 @@ window.__ModuleLoader__.load({
       return { model: chosen.id, effort }
     }
     function pickSavedSelection(harnessOptions, saved) {
-      if (!saved || !saved.model) return pickSelection(harnessOptions, '', '')
+      const subagents = subagentState(saved)
+      if (!saved || !saved.model) return { ...pickSelection(harnessOptions, '', ''), ...subagents }
       const models = harnessOptions && Array.isArray(harnessOptions.models) ? harnessOptions.models : []
       if (models.some(model => model.id === saved.model)) {
-        return pickSelection(harnessOptions, saved.model, saved.effort)
+        return { ...pickSelection(harnessOptions, saved.model, saved.effort), ...subagents }
       }
-      return { model: saved.model, effort: saved.effort || '' }
+      return { model: saved.model, effort: saved.effort || '', ...subagents }
+    }
+    function subagentState(source) {
+      const value = source && typeof source === 'object' ? source : {}
+      return {
+        allowSubagents: typeof value.allowSubagents === 'boolean' ? value.allowSubagents : SUBAGENT_FALLBACK.allowSubagents,
+        maxDepth: String(Number.isInteger(value.maxDepth) ? value.maxDepth : SUBAGENT_FALLBACK.maxDepth),
+        maxConcurrent: String(Number.isInteger(value.maxConcurrent) ? value.maxConcurrent : SUBAGENT_FALLBACK.maxConcurrent),
+      }
+    }
+    function parseSubagentNumber(raw, range) {
+      const text = String(raw === null || raw === undefined ? '' : raw).trim()
+      if (!/^\d+$/.test(text)) return null
+      const value = Number(text)
+      return Number.isInteger(value) && value >= range[0] && value <= range[1] ? value : null
     }
     function defaultsErrorText(t, failure) {
       if (!failure) return ''
@@ -408,8 +449,8 @@ window.__ModuleLoader__.load({
       const [open, setOpen] = React.useState(false)
       const [options, setOptions] = React.useState(null)
       const [rows, setRows] = React.useState({
-        antigravity: { model: '', effort: '' },
-        codex: { model: '', effort: '' },
+        antigravity: { model: '', effort: '', ...subagentState(null) },
+        codex: { model: '', effort: '', ...subagentState(null) },
       })
       const [loading, setLoading] = React.useState(false)
       const [loadFailed, setLoadFailed] = React.useState(false)
@@ -463,15 +504,59 @@ window.__ModuleLoader__.load({
         setNotice('')
         setFailure(null)
       }
+      const changeSubagentToggle = (harness) => (event) => {
+        setRows({ ...rows, [harness]: { ...(rows[harness] || {}), allowSubagents: Boolean(event.target.checked) } })
+        setNotice('')
+        setFailure(null)
+      }
+      const changeSubagentNumber = (harness, field) => (event) => {
+        setRows({ ...rows, [harness]: { ...(rows[harness] || {}), [field]: event.target.value } })
+        setNotice('')
+        setFailure(null)
+      }
+      const blurSubagentNumber = (harness, field) => () => {
+        const row = rows[harness] || {}
+        const parsed = parseSubagentNumber(row[field], field === 'maxDepth' ? SUBAGENT_DEPTH_RANGE : SUBAGENT_CONCURRENT_RANGE)
+        const code = field === 'maxDepth' ? 'invalidMaxDepth' : 'invalidMaxConcurrent'
+        if (parsed === null) {
+          setNotice('')
+          setFailure({ code, status: 0 })
+          return
+        }
+        setRows({ ...rows, [harness]: { ...row, [field]: String(parsed) } })
+        if (failure && failure.code === code) setFailure(null)
+      }
       const submit = async (event) => {
         event.preventDefault()
         if (saving) return
         const harnessesToSave = {}
+        let problem = null
         for (const name of harnesses) {
           const selection = rows[name]
           if (selection && selection.model) {
-            harnessesToSave[name] = { model: selection.model, effort: selection.effort || '' }
+            const maxDepth = parseSubagentNumber(selection.maxDepth, SUBAGENT_DEPTH_RANGE)
+            if (maxDepth === null) {
+              problem = { code: 'invalidMaxDepth', status: 0 }
+              break
+            }
+            const maxConcurrent = parseSubagentNumber(selection.maxConcurrent, SUBAGENT_CONCURRENT_RANGE)
+            if (maxConcurrent === null) {
+              problem = { code: 'invalidMaxConcurrent', status: 0 }
+              break
+            }
+            harnessesToSave[name] = {
+              model: selection.model,
+              effort: selection.effort || '',
+              allowSubagents: selection.allowSubagents !== false,
+              maxDepth,
+              maxConcurrent,
+            }
           }
+        }
+        if (problem) {
+          setNotice('')
+          setFailure(problem)
+          return
         }
         if (!Object.keys(harnessesToSave).length) return
         setSaving(true)
@@ -518,7 +603,7 @@ window.__ModuleLoader__.load({
         for (const name of harnesses) {
           const harnessOptions = harnessOf(options, name)
           const models = harnessOptions && Array.isArray(harnessOptions.models) ? harnessOptions.models : []
-          const selection = rows[name] || { model: '', effort: '' }
+          const selection = rows[name] || { model: '', effort: '', ...subagentState(null) }
           const chosen = models.find(item => item.id === selection.model) || null
           const efforts = chosen && Array.isArray(chosen.efforts) ? chosen.efforts : []
           const modelItems = models.map(item => h('option', { key: item.id, value: item.id }, item.name || item.id))
@@ -550,6 +635,48 @@ window.__ModuleLoader__.load({
                   disabled: busy || !efforts.length,
                 }, effortItems),
               ]),
+            ]),
+            h('div', { className: 'agm-subagent', key: 'subagent' }, [
+              h('label', { className: 'agm-checkbox', key: 'allow' }, [
+                h('input', {
+                  type: 'checkbox',
+                  checked: selection.allowSubagents !== false,
+                  onChange: changeSubagentToggle(name),
+                  disabled: busy,
+                }),
+                h('span', null, t('defaults.subagents.allow')),
+              ]),
+              h('div', { className: 'agm-defaults-grid', key: 'limits' }, [
+                h('label', { className: 'agm-field', key: 'depth' }, [
+                  h('span', { className: 'agm-field-label' }, t('defaults.subagents.maxDepth')),
+                  h('input', {
+                    type: 'number',
+                    className: 'agm-number',
+                    min: SUBAGENT_DEPTH_RANGE[0],
+                    max: SUBAGENT_DEPTH_RANGE[1],
+                    step: 1,
+                    value: selection.maxDepth === undefined ? '' : selection.maxDepth,
+                    onChange: changeSubagentNumber(name, 'maxDepth'),
+                    onBlur: blurSubagentNumber(name, 'maxDepth'),
+                    disabled: busy || selection.allowSubagents === false,
+                  }),
+                ]),
+                h('label', { className: 'agm-field', key: 'concurrent' }, [
+                  h('span', { className: 'agm-field-label' }, t('defaults.subagents.maxConcurrent')),
+                  h('input', {
+                    type: 'number',
+                    className: 'agm-number',
+                    min: SUBAGENT_CONCURRENT_RANGE[0],
+                    max: SUBAGENT_CONCURRENT_RANGE[1],
+                    step: 1,
+                    value: selection.maxConcurrent === undefined ? '' : selection.maxConcurrent,
+                    onChange: changeSubagentNumber(name, 'maxConcurrent'),
+                    onBlur: blurSubagentNumber(name, 'maxConcurrent'),
+                    disabled: busy || selection.allowSubagents === false,
+                  }),
+                ]),
+              ]),
+              h('div', { className: 'agm-note', key: 'note' }, t(name === 'antigravity' ? 'defaults.subagents.antigravityNote' : 'defaults.subagents.codexNote')),
             ]),
           ]))
         }

@@ -1,8 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { EventEmitter } from 'node:events'
 import { apply, STATE_PATH, OPTIONS_PATH, DEFAULTS_PATH } from '../index.js'
 
-function createHost({ withTools = true } = {}) {
+function createHost({ withTools = true, config = {} } = {}) {
   const routes = []
   const disposers = []
   const registered = []
@@ -55,6 +58,7 @@ function createHost({ withTools = true } = {}) {
     probeTimeoutMs: 15000,
     launchTimeoutMs: 1800000,
     defaultPermission: 'readonly',
+    ...config,
   })
   return {
     routes,
@@ -91,5 +95,95 @@ test('Host keeps monitoring and settings routes when the optional tools service 
     assert.equal(host.registered.length, 0)
   } finally {
     host.dispose()
+  }
+})
+
+function callRoute(route, { method, url, body, peer = { principal: { kind: 'owner' } } }) {
+  return new Promise((resolve) => {
+    const req = new EventEmitter()
+    req.method = method
+    req.url = url
+    const res = {
+      statusCode: 200,
+      headers: {},
+      setHeader(key, value) { res.headers[key] = value },
+      end(payload) {
+        resolve({ status: res.statusCode, body: payload ? JSON.parse(payload) : null })
+      },
+    }
+    route.handler(req, res, peer)
+    if (body !== undefined) req.emit('data', Buffer.from(JSON.stringify(body)))
+    if (method === 'POST') req.emit('end')
+  })
+}
+
+test('Options and defaults routes expose and persist subagent settings', async () => {
+  const temp = fs.mkdtempSync(path.join(import.meta.dirname, '.tmp-index-'))
+  const previousHome = process.env.DSH_HOME
+  let host
+  try {
+    process.env.DSH_HOME = temp
+    host = createHost({ config: {
+      agyCommand: '__missing_agy_for_test__',
+      codexCommand: '__missing_codex_for_test__',
+    } })
+    process.env.DSH_HOME = previousHome
+    const optionsRoute = host.routes.find(route => route.path === OPTIONS_PATH)
+    const defaultsRoute = host.routes.find(route => route.path === DEFAULTS_PATH)
+
+    const options = await callRoute(optionsRoute, { method: 'GET', url: OPTIONS_PATH })
+    assert.equal(options.status, 200)
+    assert.deepEqual(options.body.defaults.antigravity, {
+      model: 'gemini-4-neon', effort: 'high', source: 'probe',
+      allowSubagents: true, maxDepth: 1, maxConcurrent: 4,
+    })
+    assert.equal(options.body.defaults.codex.allowSubagents, true)
+    assert.equal(options.body.defaults.codex.maxDepth, 1)
+    assert.equal(options.body.defaults.codex.maxConcurrent, 4)
+
+    const invalid = await callRoute(defaultsRoute, {
+      method: 'POST',
+      url: DEFAULTS_PATH,
+      body: { harnesses: { antigravity: {
+        model: 'gemini-4-neon', effort: 'high', allowSubagents: true, maxDepth: 9, maxConcurrent: 4,
+      } } },
+    })
+    assert.equal(invalid.status, 400)
+    assert.equal(invalid.body.error, 'invalidMaxDepth')
+    assert.equal(invalid.body.harness, 'antigravity')
+    assert.match(invalid.body.message, /maxDepth must be an integer between 0 and 8/)
+
+    const saved = await callRoute(defaultsRoute, {
+      method: 'POST',
+      url: DEFAULTS_PATH,
+      body: { harnesses: { antigravity: {
+        model: 'gemini-4-neon', effort: 'high', allowSubagents: false, maxDepth: 0, maxConcurrent: 2,
+      } } },
+    })
+    assert.equal(saved.status, 200)
+    assert.equal(saved.body.defaults.antigravity.allowSubagents, false)
+    assert.equal(saved.body.defaults.antigravity.maxDepth, 0)
+    assert.equal(saved.body.defaults.antigravity.maxConcurrent, 2)
+    const file = path.join(temp, 'subagent-monitor', 'defaults.json')
+    const stored = JSON.parse(fs.readFileSync(file, 'utf8'))
+    assert.equal(stored.harnesses.antigravity.allowSubagents, false)
+    assert.equal(stored.harnesses.antigravity.maxDepth, 0)
+    assert.equal(stored.harnesses.antigravity.maxConcurrent, 2)
+
+    const reloaded = await callRoute(optionsRoute, { method: 'GET', url: OPTIONS_PATH })
+    assert.equal(reloaded.status, 200)
+    assert.equal(reloaded.body.defaults.antigravity.allowSubagents, false)
+    assert.equal(reloaded.body.defaults.antigravity.maxDepth, 0)
+    assert.equal(reloaded.body.defaults.antigravity.maxConcurrent, 2)
+
+    const forbidden = await callRoute(optionsRoute, {
+      method: 'GET', url: OPTIONS_PATH, peer: { principal: { kind: 'guest' } },
+    })
+    assert.equal(forbidden.status, 403)
+  } finally {
+    if (previousHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previousHome
+    host?.dispose()
+    fs.rmSync(temp, { recursive: true, force: true })
   }
 })

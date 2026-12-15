@@ -82,10 +82,11 @@ function methodNotAllowed(res, allow) {
 export function apply(ctx, config = {}) {
   const normalizedConfig = normalizeConfig(config)
   const monitor = new Monitor(normalizedConfig)
-  const launcher = new Launcher({ monitor, config: normalizedConfig, logger: ctx.logger })
+  let launcher
   const defaultsStore = new DefaultsStore(defaultsFilePath(), {
-    diag: (message) => launcher.diag(message),
+    diag: (message) => launcher?.diag(message),
   })
+  launcher = new Launcher({ monitor, config: normalizedConfig, logger: ctx.logger, defaultsStore })
   ctx.effect(() => {
     monitor.start()
     return () => monitor.stop()
@@ -162,6 +163,7 @@ export function apply(ctx, config = {}) {
         sendJson(res, 400, {
           error: parsed.error,
           ...(parsed.harness ? { harness: parsed.harness } : {}),
+          ...(parsed.message ? { message: parsed.message } : {}),
         })
         return
       }

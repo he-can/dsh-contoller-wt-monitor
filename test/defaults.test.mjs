@@ -4,10 +4,11 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {
   defaultsFilePath, normalizeSavedDefaults, readDefaults, writeDefaults, DefaultsStore,
-  resolveDefaults, validateDefaultsInput, validateSelections, mergeDefaults,
+  resolveDefaults, validateDefaultsInput, validateSelections, mergeDefaults, normalizeSubagentSettings,
 } from '../lib/defaults.js'
 
 const tempDir = () => fs.mkdtempSync(path.join(import.meta.dirname, '.tmp-defaults-'))
+const defaultSubagents = { allowSubagents: true, maxDepth: 1, maxConcurrent: 4 }
 
 const liveOptions = {
   harnesses: {
@@ -66,8 +67,8 @@ test('defaults read is tolerant and write is atomic and normalized', () => {
     assert.deepEqual(written, {
       version: 1,
       harnesses: {
-        antigravity: { model: 'gemini-4-neon', effort: 'high' },
-        codex: { model: 'deepseek-v4.1-flash', effort: 'high' },
+        antigravity: { model: 'gemini-4-neon', effort: 'high', ...defaultSubagents },
+        codex: { model: 'deepseek-v4.1-flash', effort: 'high', ...defaultSubagents },
       },
     })
     assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), written)
@@ -83,30 +84,30 @@ test('normalizeSavedDefaults drops malformed entries', () => {
   assert.deepEqual(normalizeSavedDefaults({ harnesses: { antigravity: { model: 'm', effort: 'bad effort' } } }), { version: 1, harnesses: {} })
   assert.deepEqual(normalizeSavedDefaults({ harnesses: { antigravity: { model: 'm', effort: '' } } }), {
     version: 1,
-    harnesses: { antigravity: { model: 'm', effort: '' } },
+    harnesses: { antigravity: { model: 'm', effort: '', ...defaultSubagents } },
   })
 })
 
 test('resolveDefaults prefers probe defaults, then saved defaults with validation fallback', () => {
   const probe = resolveDefaults(liveOptions, { version: 1, harnesses: {} })
-  assert.deepEqual(probe.antigravity, { model: 'gemini-4-neon', effort: 'high', source: 'probe' })
-  assert.deepEqual(probe.codex, { model: 'gpt-x', effort: 'high', source: 'probe' })
+  assert.deepEqual(probe.antigravity, { model: 'gemini-4-neon', effort: 'high', source: 'probe', ...defaultSubagents })
+  assert.deepEqual(probe.codex, { model: 'gpt-x', effort: 'high', source: 'probe', ...defaultSubagents })
 
   const savedValid = resolveDefaults(liveOptions, {
     harnesses: { antigravity: { model: 'claude-opus-5-5', effort: 'high' }, codex: { model: 'gpt-y', effort: 'medium' } },
   })
-  assert.deepEqual(savedValid.antigravity, { model: 'claude-opus-5-5', effort: 'high', source: 'saved' })
-  assert.deepEqual(savedValid.codex, { model: 'gpt-y', effort: 'medium', source: 'saved' })
+  assert.deepEqual(savedValid.antigravity, { model: 'claude-opus-5-5', effort: 'high', source: 'saved', ...defaultSubagents })
+  assert.deepEqual(savedValid.codex, { model: 'gpt-y', effort: 'medium', source: 'saved', ...defaultSubagents })
 
   const savedWrongEffort = resolveDefaults(liveOptions, {
     harnesses: { antigravity: { model: 'claude-opus-5-5', effort: 'xhigh' } },
   })
-  assert.deepEqual(savedWrongEffort.antigravity, { model: 'claude-opus-5-5', effort: 'low', source: 'saved' })
+  assert.deepEqual(savedWrongEffort.antigravity, { model: 'claude-opus-5-5', effort: 'low', source: 'saved', ...defaultSubagents })
 
   const savedRemovedModel = resolveDefaults(liveOptions, {
     harnesses: { antigravity: { model: 'removed-model', effort: 'high' } },
   })
-  assert.deepEqual(savedRemovedModel.antigravity, { model: 'gemini-4-neon', effort: 'high', source: 'probe' })
+  assert.deepEqual(savedRemovedModel.antigravity, { model: 'gemini-4-neon', effort: 'high', source: 'probe', ...defaultSubagents })
 })
 
 test('resolveDefaults trusts format-valid saved values when probing failed', () => {
@@ -119,8 +120,8 @@ test('resolveDefaults trusts format-valid saved values when probing failed', () 
   const resolved = resolveDefaults(fallbackOptions, {
     harnesses: { antigravity: { model: 'saved-model', effort: 'low' }, codex: { model: 'saved-codex', effort: 'max' } },
   })
-  assert.deepEqual(resolved.antigravity, { model: 'saved-model', effort: 'low', source: 'saved' })
-  assert.deepEqual(resolved.codex, { model: 'saved-codex', effort: 'max', source: 'saved' })
+  assert.deepEqual(resolved.antigravity, { model: 'saved-model', effort: 'low', source: 'saved', ...defaultSubagents })
+  assert.deepEqual(resolved.codex, { model: 'saved-codex', effort: 'max', source: 'saved', ...defaultSubagents })
 })
 
 test('validateDefaultsInput rejects malformed save bodies', () => {
@@ -156,7 +157,96 @@ test('mergeDefaults preserves other harness entries', () => {
   const saved = { version: 1, harnesses: { codex: { model: 'gpt-x', effort: 'high' } } }
   const merged = mergeDefaults(saved, { antigravity: { model: 'gemini-4-neon', effort: 'high' } })
   assert.deepEqual(merged.harnesses, {
-    codex: { model: 'gpt-x', effort: 'high' },
-    antigravity: { model: 'gemini-4-neon', effort: 'high' },
+    codex: { model: 'gpt-x', effort: 'high', ...defaultSubagents },
+    antigravity: { model: 'gemini-4-neon', effort: 'high', ...defaultSubagents },
   })
+})
+
+test('subagent settings fill defaults for old files and round-trip new values', () => {
+  const temp = tempDir()
+  try {
+    const file = path.join(temp, 'defaults.json')
+    fs.writeFileSync(file, JSON.stringify({ version: 1, harnesses: {
+      antigravity: { model: 'gemini-4-neon', effort: 'high' },
+      codex: { model: 'deepseek-v4.1-flash', effort: 'low' },
+    } }))
+    const old = readDefaults(file)
+    assert.deepEqual(old.harnesses.antigravity, { model: 'gemini-4-neon', effort: 'high', ...defaultSubagents })
+    assert.deepEqual(old.harnesses.codex, { model: 'deepseek-v4.1-flash', effort: 'low', ...defaultSubagents })
+
+    const written = writeDefaults(file, { harnesses: {
+      antigravity: { model: 'gemini-4-neon', effort: 'high', allowSubagents: false, maxDepth: 0, maxConcurrent: 1 },
+      codex: { model: 'deepseek-v4.1-flash', effort: 'low', allowSubagents: true, maxDepth: 5, maxConcurrent: 16 },
+    } })
+    assert.deepEqual(written.harnesses.antigravity, {
+      model: 'gemini-4-neon', effort: 'high', allowSubagents: false, maxDepth: 0, maxConcurrent: 1,
+    })
+    assert.deepEqual(readDefaults(file).harnesses.codex, {
+      model: 'deepseek-v4.1-flash', effort: 'low', allowSubagents: true, maxDepth: 5, maxConcurrent: 16,
+    })
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true })
+  }
+})
+
+test('normalizeSubagentSettings keeps valid values and replaces malformed ones with defaults', () => {
+  assert.deepEqual(normalizeSubagentSettings(null), defaultSubagents)
+  assert.deepEqual(normalizeSubagentSettings({ allowSubagents: 'yes', maxDepth: -1, maxConcurrent: 99 }), defaultSubagents)
+  assert.deepEqual(normalizeSubagentSettings({ allowSubagents: false, maxDepth: 8, maxConcurrent: 16 }), {
+    allowSubagents: false, maxDepth: 8, maxConcurrent: 16,
+  })
+})
+
+test('validateDefaultsInput accepts and range-checks subagent fields', () => {
+  const valid = validateDefaultsInput({ harnesses: { antigravity: {
+    model: 'gemini-4-neon', effort: 'high', allowSubagents: false, maxDepth: 0, maxConcurrent: 1,
+  } } })
+  assert.equal(valid.error, undefined)
+  assert.deepEqual(valid.value.harnesses.antigravity, {
+    model: 'gemini-4-neon', effort: 'high', allowSubagents: false, maxDepth: 0, maxConcurrent: 1,
+  })
+  const validCodex = validateDefaultsInput({ harnesses: { codex: {
+    model: 'gpt-x', effort: 'high', allowSubagents: true, maxDepth: 8, maxConcurrent: 16,
+  } } })
+  assert.equal(validCodex.error, undefined)
+  for (const [field, value] of [
+    ['allowSubagents', 'true'], ['allowSubagents', 1],
+    ['maxDepth', -1], ['maxDepth', 9], ['maxDepth', 1.5], ['maxDepth', '2'],
+    ['maxConcurrent', 0], ['maxConcurrent', 17], ['maxConcurrent', 2.5], ['maxConcurrent', '2'],
+  ]) {
+    const result = validateDefaultsInput({ harnesses: { antigravity: {
+      model: 'gemini-4-neon', effort: 'high', [field]: value,
+    } } })
+    const expected = field === 'allowSubagents' ? 'invalidAllowSubagents' : field === 'maxDepth' ? 'invalidMaxDepth' : 'invalidMaxConcurrent'
+    assert.equal(result.error, expected, field + '=' + JSON.stringify(value))
+    assert.equal(result.harness, 'antigravity')
+    assert.match(result.message, /antigravity/)
+  }
+})
+
+test('mergeDefaults preserves saved subagent settings when a payload omits them and applies new ones', () => {
+  const saved = { version: 1, harnesses: { codex: {
+    model: 'gpt-x', effort: 'high', allowSubagents: false, maxDepth: 3, maxConcurrent: 5,
+  } } }
+  const kept = mergeDefaults(saved, { codex: { model: 'gpt-y', effort: 'low' } })
+  assert.deepEqual(kept.harnesses.codex, {
+    model: 'gpt-y', effort: 'low', allowSubagents: false, maxDepth: 3, maxConcurrent: 5,
+  })
+  const changed = mergeDefaults(saved, { codex: {
+    model: 'gpt-y', effort: 'low', allowSubagents: true, maxDepth: 2, maxConcurrent: 6,
+  } })
+  assert.deepEqual(changed.harnesses.codex, {
+    model: 'gpt-y', effort: 'low', allowSubagents: true, maxDepth: 2, maxConcurrent: 6,
+  })
+})
+
+test('resolveDefaults keeps saved subagent settings even when the saved model falls back to the probe default', () => {
+  const result = resolveDefaults(liveOptions, { harnesses: { antigravity: {
+    model: 'removed-model', effort: 'high', allowSubagents: false, maxDepth: 4, maxConcurrent: 2,
+  } } })
+  assert.equal(result.antigravity.model, 'gemini-4-neon')
+  assert.equal(result.antigravity.source, 'probe')
+  assert.equal(result.antigravity.allowSubagents, false)
+  assert.equal(result.antigravity.maxDepth, 4)
+  assert.equal(result.antigravity.maxConcurrent, 2)
 })

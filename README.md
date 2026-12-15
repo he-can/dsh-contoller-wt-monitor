@@ -1,6 +1,6 @@
 # Antigravity 与 Codex 监控插件
 
-一个 DSH bundle。它在会话面板中新增 **外部运行** 分区：监控**当前会话发起**的 Antigravity 与 Codex 运行记录，并让用户设置这两个外部 agent 的默认模型与默认思考强度，供 AI 调用外部 agent 时使用。同一个面板也可以在右侧边栏以 **外部运行** 标签页打开。
+一个 DSH bundle。它在会话面板中新增 **外部运行** 分区：监控**当前会话发起**的 Antigravity 与 Codex 运行记录，并让用户设置这两个外部 agent 的默认模型、默认思考强度与子代理限制，供 AI 调用外部 agent 时使用。同一个面板也可以在右侧边栏以 **外部运行** 标签页打开。
 
 当前版本**不再提供用户手动填写任务的启动表单**，Host 也不再注册面向客户端的 `POST /antigravity-monitor/launch` 路由。派发外部 agent 任务只通过下面两个模型可见的工具完成。
 
@@ -31,9 +31,9 @@
 - 标签页跟随所在会话：切换 DSH 会话后显示新会话的运行列表与数据；面板占满侧边栏并可独立滚动。
 - 关闭标签页、切换会话或卸载/重载插件时轮询会停止，不留定时器。
 
-## 默认模型设置
+## 默认模型与子代理设置
 
-面板里的 **默认模型** 设置区（点击展开）有 Antigravity 和 Codex 各一行，可选择默认模型与默认思考强度并保存；Codex 每个模型支持的思考强度不同，切换模型时会同步更新思考强度选项。
+面板里的 **默认模型** 设置区（点击展开）有 Antigravity 和 Codex 各一行，可选择默认模型与默认思考强度，并配置该 harness 的子代理限制后一起保存；Codex 每个模型支持的思考强度不同，切换模型时会同步更新思考强度选项。
 
 - 存储位置：插件自己的 JSON 文件 `$DSH_HOME/subagent-monitor/defaults.json`（未设置 `DSH_HOME` 时为 `~/.dsh/subagent-monitor/defaults.json`）。不写入 `~/.dsh/antigravity-monitor/`，也不修改 profile 的 `cordis.patch.yml`。
 - 写入方式：先写同目录临时文件再重命名（原子写入）；读取时对缺失、损坏或形状不对的文件宽容处理，回退为没有保存值。
@@ -41,13 +41,30 @@
 - 默认值解析：没有保存过时使用探测结果里的默认值（current/default）；保存过就用保存的值。若之后选项探测成功但保存的模型/思考强度已不在实时列表中，则回退到探测默认值；探测失败时信任格式合法的保存值。
 - 这些设置只影响 AI 工具的默认选择，不会改动 `~/.gemini` 或 `~/.codex` 的原生配置。
 
+### 子代理限制（每个 harness 独立）
+
+| 字段 | 默认值 | 取值范围 | 含义 |
+| --- | --- | --- | --- |
+| `allowSubagents` | `true` | 布尔 | 是否允许该外部 agent 再启动子代理 |
+| `maxDepth` | `1` | 0–8 的整数 | 在该外部 agent 之下最多嵌套几层子代理。`0` = 不允许再启动子代理（等同于禁止）；`1` = 可启动直接子代理，但子代理不能再启动子代理 |
+| `maxConcurrent` | `4` | 1–16 的整数 | 同时存活/运行的子代理数量上限（不包含发起任务的根 agent） |
+
+- 这些值是**用户级设置**，不是 AI 工具参数：`run_external_agent` 的参数没有变化，AI 不能通过调用参数放宽限制。保存后下一次运行立即生效，不需要重启。
+- 与默认模型一起保存在 `$DSH_HOME/subagent-monitor/defaults.json` 的每个 harness 条目里。旧版本写出的文件只有 `model`/`effort`，读取时缺少的字段按默认值补齐；字段类型/范围不合法的已保存值也会回退到默认值。
+- 写入/读取接口会校验范围，非法值返回 `invalidAllowSubagents` / `invalidMaxDepth` / `invalidMaxConcurrent`；面板在输入框失焦和保存时也会校验并显示可读提示。
+- **Codex（硬性限制）**：每次启动 `codex app-server --stdio` 时追加 `-c` 覆盖，只对本次运行生效，不修改 `~/.codex/config.toml`：
+  - 允许子代理：`-c features.multi_agent=true -c features.multi_agent_v2=false -c agents.enabled=true -c agents.max_depth=<maxDepth> -c agents.max_concurrent_threads_per_session=<maxConcurrent>`；
+  - 禁止子代理：`-c features.multi_agent=false -c features.multi_agent_v2=false -c agents.enabled=false`，此时模型看不到 `spawn_agent` 等子代理工具。
+  - `agents.max_threads` 是 `agents.max_concurrent_threads_per_session` 的旧别名，同时传入会报重复字段警告，插件只使用后者；`agents.max_depth` 对 V1 多代理后端生效，因此同时显式关闭 `features.multi_agent_v2` 以保证深度限制不被绕过。
+- **Antigravity（软约束，非硬性拦截）**：`agy acp` 的 ACP `session/new` 只有 model / thought_level / mode 选项，没有子代理开关，命令行也没有嵌套/并发参数。因此插件在发送 `session/prompt` 前，在原始 prompt 前面附加一段明确的用户级指令（说明禁止子代理或限制嵌套层数与并发数），由模型自行遵守；**这不是协议层拦截，无法保证模型 100% 遵守**。面板里该行也有对应说明。监控解析 Antigravity 日志时会剥离这段前置指令，运行标题与 prompt 归属匹配仍使用原始任务文本。
+
 ## AI 工具
 
 两个工具由 Host 通过 `ctx.tools` 注册（可选依赖 tools 服务：没有 tools 服务的 profile 只少这两个工具，监控、路由和设置照常工作）。工具描述使用英文，便于中英文模型理解。
 
 ### `list_external_agent_models`
 
-可选参数 `{ agent?: 'antigravity' | 'codex' }`（省略则列出两者）。返回两个 agent 的可选模型、每个模型可用的思考强度（标出模型默认值）、当前生效的默认模型/思考强度、插件固定权限以及并发/长度/超时限制。AI 在指定模型前应先调用它，或用户询问有哪些外部模型时调用。
+可选参数 `{ agent?: 'antigravity' | 'codex' }`（省略则列出两者）。返回两个 agent 的可选模型、每个模型可用的思考强度（标出模型默认值）、当前生效的默认模型/思考强度、当前子代理策略、插件固定权限以及并发/长度/超时限制。AI 在指定模型前应先调用它，或用户询问有哪些外部模型时调用。
 
 ### `run_external_agent`
 
@@ -82,8 +99,8 @@
 | 路由 | 方法 | 用途 |
 | --- | --- | --- |
 | `/antigravity-monitor/state?sessionId=...` | GET | 当前会话的运行快照：先用完整全局快照与 launcher 记录合并去重（按外部 id / prompt，保留日志 run 的步骤与 token），再只保留绑定到该 `sessionId` 的运行；`sessionId` 缺省或非法时 `runs` 为空。字段包含 `matched`、`matchedTool`、`modelFamily`、`effort`、`errorCode`、`launched`、`permission` 等；`matchedCount` 与 `totalRecent` 均为当前会话绑定的运行数，`promptCount` 为会话日志里的调用次数 |
-| `/antigravity-monitor/options?sessionId=...` | GET | 两种 harness 的可选模型与思考强度（探测结果缓存），并附带解析后的 `defaults`（每个 harness 的 `{ model, effort, source }`） |
-| `/antigravity-monitor/defaults?sessionId=...` | POST | body `{ harnesses: { antigravity?: { model, effort }, codex?: { model, effort } } }`，合并保存默认值并返回 `{ ok: true, defaults, saved }`；校验失败返回 400 和 `{ error, message, harness }` |
+| `/antigravity-monitor/options?sessionId=...` | GET | 两种 harness 的可选模型与思考强度（探测结果缓存），并附带解析后的 `defaults`（每个 harness 的 `{ model, effort, source, allowSubagents, maxDepth, maxConcurrent }`） |
+| `/antigravity-monitor/defaults?sessionId=...` | POST | body `{ harnesses: { antigravity?: { model, effort, allowSubagents?, maxDepth?, maxConcurrent? }, codex?: { model, effort, allowSubagents?, maxDepth?, maxConcurrent? } } }`，合并保存默认值并返回 `{ ok: true, defaults, saved }`；只传 `model`/`effort` 时保留已保存的子代理设置；校验失败返回 400 和 `{ error, message, harness }` |
 
 原 `POST /antigravity-monitor/launch` 路由已移除。
 
@@ -110,6 +127,7 @@
 - 会话归属依赖 launcher 记录的调用方会话 id 和 prompt 文本的启发式匹配。既没有 launcher 记录、prompt 又被改写或包装到无法识别的运行不会出现在任何会话的列表里（即使仍在 lookbackHours 窗口内）。会话日志缺失时无法按 prompt 匹配，只显示有 launcher 记录绑定的运行。
 - 状态是推断出来的：Antigravity 依据显式错误，或最后一个不带工具调用的 assistant 步骤；Codex 依据 `task_complete` / 错误事件；否则运行会一直保持 running，直到 `staleAfterMs` 内都没有变化。AI 工具启动的 run 在内存中以启动流程的最终结果为准。
 - 默认模型设置是全局的（不按会话区分）。选项探测会创建一个临时 Antigravity 会话后关闭；Codex 探测只启动一次 app-server 并列出模型。
+- 子代理限制也是全局、按 harness 分开的用户级设置。Codex 通过启动参数硬性限制；Antigravity 只能通过 prompt 指令软约束，模型可能不遵守。子代理并发上限按单个外部会话计算；嵌套层数取决于各 agent 自身对指令的遵守程度（Antigravity）或 V1 后端的 `agents.max_depth`（Codex）。
 - 选项探测失败时界面显示内置回退列表，保存不做模型列表校验，AI 工具也只校验格式；如果保存/指定的模型实际不可用，会在启动或运行时报错。
 - 只读权限下 Antigravity 对 `session/request_permission` 一律返回 `cancelled`；Codex 使用 `sandbox: "read-only"` + `approvalPolicy: "never"`。配置为 `allow` 时 Antigravity 选择第一个 `allow_once` / `allow_always`，Codex 使用 `workspace-write` + `on-request` 并自动应答审批请求；不会使用 `danger-full-access`。Codex 的最终 sandbox 仍受其自身平台与配置策略影响。
 - 该分区和侧边栏标签页只列出当前会话发起的外部运行，不显示其它会话的近期运行，也不读取 git diff。

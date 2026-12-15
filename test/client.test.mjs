@@ -343,3 +343,147 @@ test('RunCard falls back to the last step when a run has no summary', () => {
   assert.equal(head.props['data-kind'], 'last')
   assert.match(harness.text(head), /working/)
 })
+
+function defaultsFormHarness(fetchImpl) {
+  const start = source.indexOf('    const DEFAULTS_ERROR_CODES')
+  const end = source.indexOf('    function MonitorSection(', start)
+  assert.ok(start >= 0 && end > start, 'DefaultsForm source found')
+  const h = (type, props, ...children) => ({ type, props: props || {}, children })
+  let hookIndex = 0
+  const stateValues = []
+  const refs = []
+  const React = {
+    createElement: h,
+    useState(initial) {
+      const index = hookIndex++
+      if (!(index in stateValues)) stateValues[index] = initial
+      return [stateValues[index], (value) => {
+        stateValues[index] = typeof value === 'function' ? value(stateValues[index]) : value
+      }]
+    },
+    useRef(initial) {
+      const index = hookIndex++
+      if (!(index in refs)) refs[index] = { current: initial }
+      return refs[index]
+    },
+    useEffect() {},
+  }
+  const context = vm.createContext({ React, h, console, fetch: fetchImpl })
+  vm.runInContext(source.slice(start, end) + '\n;globalThis.__DefaultsForm = DefaultsForm', context)
+  const t = key => key
+  const render = () => {
+    hookIndex = 0
+    return context.__DefaultsForm({ monitorSessionId: 's1', t })
+  }
+  const findAll = (node, predicate, found = []) => {
+    if (!node || typeof node !== 'object') return found
+    if (Array.isArray(node)) {
+      for (const item of node) findAll(item, predicate, found)
+      return found
+    }
+    if (predicate(node)) found.push(node)
+    findAll(node.children || [], predicate, found)
+    return found
+  }
+  const byClass = (tree, name) => findAll(tree, node => node.props && node.props.className === name)
+  return { render, findAll, byClass }
+}
+
+test('DefaultsForm loads, validates and saves subagent settings', async () => {
+  const optionsPayload = {
+    harnesses: {
+      antigravity: {
+        source: 'live', defaultModel: 'gemini-4-hydrogen', defaultEffort: 'low',
+        models: [{ id: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen', efforts: [{ id: 'low' }, { id: 'high' }], defaultEffort: 'low' }],
+      },
+      codex: {
+        source: 'live', defaultModel: 'deepseek-v4.1-flash', defaultEffort: 'high',
+        models: [{ id: 'deepseek-v4.1-flash', name: 'deepseek-v4.1-flash', efforts: [{ id: 'low' }, { id: 'high' }], defaultEffort: 'high' }],
+      },
+    },
+    defaults: {
+      antigravity: { model: 'gemini-4-hydrogen', effort: 'low', source: 'saved', allowSubagents: false, maxDepth: 0, maxConcurrent: 2 },
+      codex: { model: 'deepseek-v4.1-flash', effort: 'high', source: 'saved', allowSubagents: true, maxDepth: 3, maxConcurrent: 6 },
+    },
+  }
+  const calls = []
+  const fetchImpl = async (url, init = {}) => {
+    calls.push({ url, init })
+    if (url.startsWith('/antigravity-monitor/options')) {
+      return { ok: true, status: 200, json: async () => optionsPayload }
+    }
+    return { ok: true, status: 200, json: async () => ({ ok: true, defaults: optionsPayload.defaults }) }
+  }
+  const harness = defaultsFormHarness(fetchImpl)
+  const flush = async () => { await new Promise(resolve => setTimeout(resolve, 0)); await new Promise(resolve => setTimeout(resolve, 0)) }
+
+  let tree = harness.render()
+  let toggle = harness.byClass(tree, 'agm-defaults-toggle')[0]
+  assert.ok(toggle)
+  toggle.props.onClick()
+  await flush()
+  tree = harness.render()
+  assert.equal(calls.length, 1)
+  assert.match(calls[0].url, /^\/antigravity-monitor\/options\?sessionId=s1$/)
+
+  let checkboxes = harness.findAll(tree, node => node.type === 'input' && node.props.type === 'checkbox')
+  let numbers = harness.byClass(tree, 'agm-number')
+  assert.equal(checkboxes.length, 2)
+  assert.equal(numbers.length, 4)
+  assert.equal(checkboxes[0].props.checked, false)
+  assert.equal(checkboxes[1].props.checked, true)
+  assert.equal(numbers[0].props.value, '0')
+  assert.equal(numbers[1].props.value, '2')
+  assert.equal(numbers[2].props.value, '3')
+  assert.equal(numbers[3].props.value, '6')
+  assert.equal(numbers[0].props.disabled, true)
+  assert.equal(numbers[2].props.disabled, false)
+  assert.ok(harness.byClass(tree, 'agm-note').some(node => node.children.includes('defaults.subagents.antigravityNote')))
+  assert.ok(harness.byClass(tree, 'agm-note').some(node => node.children.includes('defaults.subagents.codexNote')))
+
+  numbers[2].props.onChange({ target: { value: '9' } })
+  tree = harness.render()
+  numbers = harness.byClass(tree, 'agm-number')
+  numbers[2].props.onBlur()
+  tree = harness.render()
+  let errors = harness.byClass(tree, 'agm-error')
+  assert.ok(errors.some(node => node.children.includes('defaults.error.invalidMaxDepth')))
+
+  const form = harness.findAll(tree, node => node.type === 'form')[0]
+  form.props.onSubmit({ preventDefault() {} })
+  await flush()
+  assert.equal(calls.length, 1)
+
+  numbers = harness.byClass(harness.render(), 'agm-number')
+  numbers[2].props.onChange({ target: { value: '2' } })
+  tree = harness.render()
+  numbers = harness.byClass(tree, 'agm-number')
+  numbers[2].props.onBlur()
+  tree = harness.render()
+  errors = harness.byClass(tree, 'agm-error')
+  assert.equal(errors.length, 0)
+  numbers = harness.byClass(tree, 'agm-number')
+  numbers[3].props.onChange({ target: { value: '5' } })
+  tree = harness.render()
+  checkboxes = harness.findAll(tree, node => node.type === 'input' && node.props.type === 'checkbox')
+  checkboxes[1].props.onChange({ target: { checked: false } })
+  tree = harness.render()
+  checkboxes = harness.findAll(tree, node => node.type === 'input' && node.props.type === 'checkbox')
+  checkboxes[1].props.onChange({ target: { checked: true } })
+  tree = harness.render()
+  const submitForm = harness.findAll(tree, node => node.type === 'form')[0]
+  submitForm.props.onSubmit({ preventDefault() {} })
+  await flush()
+  assert.equal(calls.length, 2)
+  assert.equal(calls[1].init.method, 'POST')
+  assert.match(calls[1].url, /^\/antigravity-monitor\/defaults\?sessionId=s1$/)
+  const body = JSON.parse(calls[1].init.body)
+  assert.deepEqual(body.harnesses.antigravity, {
+    model: 'gemini-4-hydrogen', effort: 'low', allowSubagents: false, maxDepth: 0, maxConcurrent: 2,
+  })
+  assert.deepEqual(body.harnesses.codex, {
+    model: 'deepseek-v4.1-flash', effort: 'high', allowSubagents: true, maxDepth: 2, maxConcurrent: 5,
+  })
+  tree = harness.render()
+  assert.ok(harness.byClass(tree, 'agm-note').some(node => node.children.includes('defaults.saved')))
+})
