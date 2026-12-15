@@ -13,6 +13,8 @@
 - 最后一步，以及带工具名和紧凑参数的步骤列表、每步状态、耗时与增量、思考摘要，
 - token 总计（输入、缓存读取、输出）以及任何错误。
 
+运行中的卡片在疑似卡住或疑似死循环时会在卡片头下方、操作区上方显示可见的警告标记（收起时也可见），但**只标记警告，不会自动中止运行**；需要停止时请使用卡片上的「停止」按钮（下文「巡检警告」）。
+
 由本插件 Launcher 启动且仍在运行的卡片（运行中且带 `launchId` / `cancellable: true`）会显示 **停止** 按钮（位置在卡片头下方，点击不会折叠卡片）：点击后请求 `POST /antigravity-monitor/cancel`，请求中按钮禁用并显示「停止中…」，成功后显示「已请求停止」并等待轮询刷新为失败（`cancelled`），失败时在卡片内显示可读错误并可重试。DSH 原生 `subagent_antigravity` / `subagent_codex` 产生的纯日志运行没有进程句柄，不显示停止按钮。
 
 运行中的卡片默认展开；已完成（done）和失败（failed）的卡片默认收起。点卡片头可以手动展开或收起，运行中的卡片结束时会自动收起（手动切换过的状态会保留）。
@@ -32,6 +34,20 @@
 - 或在右侧边栏的引导页（添加按钮打开的页面）里选择 **外部运行** 入口。
 - 标签页跟随所在会话：切换 DSH 会话后显示新会话的运行列表与数据；面板占满侧边栏并可独立滚动。
 - 关闭标签页、切换会话或卸载/重载插件时轮询会停止，不留定时器。
+
+## 巡检警告（watchdog）
+
+Host 按 `watchdogIntervalMs`（默认 30 秒）定时巡检运行中的 run，只计算并附加只读的 `warnings` 数据到面板状态（`GET /antigravity-monitor/state` 的快照 `runs[].warnings`）；**不会修改 `status`、不会 abort/停止进程，也不影响并发计数**。警告在卡片上显示，收起时同样可见。
+
+| 警告 `code` | 触发条件 | 清除条件 |
+| --- | --- | --- |
+| `stalled` | run 为 `running` 且距最后一次可观察进展超过 `stallWarnAfterMs`（默认 180000，即 3 分钟）。日志 run 以最近一次日志更新/新步骤/token 变化（以及 launcher 记录的外部 id 等启动进展）判断；合并视图里合成的 running updatedAt 不参与判断 | 有新的日志进展，或 run 变为 `done` / `failed` |
+| `possibleLoop` | 最近步骤（最多 60 步）中工具调用按顺序出现同一 `name + args` 的**连续**重复达到 `loopWarnRepeats`（默认 5）次（中间允许夹着工具结果/助手步骤，但不跨不同参数的调用） | 重复中断或 run 结束 |
+
+- 仅 `running` 的 run 会带警告；`done` / `failed` 的 `warnings` 恒为空数组。
+- 看不到日志的 launcher-only running run 用启动时间/launcher 记录的最后活动时间判断 `stalled`，阈值放宽为 `stallWarnAfterMs` 的 2 倍，避免误报。
+- 警告不改变任何控制行为：每个 run 视图始终包含 `warnings`（无警告为 `[]`），跨会话合并时警告随各自 run 输出，不泄漏到其它会话。定时器在插件启动时创建，插件卸载/`stop()` 时清理，重复启动不会创建多个定时器。
+- 限制：这只是基于日志活动时间和工具调用参数重复的启发式提示，**无法真正判断语义上的循环**（例如不断换参数的无效重试不会触发 `possibleLoop`）；纯日志 run 仍会随 `staleAfterMs`（默认 5 分钟）被监控判为 `done` 并自动清除警告；无日志的 launcher-only run 也看不到真实步骤。需要停止时请手动点击卡片上的「停止」按钮（或调用 `stop_external_agent` 工具）；纯日志 run 没有进程句柄，无法通过插件停止。
 
 ## 默认模型、权限与子代理设置
 
@@ -71,29 +87,50 @@
 
 ## AI 工具
 
-两个工具由 Host 通过 `ctx.tools` 注册（可选依赖 tools 服务：没有 tools 服务的 profile 只少这两个工具，监控、路由和设置照常工作）。工具描述使用英文，便于中英文模型理解。
+六个工具由 Host 通过 `ctx.tools` 注册（可选依赖 tools 服务：没有 tools 服务的 profile 只少这些工具，监控、路由和设置照常工作）。工具描述使用英文，便于中英文模型理解。
 
 ### `list_external_agent_models`
 
-可选参数 `{ agent?: 'antigravity' | 'codex' }`（省略则列出两者）。返回两个 agent 的可选模型、每个模型可用的思考强度（标出模型默认值）、当前生效的默认模型/思考强度、每个 harness 的固定运行权限、当前子代理策略以及并发/长度/超时限制。AI 在指定模型前应先调用它，或用户询问有哪些外部模型时调用。
+可选参数 `{ agent?: 'antigravity' | 'codex' }`（省略则列出两者）。返回两个 agent 的可选模型、每个模型可用的思考强度（标出模型默认值）、当前生效的默认模型/思考强度、每个 harness 的固定运行权限、当前子代理策略以及并发/长度/超时限制，并提示 `run_external_agent` / `start_external_agent` 的调用签名、`directory` 约束与后台工具用法。AI 在指定模型前应先调用它，或用户询问有哪些外部模型时调用。
 
 ### `run_external_agent`
 
-参数 `{ agent: 'antigravity' | 'codex', prompt: string, model?: string, effort?: string }`。
+参数 `{ agent: 'antigravity' | 'codex', prompt: string, model?: string, effort?: string, directory?: string }`。
 
 - 省略 `model` / `effort` 使用用户保存或探测得到的默认值；显式传入则覆盖。只传 `model` 时，`effort` 优先用该模型的默认思考强度。
 - 校验 model/effort：选项探测成功时必须是列表中的值，无效时返回可读错误并列出可用值，提示调用 `list_external_agent_models`；探测失败时只校验格式。prompt 不能为空，最长 20000 字符。
 - 权限使用该 harness 解析后的默认权限（已保存的 `defaults.json` 值优先，否则回退插件 Config 的 `defaultPermission`，默认 `readonly`）；**工具参数里没有 `permission` 字段，AI 不能通过参数提权**。
-- 在当前 DSH 会话的工作目录中执行（优先使用 workingDirectory 记录，取不到时用会话日志里的 cwd），复用现有 Launcher 的 ACP（`agy acp --process-per-session --sandbox`）或 Codex app-server（`codex app-server --stdio`）启动流程。
-- 调用会**等待运行结束**，成功后返回状态行和外部 agent 的最终回答文本；失败时抛出可读错误（包含错误码与原因）。最终回答文本来自 ACP 的 `session/update` 消息块和 Codex app-server 的 agentMessage 通知；上游协议未提供文本时返回状态行加“没有返回文本”的说明。
+- `directory` 可选，只允许当前仓库的 git worktree：必须是绝对路径，且与当前会话 cwd 所在 git 仓库的已登记 worktree 根目录（`git worktree list --porcelain`，两侧都做真实路径解析）完全相等；Windows 下比较不区分大小写。不接受相对路径、不存在的路径、非目录、worktree 子目录、其它仓库、指向仓库外的符号链接；当前会话不在 git 仓库（或无法读取 worktree 列表）时不能指定。校验失败会返回可读错误并列出允许的 worktree 路径，不会启动外部 agent。省略时使用会话工作目录。
+- 校验通过的 `directory` 作为外部 agent 的 cwd 传给 Launcher（ACP `session/new` / Codex `thread/start` 的工作目录，也就是沙箱根目录），因此可以在 worktree 中运行而不被沙箱拒绝；省略时保持使用当前 DSH 会话的工作目录（优先使用 workingDirectory 记录，取不到时用会话日志里的 cwd），复用现有 Launcher 的 ACP（`agy acp --process-per-session --sandbox`）或 Codex app-server（`codex app-server --stdio`）启动流程。
+- 调用会**等待运行结束**，成功后返回状态行和外部 agent 的最终回答文本；状态行格式为 `External agent completed: <agent> · model <model> · effort <effort> · run <id> · directory <path>`，显式标出本次运行的工作目录。失败时抛出可读错误（包含错误码与原因）。最终回答文本来自 ACP 的 `session/update` 消息块和 Codex app-server 的 agentMessage 通知；上游协议未提供文本时返回状态行加“没有返回文本”的说明。
 - 同时运行的任务最多 4 个（超过返回可读错误）；单次运行超时由 `launchTimeoutMs` 控制，超时会终止子进程。
 - 工具调用被取消（`exec.signal` 中止）时会中止对应运行并终止其子进程；插件卸载或重组时会 abort 所有探测和运行中的子进程并清理定时器。运行记录只在内存中保留，重载后可从日志重新看到已落盘的任务。
+- 需要并行或后台执行时改用 `start_external_agent` + `wait_external_agent` / `list_external_agent_runs` / `stop_external_agent`；本工具保持阻塞行为不变。
+
+### `start_external_agent`
+
+参数与校验同 `run_external_agent`：`{ agent, prompt, model?, effort?, directory? }`，使用相同的默认模型/思考强度、用户级固定权限（无 `permission` 字段）、`directory` git worktree 校验与 prompt 长度限制。校验通过后**立即返回** JSON 文本（`runId`、`harness`、`status: "running"`、`model`、`effort`、`directory`、`startedAt`、`updatedAt`），不等待运行结束；后台运行绑定当前 `sessionId`，因此会出现在面板运行列表中并带「停止」按钮。后台运行不链接工具调用的 `exec.signal`：工具返回或被取消不会中止它；插件卸载/`stop()` 仍会中止全部运行。并发上限 4（与阻塞工具共用），超过返回可读错误（`tooManyRuns`）。`isConcurrencySafe: () => true`，可并行多次调用。
+
+### `wait_external_agent`
+
+参数 `{ runIds: string[], timeoutMs?: number }`。等待指定 runIds 全部到达终态或超时；`timeoutMs` 默认 30000，范围 0–600000，非法或越界返回可读错误。返回 JSON `{ runs, allDone, timedOut }`，`runs` 顺序与 `runIds` 一致：running 时不含最终文本；done 时含 `finalText` 与 `summary`；failed 时含 `errorCode` / `error` / `errorDetail`。未知 runId 或不属于当前会话的 runId 返回可读错误（不泄露其它会话的运行）。超时不取消运行，可再次等待、查询或停止。`isConcurrencySafe: () => true`。
+
+### `list_external_agent_runs`
+
+无参数。返回 `{ runs }` JSON，只列当前会话由本插件 Launcher 记录在内存中的运行，最新在前（最多 20 条）：`runId`、`harness`、`status`、`model`、`effort`、`directory`、提示词摘要 `title`、`startedAt` / `updatedAt`、完成时的 `summary`（`clipSummary`）与失败的 `errorCode` / `error` / `errorDetail`；不返回 controller/promise/timer 等内部对象。用于模型恢复上下文或查看后台运行状态。`isConcurrencySafe: () => true`。
+
+### `stop_external_agent`
+
+参数 `{ runId: string }`。取消属于当前会话且仍在运行的 run（复用 `Launcher.cancel`），返回安全视图 JSON（`status: "failed"`、`errorCode: "cancelled"`），等待中的 `wait_external_agent` 立即返回失败；未知、跨会话或非 running 的 run 返回可读错误。与面板的「停止」按钮（`POST /antigravity-monitor/cancel`）作用相同。`isConcurrencySafe: () => true`。
+
+后台工具与阻塞工具共享同一个 Launcher 并发上限（4）和内存运行记录，面板无需额外改动即可显示这些后台运行；运行记录只在内存中保留，插件重载后丢失（已落盘的仍可从日志重新看到）。
 
 对话中可以直接让 AI 指定模型，例如：
 
 - “用 Codex 的 `deepseek-v4.1-flash`、high 思考强度跑一下测试，把结果告诉我。”
 - “先看一下外部 agent 有哪些模型和默认值，再用默认模型总结这个仓库。”
 - “让 Antigravity 用 `claude-opus-5-5` 检查 README 有没有错别字。”
+- “用两个外部 agent 并行检查两个 worktree，先把任务都放到后台，之后统一等结果。” 
 
 ## 数据来源（监控只读）
 
@@ -126,6 +163,9 @@
     lookbackHours: 24         # 只列出该时间窗内更新过的运行
     maxRuns: 30               # 返回给面板的当前会话运行条数
     staleAfterMs: 300000      # 无终止信号且长时间无更新 => 视为 done
+    watchdogIntervalMs: 30000     # Host 巡检间隔（毫秒），5000–600000
+    stallWarnAfterMs: 180000      # 多久无进展标「疑似卡住」警告，30000–3600000（日志 run；无日志 launcher run 放宽为 2 倍）
+    loopWarnRepeats: 5            # 同一工具名 + 参数连续重复多少次标「疑似死循环」警告，整数 2–100
     agyCommand: agy           # Antigravity CLI 可执行文件（作为 acp 子进程启动）
     codexCommand: codex       # Codex CLI 可执行文件（作为 app-server --stdio 启动）
     probeTimeoutMs: 15000     # 模型选项探测超时，1000–120000
@@ -143,4 +183,6 @@
 - 选项探测失败时界面显示内置回退列表，保存不做模型列表校验，AI 工具也只校验格式；如果保存/指定的模型实际不可用，会在启动或运行时报错。
 - 运行权限按 harness 保存在面板设置（`defaults.json`）中，属于用户级设置，未保存或值非法时回退插件 Config 的 `defaultPermission`（默认 `readonly`）；AI 工具参数不能更改。只读权限下 Antigravity 对 `session/request_permission` 一律返回 `cancelled`；Codex 使用 `sandbox: "read-only"` + `approvalPolicy: "never"`。配置为 `allow` 时 Antigravity 选择第一个 `allow_once` / `allow_always`，Codex 使用 `workspace-write` + `on-request` 并自动应答审批请求；不会使用 `danger-full-access`。Codex 的最终 sandbox 仍受其自身平台与配置策略影响。
 - 只能停止本插件 Launcher 启动且仍为 running 的运行（面板上带 `cancellable: true` 的卡片）。插件重载后内存记录丢失，或 DSH 原生 `subagent_antigravity` / `subagent_codex` 产生的纯日志运行没有进程句柄，无法通过 `/cancel` 取消；已结束的运行返回 409 `notRunning`。
+- `directory` 只允许当前会话所在 git 仓库已登记的 worktree 根目录：不检查 worktree 是否干净或有未提交改动，也不检查分支，派单前请自行保证每个写任务独占独立 worktree；非 git 会话不能指定 `directory`，只能省略并使用会话工作目录。
+- 巡检警告只是启发式提示：无法判断语义上的死循环（不同参数的反复无效重试不会触发 `possibleLoop`）；`stalled` 依赖日志更新时间和步骤/token 变化，看不到日志的 launcher-only run 只能按启动/最后活动时间并以 2 倍阈值宽松判断，且日志-only run 可能随 `staleAfterMs` 变成 `done` 而自动清除警告。警告不会自动停止运行，需要手动点「停止」。
 - 该分区和侧边栏标签页只列出当前会话发起的外部运行，不显示其它会话的近期运行，也不读取 git diff。

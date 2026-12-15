@@ -95,6 +95,8 @@ window.__ModuleLoader__.load({
       'run.stop': '停止',
       'run.stopping': '停止中…',
       'run.stopRequested': '已请求停止，等待运行结束…',
+      'run.warning.stalled': '疑似卡住：已 {duration} 无进展',
+      'run.warning.possibleLoop': '疑似死循环：{tool} 已重复 {count} 次',
       'cancel.error.invalidBody': '停止请求无效。',
       'cancel.error.invalidSession': '会话无效。',
       'cancel.error.invalidLaunch': '运行标识无效。',
@@ -195,6 +197,8 @@ window.__ModuleLoader__.load({
       'run.stop': 'Stop',
       'run.stopping': 'Stopping…',
       'run.stopRequested': 'Stop requested; waiting for the run to end…',
+      'run.warning.stalled': 'Possible stall: no progress for {duration}',
+      'run.warning.possibleLoop': 'Possible loop: {tool} repeated {count} times',
       'cancel.error.invalidBody': 'Invalid stop request.',
       'cancel.error.invalidSession': 'Invalid session.',
       'cancel.error.invalidLaunch': 'Invalid run identifier.',
@@ -230,6 +234,8 @@ window.__ModuleLoader__.load({
 .agm-stop:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-3); }
 .agm-stop:disabled { opacity: 0.5; cursor: default; }
 .agm-stop:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.agm-warnings { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.agm-warning { padding: 3px 8px; border: 1px solid var(--dsw-alias-state-error-primary); border-radius: 8px; background: var(--dsw-alias-bg-layer-3); color: var(--dsw-alias-state-error-primary); font-size: 11px; font-weight: 600; overflow-wrap: anywhere; }
 .agm-model { color: var(--dsw-alias-label-secondary); font-size: 11px; overflow-wrap: anywhere; }
 .agm-head-summary { color: var(--dsw-alias-label-tertiary); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .agm-head-summary[data-kind='summary'] { white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
@@ -388,6 +394,14 @@ window.__ModuleLoader__.load({
       if (run.errorCode && RUN_ERROR_CODES.includes(run.errorCode)) return t('run.error.' + run.errorCode)
       return run.error || ''
     }
+    function warningText(t, warning) {
+      if (!warning || typeof warning !== 'object') return ''
+      if (warning.code === 'stalled') return t('run.warning.stalled', { duration: duration(warning.inactiveMs) })
+      if (warning.code === 'possibleLoop') {
+        return t('run.warning.possibleLoop', { tool: warning.tool || '', count: warning.count || 0 })
+      }
+      return ''
+    }
     const CANCEL_ERROR_CODES = [
       'invalidBody', 'invalidSession', 'invalidLaunch', 'notFound', 'notRunning', 'forbidden', 'invalidJson', 'bodyTooLarge', 'network',
     ]
@@ -483,6 +497,20 @@ window.__ModuleLoader__.load({
       const runSummary = typeof run.summary === 'string' ? run.summary.trim() : ''
       const errorText = runErrorText(t, run)
       const last = run.lastStep
+      const warnings = Array.isArray(run.warnings) ? run.warnings : []
+      const warningItems = warnings.map((warning, index) => {
+        const text = warningText(t, warning)
+        if (!text) return null
+        return h('div', {
+          className: 'agm-warning',
+          key: 'warning-' + index,
+          'data-code': warning.code || '',
+          title: warning.code === 'possibleLoop' && warning.args ? String(warning.args) : undefined,
+        }, text)
+      })
+      const warningList = warningItems.some(Boolean)
+        ? h('div', { className: 'agm-warnings', key: 'warnings', role: 'status' }, warningItems)
+        : null
       return h('li', { className: 'agm-card', 'data-status': status, 'data-harness': run.harness }, [
         h('button', {
           key: 'head',
@@ -503,6 +531,7 @@ window.__ModuleLoader__.load({
             ? h('span', { className: 'agm-head-summary', 'data-kind': runSummary ? 'summary' : 'last', key: 'summary' }, runSummary || summary)
             : null,
         ]),
+        warningList,
         canCancel ? h('div', { className: 'agm-run-actions', key: 'actions' }, [
           stopRequested
             ? h('span', { className: 'agm-note', key: 'requested' }, t('run.stopRequested'))

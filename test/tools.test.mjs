@@ -1,8 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import fs from 'node:fs'
 import path from 'node:path'
 import {
-  createExternalToolDefinitions, formatModelList, LIST_TOOL_NAME, RUN_TOOL_NAME,
+  createExternalToolDefinitions, formatModelList, listGitWorktrees, LIST_TOOL_NAME, LIST_RUNS_TOOL_NAME,
+  parseWorktreeList, resolveWorktreeDirectory, RUN_TOOL_NAME, START_TOOL_NAME, STOP_TOOL_NAME, WAIT_TOOL_NAME,
 } from '../lib/ai-tools.js'
 import { Launcher, LaunchError } from '../lib/launcher.js'
 import { LaunchFailure } from '../lib/failure.js'
@@ -49,7 +52,7 @@ function createExec(extra = {}) {
   }
 }
 
-function createDefinitions({ launcher, store = createStore(), options = liveOptions, cfg = config, getDirectory = () => path.join('C:', 'work') } = {}) {
+function createDefinitions({ launcher, store = createStore(), options = liveOptions, cfg = config, getDirectory = () => path.join('C:', 'work'), listWorktrees } = {}) {
   const calls = []
   const fakeLauncher = launcher || {
     async getOptions() { return options },
@@ -64,18 +67,89 @@ function createDefinitions({ launcher, store = createStore(), options = liveOpti
     monitor,
     config: cfg,
     getDirectory,
+    listWorktrees,
   })
   return {
     definitions,
     list: definitions.find(item => item.name === LIST_TOOL_NAME),
     run: definitions.find(item => item.name === RUN_TOOL_NAME),
+    start: definitions.find(item => item.name === START_TOOL_NAME),
+    wait: definitions.find(item => item.name === WAIT_TOOL_NAME),
+    listRuns: definitions.find(item => item.name === LIST_RUNS_TOOL_NAME),
+    stop: definitions.find(item => item.name === STOP_TOOL_NAME),
     calls,
   }
 }
 
+function createAsyncHarness({
+  runners = {}, now, options = liveOptions, store = createStore(), cfg = config,
+  getDirectory = () => path.join('C:', 'work'), listWorktrees,
+} = {}) {
+  let tick = 1000
+  const launcher = new Launcher({
+    monitor,
+    config: cfg,
+    now: now || (() => { tick += 10; return tick }),
+    probe: {
+      antigravity: async () => options.harnesses.antigravity,
+      codex: async () => options.harnesses.codex,
+    },
+    runners,
+  })
+  const definitions = createExternalToolDefinitions({
+    launcher,
+    defaultsStore: store,
+    monitor,
+    config: cfg,
+    getDirectory,
+    listWorktrees,
+  })
+  const byName = name => definitions.find(item => item.name === name)
+  return {
+    launcher,
+    definitions,
+    list: byName(LIST_TOOL_NAME),
+    run: byName(RUN_TOOL_NAME),
+    start: byName(START_TOOL_NAME),
+    wait: byName(WAIT_TOOL_NAME),
+    listRuns: byName(LIST_RUNS_TOOL_NAME),
+    stop: byName(STOP_TOOL_NAME),
+  }
+}
+
+function createControlledRunner() {
+  const pending = new Map()
+  const calls = []
+  const runner = (options) => {
+    calls.push(options)
+    return new Promise((resolve, reject) => {
+      pending.set(options.prompt, { resolve, reject, options })
+    })
+  }
+  return { runner, pending, calls }
+}
+
+function sessionExec(sessionId, extra = {}) {
+  return {
+    agent: { session: { id: sessionId } },
+    signal: new AbortController().signal,
+    ...extra,
+  }
+}
+
 test('tool schemas expose no permission parameter and require agent and prompt', () => {
-  const { definitions, list, run } = createDefinitions()
-  assert.deepEqual(definitions.map(item => item.name), [LIST_TOOL_NAME, RUN_TOOL_NAME])
+  const { definitions, list, run, start, wait, listRuns, stop } = createDefinitions()
+  assert.deepEqual(definitions.map(item => item.name), [
+    LIST_TOOL_NAME, RUN_TOOL_NAME, START_TOOL_NAME, WAIT_TOOL_NAME, LIST_RUNS_TOOL_NAME, STOP_TOOL_NAME,
+  ])
+  for (const definition of definitions) {
+    assert.equal(definition.parameters.type, 'object')
+    assert.equal(definition.parameters.additionalProperties, false)
+    assert.equal('permission' in definition.parameters.properties, false)
+    assert.equal(definition.output.schema.type, 'string')
+    assert.equal(typeof definition.output.render, 'function')
+    assert.equal(typeof definition.execute, 'function')
+  }
   assert.equal(list.parameters.type, 'object')
   assert.equal(list.parameters.additionalProperties, false)
   assert.deepEqual(list.parameters.properties.agent.enum, ['antigravity', 'codex'])
@@ -86,11 +160,37 @@ test('tool schemas expose no permission parameter and require agent and prompt',
   assert.equal(run.parameters.properties.permission, undefined)
   assert.equal(run.parameters.properties.model.type, 'string')
   assert.equal(run.parameters.properties.effort.type, 'string')
+  assert.equal(run.parameters.properties.directory.type, 'string')
+  assert.match(run.parameters.properties.directory.description, /git worktree root/)
+  assert.match(run.description, /git worktree root/)
+  assert.match(run.description, /start_external_agent/)
   assert.equal(run.output.schema.type, 'string')
   assert.equal(typeof run.output.render, 'function')
   assert.equal(typeof run.execute, 'function')
   const rendered = run.output.render({}, 'hello')
   assert.deepEqual(rendered, [{ type: 'text', text: 'hello' }])
+
+  assert.deepEqual(start.parameters.required, ['agent', 'prompt'])
+  assert.deepEqual(start.parameters.properties.agent.enum, ['antigravity', 'codex'])
+  assert.equal(start.parameters.properties.permission, undefined)
+  assert.equal(start.parameters.properties.model.type, 'string')
+  assert.equal(start.parameters.properties.effort.type, 'string')
+  assert.equal(start.parameters.properties.directory.type, 'string')
+  assert.equal(start.isConcurrencySafe(), true)
+  assert.equal(wait.parameters.additionalProperties, false)
+  assert.deepEqual(wait.parameters.required, ['runIds'])
+  assert.equal(wait.parameters.properties.runIds.type, 'array')
+  assert.equal(wait.parameters.properties.runIds.items.type, 'string')
+  assert.equal(wait.parameters.properties.timeoutMs.type, 'integer')
+  assert.equal(wait.parameters.properties.timeoutMs.minimum, 0)
+  assert.equal(wait.parameters.properties.timeoutMs.maximum, 600000)
+  assert.equal(wait.isConcurrencySafe(), true)
+  assert.deepEqual(listRuns.parameters.properties, {})
+  assert.equal(listRuns.parameters.additionalProperties, false)
+  assert.equal(listRuns.isConcurrencySafe(), true)
+  assert.deepEqual(stop.parameters.required, ['runId'])
+  assert.equal(stop.parameters.properties.runId.type, 'string')
+  assert.equal(stop.isConcurrencySafe(), true)
 })
 
 test('formatModelList reports models, per-model efforts, defaults, permission and limits', () => {
@@ -158,6 +258,157 @@ test('run tool uses default model and effort, resolved permission, and returns f
     prompt: 'Do the task',
   })
   assert.equal(calls[0].context.cwd, path.join('C:', 'work'))
+})
+
+test('run tool accepts a registered worktree directory and passes it as the launcher cwd', async () => {
+  const temp = fs.mkdtempSync(path.join(import.meta.dirname, '.tmp-worktree-'))
+  try {
+    const sessionCwd = path.join(temp, 'repo')
+    const worktree = path.join(temp, 'repo-task')
+    fs.mkdirSync(sessionCwd)
+    fs.mkdirSync(worktree)
+    const realWorktree = fs.realpathSync(worktree)
+    const listCalls = []
+    const listWorktrees = async (cwd) => {
+      listCalls.push(cwd)
+      return [sessionCwd, worktree]
+    }
+    const { run, calls } = createDefinitions({ getDirectory: () => sessionCwd, listWorktrees })
+    const result = await run.execute({ agent: 'codex', prompt: 'Do the task', directory: worktree }, createExec())
+    assert.deepEqual(listCalls, [sessionCwd])
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].context.cwd, realWorktree)
+    assert.match(result, /^External agent completed: codex · model gpt-x · effort high · run run-1 · directory /)
+    assert.ok(result.includes(' · directory ' + realWorktree + '\n'))
+    assert.match(result, /FINAL ANSWER/)
+    if (process.platform === 'win32') {
+      const cased = await run.execute({ agent: 'codex', prompt: 'Case test', directory: worktree.toUpperCase() }, createExec())
+      assert.equal(calls[1].context.cwd, realWorktree)
+      assert.ok(cased.includes(' · directory ' + realWorktree))
+    }
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true })
+  }
+})
+
+test('run tool rejects invalid directories without probing options or calling the launcher', async () => {
+  const temp = fs.mkdtempSync(path.join(import.meta.dirname, '.tmp-directory-'))
+  try {
+    const repo = path.join(temp, 'repo')
+    const worktree = path.join(temp, 'repo-task')
+    const nested = path.join(worktree, 'sub')
+    const otherRepo = path.join(temp, 'other')
+    const outside = path.join(temp, 'outside')
+    fs.mkdirSync(repo)
+    fs.mkdirSync(worktree)
+    fs.mkdirSync(nested)
+    fs.mkdirSync(otherRepo)
+    fs.mkdirSync(outside)
+    const link = path.join(temp, 'link-outside')
+    fs.symlinkSync(outside, link, process.platform === 'win32' ? 'junction' : 'dir')
+    const file = path.join(temp, 'file.txt')
+    fs.writeFileSync(file, 'x')
+    let optionCalls = 0
+    let runCalls = 0
+    const launcher = {
+      async getOptions() { optionCalls += 1; return liveOptions },
+      async runAndWait() { runCalls += 1; return { id: 'run-1', status: 'done', finalText: 'FINAL ANSWER' } },
+    }
+    const listWorktrees = async () => [repo, worktree]
+    const { run } = createDefinitions({ launcher, getDirectory: () => repo, listWorktrees })
+    const reject = (directory, pattern) => assert.rejects(
+      () => run.execute({ agent: 'codex', prompt: 'x', directory }, createExec()),
+      pattern,
+    )
+    await reject(123, /absolute path/)
+    await reject('', /absolute path/)
+    await reject(path.join('relative', 'dir'), /absolute path/)
+    await reject(path.join(temp, 'missing'), /does not exist/)
+    await reject(file, /is not a directory/)
+    for (const candidate of [nested, otherRepo, link, temp]) {
+      await assert.rejects(
+        () => run.execute({ agent: 'codex', prompt: 'x', directory: candidate }, createExec()),
+        (error) => /is not a registered git worktree root of the current repository/.test(error.message)
+          && error.message.includes('Allowed worktrees:')
+          && error.message.includes(fs.realpathSync(worktree)),
+      )
+    }
+    assert.equal(optionCalls, 0)
+    assert.equal(runCalls, 0)
+
+    const nonGit = createDefinitions({
+      launcher,
+      getDirectory: () => temp,
+      listWorktrees: async () => { throw new Error('not a git repository') },
+    })
+    await assert.rejects(
+      () => nonGit.run.execute({ agent: 'codex', prompt: 'x', directory: worktree }, createExec()),
+      /Only when the current session is inside a git repository can directory be specified; omit directory to use the session working directory\./,
+    )
+    assert.equal(optionCalls, 0)
+    assert.equal(runCalls, 0)
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true })
+  }
+})
+
+test('parseWorktreeList reads worktree roots from porcelain output', () => {
+  const output = [
+    'worktree C:/work/repo',
+    'HEAD 1111111111111111111111111111111111111111',
+    'branch refs/heads/main',
+    '',
+    'worktree C:/work/repo-task',
+    'HEAD 2222222222222222222222222222222222222222',
+    'branch refs/heads/agent/task',
+    '',
+  ].join('\n')
+  assert.deepEqual(parseWorktreeList(output), ['C:/work/repo', 'C:/work/repo-task'])
+  assert.deepEqual(parseWorktreeList(''), [])
+})
+
+test('listGitWorktrees and resolveWorktreeDirectory accept a real git worktree root', async (t) => {
+  try {
+    execFileSync('git', ['--version'], { stdio: 'ignore', windowsHide: true })
+  } catch {
+    t.skip('git is not available')
+    return
+  }
+  const temp = fs.mkdtempSync(path.join(import.meta.dirname, '.tmp-git-'))
+  const git = (cwd, args) => execFileSync('git', ['-C', cwd, ...args], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+  })
+  try {
+    const repo = path.join(temp, 'repo')
+    const worktree = path.join(temp, 'repo-task')
+    fs.mkdirSync(repo)
+    git(repo, ['init'])
+    fs.writeFileSync(path.join(repo, 'README.md'), 'hello\n')
+    git(repo, ['add', 'README.md'])
+    git(repo, ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', 'commit', '-m', 'init'])
+    git(repo, ['worktree', 'add', worktree, '-b', 'task-branch'])
+    const realRepo = fs.realpathSync(repo)
+    const realWorktree = fs.realpathSync(worktree)
+    const roots = (await listGitWorktrees(repo)).map(root => fs.realpathSync(root))
+    assert.ok(roots.some(root => root.toLowerCase() === realRepo.toLowerCase()))
+    assert.ok(roots.some(root => root.toLowerCase() === realWorktree.toLowerCase()))
+    assert.equal(await resolveWorktreeDirectory(worktree, repo), realWorktree)
+    await assert.rejects(() => resolveWorktreeDirectory(path.join(worktree, 'README.md'), repo), /is not a directory/)
+    await assert.rejects(() => resolveWorktreeDirectory(path.join(worktree, 'sub'), repo), /does not exist/)
+    await assert.rejects(
+      () => resolveWorktreeDirectory(path.join(temp, 'outside'), repo),
+      /does not exist/,
+    )
+    fs.mkdirSync(path.join(worktree, 'sub'))
+    await assert.rejects(
+      () => resolveWorktreeDirectory(path.join(worktree, 'sub'), repo),
+      /is not a registered git worktree root of the current repository/,
+    )
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true })
+  }
 })
 
 test('run tool passes each harness resolved default permission and ignores tool permission args', async () => {
@@ -371,4 +622,308 @@ test('ACP and Codex message collectors extract final assistant text', () => {
   deltaOnly.push('item/agentMessage/delta', { delta: 'A' })
   deltaOnly.push('item/agentMessage/delta', { delta: 'B' })
   assert.equal(deltaOnly.text(), 'AB')
+})
+
+test('start_external_agent returns immediately with runId, defaults, permission and panel attribution', async () => {
+  const controlled = createControlledRunner()
+  const harness = createAsyncHarness({
+    runners: { codex: controlled.runner },
+    store: createStore({ version: 1, harnesses: { codex: { model: 'gpt-y', effort: 'medium', permission: 'allow' } } }),
+  })
+  try {
+    const controller = new AbortController()
+    const started = JSON.parse(await harness.start.execute(
+      { agent: 'codex', prompt: 'Background task', permission: 'readonly' },
+      sessionExec('session-1', { signal: controller.signal }),
+    ))
+    assert.match(started.runId, /^[0-9a-f-]{36}$/)
+    assert.equal(started.harness, 'codex')
+    assert.equal(started.status, 'running')
+    assert.equal(started.model, 'gpt-y')
+    assert.equal(started.effort, 'medium')
+    assert.equal(started.directory, path.join('C:', 'work'))
+    assert.equal(harness.launcher.activeCount(), 1)
+    assert.equal(controlled.calls.length, 1)
+    assert.equal(controlled.calls[0].permission, 'allow')
+    assert.equal(controlled.calls[0].cwd, path.join('C:', 'work'))
+
+    controller.abort('tool call finished')
+    await new Promise(resolve => setTimeout(resolve, 0))
+    assert.equal(harness.launcher.activeCount(), 1)
+    assert.equal(harness.launcher.getRun(started.runId, 'session-1').status, 'running')
+
+    const snapshot = harness.launcher.merge({
+      runs: [],
+      session: { id: 'session-1', matchedCount: 0 },
+      limits: { maxRuns: 30, lookbackHours: 24 },
+      totalRecent: 0,
+      generatedAt: Date.now(),
+    }, 'session-1')
+    assert.equal(snapshot.runs.length, 1)
+    assert.equal(snapshot.runs[0].status, 'running')
+    assert.equal(snapshot.runs[0].launchId, started.runId)
+    assert.equal(snapshot.runs[0].cancellable, true)
+
+    controlled.pending.get('Background task').resolve({ status: 'completed', finalText: 'finished later' })
+    const settled = await harness.launcher.waitRuns([started.runId], 'session-1', { timeoutMs: 1000 })
+    assert.equal(settled.allDone, true)
+    const done = harness.launcher.getRun(started.runId, 'session-1')
+    assert.equal(done.status, 'done')
+    assert.equal(done.summary, 'finished later')
+    assert.equal(done.directory, path.join('C:', 'work'))
+  } finally {
+    harness.launcher.stop()
+  }
+})
+
+test('start_external_agent validates directory and inputs without launching invalid runs', async () => {
+  const temp = fs.mkdtempSync(path.join(import.meta.dirname, '.tmp-start-'))
+  const controlled = createControlledRunner()
+  let harness
+  try {
+    const repo = path.join(temp, 'repo')
+    const worktree = path.join(temp, 'repo-task')
+    const nested = path.join(worktree, 'sub')
+    fs.mkdirSync(repo)
+    fs.mkdirSync(worktree)
+    fs.mkdirSync(nested)
+    const realWorktree = fs.realpathSync(worktree)
+    harness = createAsyncHarness({
+      runners: { codex: controlled.runner },
+      getDirectory: () => repo,
+      listWorktrees: async () => [repo, worktree],
+    })
+    await assert.rejects(
+      () => harness.start.execute({ agent: 'codex', prompt: 'x', directory: nested }, createExec()),
+      /is not a registered git worktree root of the current repository/,
+    )
+    await assert.rejects(
+      () => harness.start.execute({ agent: 'codex', prompt: 'x', directory: 'relative/path' }, createExec()),
+      /must be an absolute path/,
+    )
+    await assert.rejects(
+      () => harness.start.execute({ agent: 'antigravity', prompt: 'x', model: 'missing' }, createExec()),
+      /Unknown model "missing" for antigravity/,
+    )
+    await assert.rejects(
+      () => harness.start.execute({ agent: 'antigravity', prompt: 'x', model: 'claude-opus-5-5', effort: 'xhigh' }, createExec()),
+      /Invalid effort "xhigh"/,
+    )
+    await assert.rejects(() => harness.start.execute({ agent: 'codex', prompt: '  ' }, createExec()), /prompt cannot be empty/)
+    await assert.rejects(() => harness.start.execute({ agent: 'unknown', prompt: 'x' }, createExec()), /Unknown external agent/)
+    await assert.rejects(
+      () => harness.start.execute({ agent: 'codex', prompt: 'x' }, { signal: new AbortController().signal }),
+      /requires a calling agent session/,
+    )
+    assert.equal(harness.launcher.activeCount(), 0)
+    assert.equal(controlled.calls.length, 0)
+
+    const started = JSON.parse(await harness.start.execute(
+      { agent: 'codex', prompt: 'Worktree task', directory: worktree },
+      sessionExec('session-1'),
+    ))
+    assert.equal(started.directory, realWorktree)
+    assert.equal(controlled.calls.length, 1)
+    assert.equal(controlled.calls[0].cwd, realWorktree)
+    harness.launcher.stop()
+  } finally {
+    harness?.launcher.stop()
+    fs.rmSync(temp, { recursive: true, force: true })
+  }
+})
+
+test('multiple start_external_agent runs run concurrently up to the four-run limit', async () => {
+  const controlled = createControlledRunner()
+  const harness = createAsyncHarness({ runners: { codex: controlled.runner } })
+  try {
+    const results = await Promise.all([0, 1, 2, 3].map(index => harness.start.execute(
+      { agent: 'codex', prompt: 'parallel ' + index },
+      sessionExec('session-1'),
+    )))
+    const ids = results.map(raw => JSON.parse(raw).runId)
+    assert.equal(new Set(ids).size, 4)
+    assert.equal(harness.launcher.activeCount(), 4)
+    assert.deepEqual(results.map(raw => JSON.parse(raw).status), ['running', 'running', 'running', 'running'])
+    await assert.rejects(
+      () => harness.start.execute({ agent: 'codex', prompt: 'fifth' }, sessionExec('session-1')),
+      /Too many external agent runs are active \(limit 4\)/,
+    )
+    assert.equal(controlled.calls.length, 4)
+    const stopped = JSON.parse(await harness.stop.execute({ runId: ids[0] }, sessionExec('session-1')))
+    assert.equal(stopped.status, 'failed')
+    assert.equal(stopped.errorCode, 'cancelled')
+    const replacement = JSON.parse(await harness.start.execute(
+      { agent: 'codex', prompt: 'replacement' },
+      sessionExec('session-1'),
+    ))
+    assert.equal(replacement.status, 'running')
+    assert.equal(harness.launcher.activeCount(), 4)
+  } finally {
+    harness.launcher.stop()
+  }
+})
+
+test('wait_external_agent reports running, done, failed and timeout states without cancelling on timeout', async () => {
+  const controlled = createControlledRunner()
+  const harness = createAsyncHarness({ runners: { codex: controlled.runner } })
+  try {
+    const startedA = JSON.parse(await harness.start.execute({ agent: 'codex', prompt: 'task A' }, createExec()))
+    const startedB = JSON.parse(await harness.start.execute({ agent: 'codex', prompt: 'task B' }, createExec()))
+
+    const timedOut = JSON.parse(await harness.wait.execute(
+      { runIds: [startedA.runId], timeoutMs: 20 },
+      createExec(),
+    ))
+    assert.equal(timedOut.allDone, false)
+    assert.equal(timedOut.timedOut, true)
+    assert.equal(timedOut.runs.length, 1)
+    assert.equal(timedOut.runs[0].runId, startedA.runId)
+    assert.equal(timedOut.runs[0].status, 'running')
+    assert.equal('finalText' in timedOut.runs[0], false)
+    assert.equal(harness.launcher.activeCount(), 2)
+    assert.equal(harness.launcher.getRun(startedA.runId, 'session-1').status, 'running')
+
+    controlled.pending.get('task B').resolve({ status: 'completed', finalText: 'B completed' })
+    const partial = JSON.parse(await harness.wait.execute(
+      { runIds: [startedA.runId, startedB.runId], timeoutMs: 30 },
+      createExec(),
+    ))
+    assert.equal(partial.allDone, false)
+    assert.deepEqual(partial.runs.map(item => item.runId), [startedA.runId, startedB.runId])
+    assert.equal(partial.runs[0].status, 'running')
+    assert.equal(partial.runs[1].status, 'done')
+    assert.equal(partial.runs[1].finalText, 'B completed')
+    assert.equal(partial.runs[1].summary, 'B completed')
+
+    controlled.pending.get('task A').reject(new LaunchFailure('protocol', 'bad frame'))
+    const failed = JSON.parse(await harness.wait.execute(
+      { runIds: [startedA.runId, startedB.runId] },
+      createExec(),
+    ))
+    assert.equal(failed.allDone, true)
+    assert.equal(failed.timedOut, false)
+    assert.deepEqual(failed.runs.map(item => item.runId), [startedA.runId, startedB.runId])
+    assert.equal(failed.runs[0].status, 'failed')
+    assert.equal(failed.runs[0].errorCode, 'protocol')
+    assert.equal(failed.runs[0].error, 'The external agent protocol failed.')
+    assert.equal(failed.runs[0].errorDetail, 'bad frame')
+    assert.equal('finalText' in failed.runs[0], false)
+    assert.equal(failed.runs[1].status, 'done')
+  } finally {
+    harness.launcher.stop()
+  }
+})
+
+test('wait, stop, list and start reject cross-session or unknown runs and validate inputs', async () => {
+  const controlled = createControlledRunner()
+  const harness = createAsyncHarness({ runners: { codex: controlled.runner } })
+  try {
+    const started = JSON.parse(await harness.start.execute({ agent: 'codex', prompt: 'owned run' }, sessionExec('session-1')))
+    const other = sessionExec('session-2')
+
+    await assert.rejects(() => harness.wait.execute({}, createExec()), /runIds must be a non-empty array/)
+    await assert.rejects(() => harness.wait.execute({ runIds: [] }, createExec()), /runIds must be a non-empty array/)
+    await assert.rejects(() => harness.wait.execute({ runIds: [''] }, createExec()), /non-empty string/)
+    for (const timeoutMs of [-1, 600001, 1.5, '1000', Number.NaN]) {
+      await assert.rejects(
+        () => harness.wait.execute({ runIds: [started.runId], timeoutMs }, createExec()),
+        /timeoutMs must be an integer between 0 and 600000/,
+      )
+    }
+    await assert.rejects(
+      () => harness.wait.execute({ runIds: [started.runId] }, other),
+      /not found for the current session/,
+    )
+    await assert.rejects(
+      () => harness.wait.execute({ runIds: ['unknown-run'] }, createExec()),
+      /not found for the current session/,
+    )
+    await assert.rejects(
+      () => harness.stop.execute({ runId: started.runId }, other),
+      /not found for the current session/,
+    )
+    await assert.rejects(
+      () => harness.stop.execute({ runId: 'unknown-run' }, createExec()),
+      /not found for the current session/,
+    )
+    await assert.rejects(() => harness.stop.execute({ runId: '' }, createExec()), /runId must be a non-empty string/)
+    await assert.rejects(
+      () => harness.stop.execute({ runId: started.runId }, { signal: new AbortController().signal }),
+      /requires a calling agent session/,
+    )
+    assert.deepEqual(JSON.parse(await harness.listRuns.execute({}, other)).runs, [])
+    assert.deepEqual(JSON.parse(await harness.listRuns.execute({}, createExec())).runs.map(item => item.runId), [started.runId])
+    assert.equal(harness.launcher.activeCount(), 1)
+    assert.equal(harness.launcher.getRun(started.runId, 'session-1').status, 'running')
+
+    let waitPromise = harness.wait.execute({ runIds: [started.runId], timeoutMs: 5000 }, sessionExec('session-1'))
+    const stopped = JSON.parse(await harness.stop.execute({ runId: started.runId }, sessionExec('session-1')))
+    assert.equal(stopped.runId, started.runId)
+    assert.equal(stopped.status, 'failed')
+    assert.equal(stopped.errorCode, 'cancelled')
+    assert.equal(stopped.error, 'The run was cancelled.')
+    const waited = JSON.parse(await waitPromise)
+    assert.equal(waited.allDone, true)
+    assert.equal(waited.runs[0].status, 'failed')
+    assert.equal(waited.runs[0].errorCode, 'cancelled')
+    await assert.rejects(
+      () => harness.stop.execute({ runId: started.runId }, sessionExec('session-1')),
+      /not running/,
+    )
+    waitPromise = harness.wait.execute({ runIds: [started.runId], timeoutMs: 1000 }, sessionExec('session-1'))
+    const afterStop = JSON.parse(await waitPromise)
+    assert.equal(afterStop.allDone, true)
+    assert.equal(afterStop.runs[0].status, 'failed')
+  } finally {
+    harness.launcher.stop()
+  }
+})
+
+test('list_external_agent_runs lists only the current session, newest first, with safe fields', async () => {
+  let tick = 1000
+  const controlled = createControlledRunner()
+  const harness = createAsyncHarness({
+    runners: { codex: controlled.runner },
+    now: () => { tick += 10; return tick },
+  })
+  try {
+    const first = JSON.parse(await harness.start.execute({ agent: 'codex', prompt: 'first done task' }, sessionExec('session-1')))
+    const other = JSON.parse(await harness.start.execute({ agent: 'codex', prompt: 'other session task' }, sessionExec('session-2')))
+    const second = JSON.parse(await harness.start.execute({ agent: 'codex', prompt: 'second running task' }, sessionExec('session-1')))
+    const third = JSON.parse(await harness.start.execute({ agent: 'codex', prompt: 'third failed task' }, sessionExec('session-1')))
+
+    controlled.pending.get('first done task').resolve({ status: 'completed', finalText: 'first summary text' })
+    controlled.pending.get('third failed task').reject(new LaunchFailure('timeout', 'took too long'))
+    await harness.launcher.waitRuns([first.runId, third.runId], 'session-1', { timeoutMs: 1000 })
+
+    const mine = JSON.parse(await harness.listRuns.execute({}, sessionExec('session-1')))
+    assert.deepEqual(mine.runs.map(item => item.runId), [third.runId, second.runId, first.runId])
+    const forbidden = ['controller', 'promise', 'timer', 'unlinkSignal', 'resolveSettled', 'settled', 'result']
+    for (const item of mine.runs) {
+      for (const key of forbidden) assert.equal(key in item, false)
+      assert.equal(item.harness, 'codex')
+      assert.equal(item.model, 'gpt-x')
+      assert.equal(item.effort, 'high')
+      assert.equal(item.directory, path.join('C:', 'work'))
+      assert.equal(typeof item.startedAt, 'number')
+      assert.equal(typeof item.updatedAt, 'number')
+      assert.match(item.title, /task/)
+    }
+    assert.equal(mine.runs[0].status, 'failed')
+    assert.equal(mine.runs[0].errorCode, 'timeout')
+    assert.equal(mine.runs[0].error, 'The run timed out.')
+    assert.equal(mine.runs[0].errorDetail, 'took too long')
+    assert.equal(mine.runs[1].status, 'running')
+    assert.equal('finalText' in mine.runs[1], false)
+    assert.equal('summary' in mine.runs[1], false)
+    assert.equal(mine.runs[2].status, 'done')
+    assert.equal(mine.runs[2].summary, 'first summary text')
+    assert.equal('finalText' in mine.runs[2], false)
+
+    const others = JSON.parse(await harness.listRuns.execute({}, sessionExec('session-2')))
+    assert.deepEqual(others.runs.map(item => item.runId), [other.runId])
+    assert.equal(others.runs[0].status, 'running')
+  } finally {
+    harness.launcher.stop()
+  }
 })

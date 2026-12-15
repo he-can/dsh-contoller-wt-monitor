@@ -6,6 +6,9 @@
         lookbackHours: 24
         maxRuns: 30
         staleAfterMs: 300000
+        watchdogIntervalMs: 30000
+        stallWarnAfterMs: 180000
+        loopWarnRepeats: 5
         agyCommand: agy
         codexCommand: codex
         probeTimeoutMs: 15000

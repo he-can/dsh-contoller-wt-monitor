@@ -92,7 +92,10 @@ export function apply(ctx, config = {}) {
     monitor.start()
     return () => monitor.stop()
   }, 'antigravity-monitor: poller')
-  ctx.effect(() => () => launcher.stop(), 'antigravity-monitor: launcher')
+  ctx.effect(() => {
+    launcher.startWatchdog()
+    return () => launcher.stop()
+  }, 'antigravity-monitor: launcher')
 
   const register = (routePath, handler, label) => {
     ctx.effect(() => ctx.webServer.register({

@@ -551,3 +551,97 @@ test('mergeLauncherRuns exposes launchId and cancellable only for running launch
   assert.equal(logOnly.launchId, undefined)
   assert.equal(logOnly.cancellable, undefined)
 })
+
+test('Launcher.startBackground stores cwd, exposes safe session-scoped views and waits without cancelling on timeout', async () => {
+  let tick = 1000
+  const pending = new Map()
+  const launcher = new Launcher({
+    monitor: { sessionCwd: (sessionId) => (sessionId === 'sess' ? 'C:\\work' : null) },
+    now: () => { tick += 10; return tick },
+    runners: {
+      codex: (options) => new Promise((resolve, reject) => {
+        pending.set(options.prompt, { resolve, reject })
+      }),
+    },
+  })
+  const input = {
+    sessionId: 'sess', harness: 'codex', model: 'm', effort: 'high', permission: 'readonly', prompt: 'background',
+  }
+  assert.throws(
+    () => launcher.startBackground({ ...input, sessionId: 'missing' }),
+    (error) => error instanceof LaunchError && error.status === 400 && error.code === 'sessionNotFound',
+  )
+  const run = launcher.startBackground(input, { cwd: 'C:\\work\\wt' })
+  assert.equal(run.cwd, 'C:\\work\\wt')
+  assert.equal(run.status, 'running')
+  assert.equal(run.unlinkSignal, null)
+
+  const view = launcher.getRun(run.id, 'sess')
+  assert.equal(view.runId, run.id)
+  assert.equal(view.directory, 'C:\\work\\wt')
+  assert.equal(view.status, 'running')
+  assert.equal('finalText' in view, false)
+  for (const key of ['controller', 'promise', 'timer', 'unlinkSignal', 'resolveSettled', 'settled', 'result', 'sessionId']) {
+    assert.equal(key in view, false)
+  }
+  assert.throws(
+    () => launcher.getRun(run.id, 'other'),
+    (error) => error instanceof LaunchError && error.status === 404 && error.code === 'notFound',
+  )
+  assert.throws(
+    () => launcher.getRun('missing', 'sess'),
+    (error) => error instanceof LaunchError && error.status === 404 && error.code === 'notFound',
+  )
+  assert.deepEqual(launcher.listRuns('other'), [])
+  assert.deepEqual(launcher.listRuns('sess').map(item => item.runId), [run.id])
+  await assert.rejects(
+    () => launcher.waitRuns([run.id], 'other', { timeoutMs: 10 }),
+    (error) => error instanceof LaunchError && error.status === 404 && error.code === 'notFound',
+  )
+  assert.throws(
+    () => launcher.stopRun(run.id, 'other'),
+    (error) => error instanceof LaunchError && error.status === 404 && error.code === 'notFound',
+  )
+
+  const timed = await launcher.waitRuns([run.id], 'sess', { timeoutMs: 10 })
+  assert.equal(timed.allDone, false)
+  assert.equal(timed.timedOut, true)
+  assert.equal(timed.runs[0].status, 'running')
+  assert.equal('finalText' in timed.runs[0], false)
+  assert.equal(run.status, 'running')
+  assert.equal(launcher.activeCount(), 1)
+
+  const stopped = launcher.stopRun(run.id, 'sess')
+  assert.equal(stopped.status, 'failed')
+  assert.equal(stopped.errorCode, 'cancelled')
+  const settled = await launcher.waitRuns([run.id], 'sess', { timeoutMs: 1000 })
+  assert.equal(settled.allDone, true)
+  assert.equal(settled.timedOut, false)
+  assert.equal(settled.runs[0].status, 'failed')
+  assert.equal(settled.runs[0].errorCode, 'cancelled')
+
+  const second = launcher.startBackground({ ...input, prompt: 'second' }, { cwd: 'C:\\work\\wt' })
+  const third = launcher.startBackground({ ...input, prompt: 'third' }, { cwd: 'C:\\work\\wt' })
+  pending.get('third').resolve({ status: 'completed', finalText: 'third result' })
+  await launcher.waitRuns([third.id], 'sess', { timeoutMs: 1000 })
+  const listed = launcher.listRuns('sess')
+  assert.deepEqual(listed.map(item => item.runId), [third.id, second.id, run.id])
+  assert.equal(listed[0].status, 'done')
+  assert.equal(listed[0].summary, 'third result')
+  assert.equal('finalText' in listed[0], false)
+  assert.equal(listed[1].status, 'running')
+  assert.equal(listed[2].status, 'failed')
+  assert.equal(listed[2].errorCode, 'cancelled')
+  assert.equal(listed[2].error, 'The run was cancelled.')
+  assert.equal(listed[2].errorDetail, '')
+  assert.equal(launcher.listRuns('sess', { limit: 2 }).length, 2)
+
+  const fallback = launcher.startBackground({ ...input, prompt: 'default cwd' })
+  assert.equal(fallback.cwd, 'C:\\work')
+  launcher.stop()
+  assert.equal(launcher.activeCount(), 0)
+  assert.throws(
+    () => launcher.startBackground({ ...input, prompt: 'after stop' }),
+    (error) => error instanceof LaunchError && error.status === 503 && error.code === 'unavailable',
+  )
+})

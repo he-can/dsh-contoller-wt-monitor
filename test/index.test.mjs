@@ -83,7 +83,10 @@ test('Host registers state, options, defaults and cancel routes plus optional AI
     assert.equal(host.routes.find(route => route.path === OPTIONS_PATH).handler.length, 3)
     assert.equal(host.routes.find(route => route.path === DEFAULTS_PATH).handler.length, 3)
     assert.equal(host.routes.find(route => route.path === CANCEL_PATH).handler.length, 3)
-    assert.deepEqual(host.registered.map(definition => definition.name), ['list_external_agent_models', 'run_external_agent'])
+    assert.deepEqual(host.registered.map(definition => definition.name), [
+      'list_external_agent_models', 'run_external_agent', 'start_external_agent',
+      'wait_external_agent', 'list_external_agent_runs', 'stop_external_agent',
+    ])
   } finally {
     host.dispose()
   }
