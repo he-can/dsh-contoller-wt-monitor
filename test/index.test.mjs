@@ -332,9 +332,13 @@ test('watchdog notifier follows only the owning session live agent with a user-v
   assert.throws(() => failing(run, [], 'x'), /queue failed/)
 })
 
-test('Host wires real user-message events to launcher response tracking and cleans up on dispose', () => {
+test('Host wires real user-message events and delivered reminders to launcher tracking and cleans up on dispose', () => {
   const calls = []
-  const launcher = { noteUserResponse: (sessionId) => { calls.push(sessionId); return true } }
+  const reminders = []
+  const launcher = {
+    noteUserResponse: (sessionId) => { calls.push(sessionId); return true },
+    noteReminderDelivered: (sessionId, text) => { reminders.push({ sessionId, text }); return true },
+  }
   const removers = []
   const listeners = new Map()
   const ctx = {
@@ -370,6 +374,7 @@ test('Host wires real user-message events to launcher response tracking and clea
     message: { id: 'm3', role: 'user', content: [], source: { kind: 'schedule' } },
   })
   assert.deepEqual(calls, ['sess-a'], 'plugin reminders and other non-user sources are ignored')
+  assert.deepEqual(reminders, [], 'queued reminders in the inbox do not arm auto-stop')
 
   emit('agent/inbox/inserted', {
     agent: { id: 'sess-b' },
@@ -383,10 +388,14 @@ test('Host wires real user-message events to launcher response tracking and clea
   })
   emit('session/event', { id: 'sess-c' }, {
     type: 'user/message',
-    data: { id: 'm6', role: 'user', content: [], source: { kind: 'antigravity-monitor' } },
+    data: {
+      id: 'm6', role: 'user', source: { kind: 'antigravity-monitor' },
+      content: [{ type: 'image', text: 'ignored' }, { type: 'text', text: '[外部运行告警]' }, { type: 'text', text: '- runId：run-xyz' }],
+    },
   })
   emit('session/event', { id: 'sess-c' }, { type: 'assistant/message', data: {} })
-  assert.deepEqual(calls, ['sess-a', 'sess-b', 'sess-c'])
+  assert.deepEqual(calls, ['sess-a', 'sess-b', 'sess-c'], 'plugin reminders are not treated as user responses')
+  assert.deepEqual(reminders, [{ sessionId: 'sess-c', text: '[外部运行告警]\n- runId：run-xyz' }])
 
   detach()
   assert.ok(removers.every(remove => typeof remove === 'function'))
@@ -395,7 +404,12 @@ test('Host wires real user-message events to launcher response tracking and clea
     agent: { id: 'sess-d' },
     message: { id: 'm7', role: 'user', content: [], source: { kind: 'user' } },
   })
+  emit('session/event', { id: 'sess-d' }, {
+    type: 'user/message',
+    data: { id: 'm8', role: 'user', content: [{ type: 'text', text: '- runId：run-other' }], source: { kind: 'antigravity-monitor' } },
+  })
   assert.deepEqual(calls, ['sess-a', 'sess-b', 'sess-c'], 'listeners are removed after dispose')
+  assert.equal(reminders.length, 1)
 })
 
 test('Host registers and disposes the user-response event listeners through ctx.effect', () => {

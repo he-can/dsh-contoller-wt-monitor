@@ -135,7 +135,9 @@ test('mergeLauncherRuns dedupes by external id and synthesizes missing log runs'
   ]
   const merged = mergeLauncherRuns(snapshot, launches, 'sess', now)
   assert.equal(merged.runs.length, 3)
-  const logRun = merged.runs.find(run => run.key === 'codex:roll-1')
+  const logRun = merged.runs.find(run => run.key === 'launch:l1')
+  assert.ok(logRun, 'matched log run keeps the stable launcher key')
+  assert.equal(merged.runs.some(run => run.key === 'codex:roll-1'), false)
   assert.equal(logRun.status, 'done')
   assert.equal(logRun.model, 'deepseek-v4.1-flash')
   assert.equal(logRun.effort, 'high')
@@ -211,19 +213,20 @@ test('scopeSnapshotToSession keeps only the requested session after the full lau
     launch('l5', 'other', 'codex', 'Other task', { externalId: 'thread-other', updatedAt: 1750 }),
   ]
   const merged = mergeLauncherRuns(snapshot, launches, 'sess', 5000)
-  assert.ok(merged.runs.some(run => run.key === 'codex:unmatched'))
+  assert.ok(merged.runs.some(run => run.key === 'launch:l5'))
+  assert.equal(merged.runs.some(run => run.key === 'codex:unmatched'), false)
   assert.ok(merged.runs.some(run => run.key === 'launch:l4'))
   const scoped = scopeSnapshotToSession(merged, 'sess')
-  assert.deepEqual(scoped.runs.map(run => run.key), ['antigravity:matched', 'launch:l3', 'codex:bound-log'])
+  assert.deepEqual(scoped.runs.map(run => run.key), ['antigravity:matched', 'launch:l3', 'launch:l1'])
   assert.ok(scoped.runs.every(run => run.matched === true))
-  const bound = scoped.runs.find(run => run.key === 'codex:bound-log')
+  const bound = scoped.runs.find(run => run.key === 'launch:l1')
   assert.equal(bound.launched, true)
   assert.equal(bound.status, 'done')
   assert.equal(bound.model, 'model-l1')
   assert.equal(bound.effort, 'high')
   assert.deepEqual(bound.steps, [{ kind: 'assistant', text: 'step' }])
   assert.equal(bound.tokens.total, 15)
-  assert.equal(scoped.runs.some(run => run.key === 'launch:l1'), false)
+  assert.equal(scoped.runs.some(run => run.key === 'codex:bound-log'), false)
   assert.equal(scoped.runs.find(run => run.key === 'launch:l3').summary, 'fresh summary')
   assert.equal(scoped.runs.some(run => run.key === 'launch:l2' || run.key === 'launch:l4'), false)
   assert.equal(scoped.session.promptCount, 1)
@@ -306,7 +309,8 @@ test('Launcher.merge does not leak session attribution between sequential calls'
     generatedAt: 1000,
   }
   const mine = launcher.merge(snapshot, 'sess-a')
-  assert.deepEqual(mine.runs.map(run => run.key), ['codex:roll-1'])
+  assert.deepEqual(mine.runs.map(run => run.key), ['launch:a'])
+  assert.equal(mine.runs[0].launched, true)
   assert.equal(mine.runs[0].matched, true)
   assert.equal(mine.runs[0].launched, true)
   assert.equal(mine.runs[0].tokens.total, 2)
@@ -530,11 +534,11 @@ test('mergeLauncherRuns exposes launchId and cancellable only for running launch
   ]
   const merged = mergeLauncherRuns(snapshot, launches, 'sess', 2000)
 
-  const logRunning = merged.runs.find(run => run.key === 'codex:log-running')
+  const logRunning = merged.runs.find(run => run.key === 'launch:l-run')
   assert.equal(logRunning.status, 'running')
   assert.equal(logRunning.launchId, 'l-run')
   assert.equal(logRunning.cancellable, true)
-  const logDone = merged.runs.find(run => run.key === 'codex:log-done')
+  const logDone = merged.runs.find(run => run.key === 'launch:l-done')
   assert.equal(logDone.status, 'done')
   assert.equal(logDone.launchId, undefined)
   assert.equal(logDone.cancellable, undefined)
@@ -644,4 +648,90 @@ test('Launcher.startBackground stores cwd, exposes safe session-scoped views and
     () => launcher.startBackground({ ...input, prompt: 'after stop' }),
     (error) => error instanceof LaunchError && error.status === 503 && error.code === 'unavailable',
   )
+})
+
+test('mergeLauncherRuns keeps a stable launcher key when a run binds to its log counterpart', () => {
+  const logRun = {
+    key: 'codex:log-1', harness: 'codex', externalId: 'ext-1', status: 'running', title: 'Task',
+    startedAt: 1000, updatedAt: 1000, matched: false, matchedTool: null, steps: [], tokens: {},
+  }
+  const snapshot = (runs) => ({
+    runs: runs.map(run => ({ ...run })),
+    session: { id: 'sess', matchedCount: 0 },
+    limits: { maxRuns: 30, lookbackHours: 24 },
+    totalRecent: runs.length,
+    generatedAt: 1000,
+  })
+  const launch = {
+    id: 'l1', key: 'launch:l1', sessionId: 'sess', harness: 'codex', model: 'm', modelFamily: 'm',
+    effort: 'high', prompt: 'Task', status: 'running', externalId: 'ext-1', startedAt: 1000,
+    updatedAt: 1000, errorCode: '', error: '',
+  }
+  const before = mergeLauncherRuns(snapshot([]), [launch], 'sess', 1000)
+  assert.equal(before.runs[0].key, 'launch:l1')
+  const merged = mergeLauncherRuns(snapshot([logRun]), [launch], 'sess', 2000)
+  assert.equal(merged.runs.length, 1, 'log run is deduped against the launch')
+  assert.equal(merged.runs[0].key, 'launch:l1', 'key stays stable before and after merging')
+  assert.equal(merged.runs[0].matched, true)
+  assert.equal(merged.runs[0].launched, true)
+
+  const duplicate = { ...launch, id: 'l2', key: 'launch:l2' }
+  const deduped = mergeLauncherRuns(snapshot([logRun]), [launch, duplicate], 'sess', 2000)
+  assert.equal(deduped.runs.some(run => run.key === 'launch:l1'), true)
+  assert.equal(deduped.runs.some(run => run.key === 'launch:l2'), true, 'renamed log run is not matched twice')
+  assert.equal(deduped.runs.find(run => run.key === 'launch:l1').launched, true)
+})
+
+test('Launcher.getOptions caches live probes for 5 minutes and fallback probes for 30 seconds', async () => {
+  let clock = 1000000
+  let agyMode = 'live'
+  let codexCalls = 0
+  const liveModels = (name) => ({
+    models: [{ id: name + '-model', name: name + '-model', efforts: [{ id: 'low', name: 'Low' }], defaultEffort: 'low' }],
+    defaultModel: name + '-model',
+    defaultEffort: 'low',
+  })
+  const launcher = new Launcher({
+    monitor: {},
+    now: () => clock,
+    probe: {
+      antigravity: async () => {
+        if (agyMode !== 'live') throw new Error('probe failed')
+        return liveModels('agy')
+      },
+      codex: async () => {
+        codexCalls += 1
+        return liveModels('codex')
+      },
+    },
+  })
+  try {
+    const live = await launcher.getOptions()
+    assert.equal(live.harnesses.antigravity.source, 'live')
+    assert.equal(live.harnesses.codex.source, 'live')
+    assert.equal(codexCalls, 1)
+
+    clock += 5 * 60 * 1000 - 1
+    assert.equal(await launcher.getOptions(), live, 'live cache still valid just before 5 minutes')
+    assert.equal(codexCalls, 1)
+    clock += 1
+    await launcher.getOptions()
+    assert.equal(codexCalls, 2, 'live cache expires after 5 minutes')
+
+    agyMode = 'fallback'
+    clock += 5 * 60 * 1000
+    codexCalls = 0
+    const fallback = await launcher.getOptions()
+    assert.equal(fallback.harnesses.antigravity.source, 'fallback')
+    assert.equal(codexCalls, 1)
+
+    clock += 30 * 1000 - 1
+    assert.equal(await launcher.getOptions(), fallback, 'fallback cache still valid just before 30 seconds')
+    assert.equal(codexCalls, 1)
+    clock += 1
+    await launcher.getOptions()
+    assert.equal(codexCalls, 2, 'fallback cache expires after 30 seconds')
+  } finally {
+    launcher.stop()
+  }
 })

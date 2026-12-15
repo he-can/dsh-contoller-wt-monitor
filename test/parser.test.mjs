@@ -8,6 +8,7 @@ import {
   extractAntigravityPrompt, summarizeArgs,
 } from '../lib/parser.js'
 import { Monitor, extractSessionPrompts, promptsMatch, scopeSnapshotToSession } from '../lib/monitor.js'
+import { composeAntigravityPrompt } from '../lib/acp.js'
 
 const fixtures = path.join(import.meta.dirname, 'fixtures')
 const lines = name => fs.readFileSync(path.join(fixtures, name), 'utf8').split('\n').filter(Boolean)
@@ -134,14 +135,31 @@ test('Parser summaries clip long final answers to the snapshot limit', () => {
   assert.equal(view.summary.endsWith('…'), true)
 })
 
-test('Prompt matching accepts exact, wrapped and prefix-equal prompts', () => {
+test('Prompt matching accepts exact, complete prefix and whole-segment wrappers only', () => {
   assert.equal(promptsMatch('Read seed.txt', 'Read seed.txt'), true)
   assert.equal(promptsMatch('please Read seed.txt now', 'Read seed.txt'), false)
   assert.equal(promptsMatch('Read \\seed.txt and reply with the contents of the file now', 'Read \\seed.txt and reply with the contents'), true)
   assert.equal(promptsMatch('abc', 'xyz'), false)
+
+  const prefix = 'Please inspect the repository, run the full test suite, and summarize every failing case in detail.'
+  const extended = prefix + ' Then propose a minimal patch.'
+  assert.equal(promptsMatch(prefix, extended), true, 'complete prefix matches when the shorter side is long enough')
+  assert.equal(promptsMatch(prefix, 'Wrapped context: ' + prefix + ' End of wrapped context.'), true, 'whole-segment wrapped prompt matches')
+
+  const shared = 'A'.repeat(80)
+  const left = shared + ' finish by updating the README and changelog for release.'
+  const right = shared + ' instead refactor the launcher and delete old tests completely.'
+  assert.equal(promptsMatch(left, right), false, 'sharing only the first 80 characters is not a match')
+
+  const short = 'short prompt under forty chars'
+  assert.equal(promptsMatch(short, short + ' with a long suffix that should not be attributed'), false)
+
+  const composed = composeAntigravityPrompt(prefix, { allowSubagents: false, maxDepth: 1, maxConcurrent: 4 })
+  const extracted = extractAntigravityPrompt('<USER_REQUEST>\n' + composed + '\n</USER_REQUEST>')
+  assert.equal(promptsMatch(prefix, extracted), true, 'stripped Antigravity policy prefix still matches the original prompt')
 })
 
-test('extractSessionPrompts reads object and string dispatch arguments including run_external_agent', () => {
+test('extractSessionPrompts reads object and string dispatch arguments including run_external_agent and start_external_agent', () => {
   const jsonl = [
     { type: 'tool/ptc-dispatch', data: { name: 'subagent_antigravity', arguments: { prompt: 'alpha prompt', name: 'x' } } },
     { type: 'tool/call', data: { name: 'subagent_codex', arguments: JSON.stringify({ prompt: 'beta prompt' }) } },
@@ -150,6 +168,11 @@ test('extractSessionPrompts reads object and string dispatch arguments including
     { type: 'tool/call', data: { name: 'run_external_agent', arguments: JSON.stringify({ name: 'codex', prompt: 'epsilon prompt' }) } },
     { type: 'tool/call', data: { name: 'run_external_agent', arguments: JSON.stringify({ agent: 'other', prompt: 'ignored' }) } },
     { type: 'tool/call', data: { name: 'run_external_agent', arguments: JSON.stringify({ agent: 'codex', prompt: '   ' }) } },
+    { type: 'tool/ptc-dispatch', data: { name: 'start_external_agent', arguments: { agent: 'codex', prompt: 'zeta prompt', model: 'm' } } },
+    { type: 'tool/call', data: { name: 'start_external_agent', arguments: JSON.stringify({ agent: 'antigravity', prompt: 'eta prompt' }) } },
+    { type: 'tool/call', data: { name: 'start_external_agent', arguments: JSON.stringify({ name: 'antigravity', prompt: 'theta prompt' }) } },
+    { type: 'tool/call', data: { name: 'start_external_agent', arguments: JSON.stringify({ agent: 'other', prompt: 'ignored' }) } },
+    { type: 'tool/call', data: { name: 'start_external_agent', arguments: JSON.stringify({ agent: 'codex', prompt: '   ' }) } },
     { type: 'tool/call', data: { name: 'read', arguments: JSON.stringify({ prompt: 'ignored' }) } },
   ].map(value => JSON.stringify(value)).join('\n')
   assert.deepEqual(extractSessionPrompts(jsonl), [
@@ -158,6 +181,9 @@ test('extractSessionPrompts reads object and string dispatch arguments including
     { tool: 'antigravity', prompt: 'gamma prompt' },
     { tool: 'codex', prompt: 'delta prompt' },
     { tool: 'codex', prompt: 'epsilon prompt' },
+    { tool: 'codex', prompt: 'zeta prompt' },
+    { tool: 'antigravity', prompt: 'eta prompt' },
+    { tool: 'antigravity', prompt: 'theta prompt' },
   ])
 })
 
@@ -231,20 +257,28 @@ test('Monitor polls incrementally, matches current-session prompts, and handles 
 })
 
 
-test('Monitor marks a run launched through run_external_agent as matched to the session', () => {
+test('Monitor marks runs launched through run_external_agent and start_external_agent as matched to the session', () => {
   const temp = fs.mkdtempSync(path.join(import.meta.dirname, '.tmp-monitor-'))
   try {
     const authPrompt = 'Read seed.txt and reply SEED=ALPHA-7.'
-    const transcriptDir = path.join(temp, '.gemini', 'antigravity-cli', 'brain', 'conv-tool-1')
-    fs.mkdirSync(path.join(transcriptDir, '.system_generated', 'logs'), { recursive: true })
+    const codexPrompt = 'Use your subagent tool to spawn one subagent. Reply OK.'
+    const antigravityDir = path.join(temp, '.gemini', 'antigravity-cli', 'brain', 'conv-tool-1')
+    fs.mkdirSync(path.join(antigravityDir, '.system_generated', 'logs'), { recursive: true })
     fs.writeFileSync(
-      path.join(transcriptDir, '.system_generated', 'logs', 'transcript.jsonl'),
+      path.join(antigravityDir, '.system_generated', 'logs', 'transcript.jsonl'),
       fs.readFileSync(path.join(fixtures, 'antigravity-ok.jsonl')),
+    )
+    const codexDir = path.join(temp, '.codex', 'sessions', '2026', '12', '15')
+    fs.mkdirSync(codexDir, { recursive: true })
+    fs.writeFileSync(
+      path.join(codexDir, 'rollout-2026-12-15T02-50-00-11111111-2222-3333-4444-555555555555.jsonl'),
+      fs.readFileSync(path.join(fixtures, 'codex-ok.jsonl')),
     )
     const sessionDir = path.join(temp, '.dsh', 'sessions', 'ws', 'session-tool-session')
     fs.mkdirSync(sessionDir, { recursive: true })
     const sessionEvents = [
       { type: 'tool/call', data: { name: 'run_external_agent', arguments: JSON.stringify({ agent: 'antigravity', prompt: authPrompt, model: 'gemini-4-neon', effort: 'high' }) } },
+      { type: 'tool/call', data: { name: 'start_external_agent', arguments: JSON.stringify({ agent: 'codex', prompt: codexPrompt, model: 'm', effort: 'high' }) } },
     ].map(value => JSON.stringify(value)).join('\n')
     fs.writeFileSync(
       path.join(sessionDir, 'session.v4.jsonl.zstd'),
@@ -253,12 +287,52 @@ test('Monitor marks a run launched through run_external_agent as matched to the 
     const monitor = new Monitor({ pollIntervalMs: 1000, lookbackHours: 24, maxRuns: 30, staleAfterMs: 3600000 }, { home: temp, now: () => Date.parse('2026-12-15T02:56:10Z') })
     monitor.poll()
     const snapshot = monitor.snapshot('tool-session')
-    assert.equal(snapshot.session.promptCount, 1)
-    assert.equal(snapshot.session.matchedCount, 1)
-    assert.equal(snapshot.runs.length, 1)
-    assert.equal(snapshot.runs[0].harness, 'antigravity')
-    assert.equal(snapshot.runs[0].matched, true)
-    assert.equal(snapshot.runs[0].matchedTool, 'antigravity')
+    assert.equal(snapshot.session.promptCount, 2)
+    assert.equal(snapshot.session.matchedCount, 2)
+    assert.equal(snapshot.runs.length, 2)
+    assert.equal(snapshot.runs.every(run => run.matched), true)
+    const antigravityRun = snapshot.runs.find(run => run.harness === 'antigravity')
+    assert.equal(antigravityRun.matchedTool, 'antigravity')
+    const codexRun = snapshot.runs.find(run => run.harness === 'codex')
+    assert.equal(codexRun.matchedTool, 'codex')
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true })
+  }
+})
+
+test('Monitor caches sessionCwd per session and re-reads when the session file changes or disappears', () => {
+  const temp = fs.mkdtempSync(path.join(import.meta.dirname, '.tmp-monitor-'))
+  try {
+    const cwdA = path.join(temp, 'work-a')
+    const cwdB = path.join(temp, 'work-b-longer-name')
+    fs.mkdirSync(cwdA)
+    fs.mkdirSync(cwdB)
+    const sessionDir = path.join(temp, '.dsh', 'sessions', 'ws', 'session-s1')
+    fs.mkdirSync(sessionDir, { recursive: true })
+    const file = path.join(sessionDir, 'session.v4.jsonl.zstd')
+    const writeSession = (cwd) => {
+      fs.writeFileSync(file, zlib.zstdCompressSync(Buffer.from(JSON.stringify({ type: 'session', version: 4, id: 'session-s1', cwd }) + '\n')))
+    }
+    writeSession(cwdA)
+    const monitor = new Monitor({ lookbackHours: 24 }, { home: temp })
+    assert.equal(monitor.sessionCwd('s1'), cwdA)
+    const first = monitor.sessionCwdCache.get('s1')
+    assert.ok(first)
+    assert.equal(first.file, file)
+    assert.equal(first.cwd, cwdA)
+    assert.equal(monitor.sessionCwd('s1'), cwdA)
+    assert.equal(monitor.sessionCwdCache.get('s1'), first, 'unchanged session log reuses the cache entry')
+
+    writeSession(cwdB)
+    const future = new Date(Date.now() + 5000)
+    fs.utimesSync(file, future, future)
+    assert.equal(monitor.sessionCwd('s1'), cwdB, 'changed session log invalidates the cache')
+    assert.equal(monitor.sessionCwdCache.get('s1').cwd, cwdB)
+
+    fs.rmSync(file)
+    assert.equal(monitor.sessionCwd('s1'), null, 'missing session log is not served from cache')
+    assert.equal(monitor.sessionCwdCache.has('s1'), false)
+    assert.equal(monitor.sessionCwd('bad id'), null)
   } finally {
     fs.rmSync(temp, { recursive: true, force: true })
   }

@@ -37,21 +37,35 @@ export function createWatchdogNotifier(ctx) {
     const agent = typeof agents?.get === 'function' ? agents.get(sessionId) : undefined
     if (!agent) throw new Error('no live agent for session ' + sessionId)
     if (typeof agent.followup !== 'function') throw new Error('agent followup unavailable')
-    agent.followup({
+    const result = agent.followup({
       id: randomUUID(),
       role: 'user',
       content: [{ type: 'text', text: String(text ?? '') }],
       source: { kind: WATCHDOG_MESSAGE_SOURCE },
     })
+    return result
   }
 }
 
-/** Wire real human user messages from any session to the launcher's warning-timeout cancellation. */
+function messageText(content) {
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) return ''
+  return content
+    .filter((part) => part?.type === 'text' && typeof part.text === 'string')
+    .map((part) => part.text)
+    .join('\n')
+}
+
+/** Wire real human user messages and delivered reminders from any session to the launcher. */
 export function attachUserResponseListeners(ctx, launcher) {
   if (typeof ctx?.on !== 'function') return () => {}
   const noteSession = (sessionId) => {
     if (typeof sessionId !== 'string' || !sessionId) return
     if (launcher && typeof launcher.noteUserResponse === 'function') launcher.noteUserResponse(sessionId)
+  }
+  const noteReminder = (sessionId, text) => {
+    if (typeof sessionId !== 'string' || !sessionId) return
+    if (launcher && typeof launcher.noteReminderDelivered === 'function') launcher.noteReminderDelivered(sessionId, text)
   }
   const onInboxInserted = (payload) => {
     const message = payload?.message
@@ -62,9 +76,10 @@ export function attachUserResponseListeners(ctx, launcher) {
   }
   const onSessionEvent = (session, event) => {
     if (!event || event.type !== 'user/message') return
-    if (!event.data || event.data.source?.kind !== 'user') return
+    const kind = event.data?.source?.kind
     const sessionId = typeof session?.id === 'string' ? session.id : (typeof session?.header?.id === 'string' ? session.header.id : '')
-    noteSession(sessionId)
+    if (kind === 'user') noteSession(sessionId)
+    else if (kind === WATCHDOG_MESSAGE_SOURCE) noteReminder(sessionId, messageText(event.data?.content))
   }
   const disposers = [
     ctx.on('agent/inbox/inserted', onInboxInserted),

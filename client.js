@@ -463,6 +463,9 @@ window.__ModuleLoader__.load({
         if (previousStatus.current === 'running' && status !== 'running' && !touched.current) setOpen(false)
         previousStatus.current = status
       }, [status])
+      React.useEffect(() => {
+        if (status !== 'running') setStopRequested(false)
+      }, [status])
       const toggle = () => {
         touched.current = true
         setOpen(!open)
@@ -870,7 +873,16 @@ window.__ModuleLoader__.load({
         let stopped = false
         let timer = null
         let delay = 1000
+        let loading = false
+        const isHidden = () => typeof document !== 'undefined' && document.hidden === true
+        const schedule = () => {
+          if (stopped) return
+          if (timer) clearTimeout(timer)
+          timer = setTimeout(load, isHidden() ? Math.max(delay, 5000) : delay)
+        }
         const load = async () => {
+          if (stopped || loading) return
+          loading = true
           try {
             const query = monitorSessionId ? '?sessionId=' + encodeURIComponent(String(monitorSessionId)) : ''
             const response = await fetch('/antigravity-monitor/state' + query, {
@@ -884,11 +896,33 @@ window.__ModuleLoader__.load({
             if (data.poll && data.poll.intervalMs) delay = Math.max(250, data.poll.intervalMs)
           } catch (error) {
             if (!stopped) setFailure(String((error && error.message) || error))
+          } finally {
+            loading = false
+            schedule()
           }
-          if (!stopped) timer = setTimeout(load, delay)
+        }
+        const onVisibilityChange = () => {
+          if (stopped) return
+          if (isHidden()) {
+            if (loading) return
+            schedule()
+          } else if (!loading) {
+            if (timer) clearTimeout(timer)
+            timer = null
+            load()
+          }
+        }
+        if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+          document.addEventListener('visibilitychange', onVisibilityChange)
         }
         load()
-        return () => { stopped = true; if (timer) clearTimeout(timer) }
+        return () => {
+          stopped = true
+          if (timer) clearTimeout(timer)
+          if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+            document.removeEventListener('visibilitychange', onVisibilityChange)
+          }
+        }
       }, [monitorSessionId])
       const header = []
       if (snapshot) {
