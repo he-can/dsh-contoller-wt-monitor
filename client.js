@@ -24,6 +24,7 @@ window.__ModuleLoader__.load({
       'status.running': '运行中',
       'status.done': '已完成',
       'status.failed': '失败',
+      'summary': '总结',
       'lastStep': '最后一步',
       'tokens.input': '输入 {n}',
       'tokens.cache': '缓存 {n}',
@@ -97,6 +98,7 @@ window.__ModuleLoader__.load({
       'status.running': 'Running',
       'status.done': 'Done',
       'status.failed': 'Failed',
+      'summary': 'Summary',
       'lastStep': 'Last step',
       'tokens.input': 'in {n}',
       'tokens.cache': 'cache {n}',
@@ -173,8 +175,11 @@ window.__ModuleLoader__.load({
 .agm-status[data-status='failed'] { color: var(--dsw-alias-state-error-primary); }
 .agm-model { color: var(--dsw-alias-label-secondary); font-size: 11px; overflow-wrap: anywhere; }
 .agm-head-summary { color: var(--dsw-alias-label-tertiary); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.agm-head-summary[data-kind='summary'] { white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
 .agm-body { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .agm-body[hidden] { display: none; }
+.agm-summary { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 5px 8px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-layer-3); }
+.agm-summary-text { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 200px; overflow-y: auto; }
 .agm-title { color: var(--dsw-alias-label-primary); overflow-wrap: anywhere; }
 .agm-line { color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
 .agm-label { color: var(--dsw-alias-label-tertiary); }
@@ -348,6 +353,7 @@ window.__ModuleLoader__.load({
       }
       const modelText = runModelText(t, run)
       const summary = lastStepText(t, run)
+      const runSummary = typeof run.summary === 'string' ? run.summary.trim() : ''
       const errorText = runErrorText(t, run)
       const last = run.lastStep
       return h('li', { className: 'agm-card', 'data-status': status, 'data-harness': run.harness }, [
@@ -366,9 +372,15 @@ window.__ModuleLoader__.load({
             h('span', { className: 'agm-caret', 'aria-hidden': 'true' }, open ? '▾' : '▸'),
           ]),
           modelText ? h('span', { className: 'agm-model', key: 'model', title: run.model || '' }, modelText) : null,
-          !open && summary ? h('span', { className: 'agm-head-summary', key: 'summary' }, summary) : null,
+          !open && (runSummary || summary)
+            ? h('span', { className: 'agm-head-summary', 'data-kind': runSummary ? 'summary' : 'last', key: 'summary' }, runSummary || summary)
+            : null,
         ]),
         h('div', { className: 'agm-body', key: 'body', id: bodyId, hidden: !open }, [
+          runSummary ? h('div', { className: 'agm-summary', key: 'summary' }, [
+            h('div', { className: 'agm-label', key: 'label' }, t('summary')),
+            h('div', { className: 'agm-summary-text', key: 'text' }, runSummary),
+          ]) : null,
           h('div', { className: 'agm-title', key: 'title' }, run.title || t('untitled')),
           last ? h('div', { className: 'agm-line', key: 'last' }, [
             h('span', { className: 'agm-label' }, t('lastStep') + ': '),

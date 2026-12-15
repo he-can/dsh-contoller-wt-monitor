@@ -59,6 +59,7 @@ test('Antigravity parser builds done run with steps, tools, thinking and tokens'
   assert.deepEqual(view.tokens, { input: 18641, cacheRead: 14382, output: 154, total: 33177 })
   assert.equal(view.lastStep.kind, 'assistant')
   assert.equal(view.lastStep.text, 'SEED=ALPHA-7')
+  assert.equal(view.summary, 'SEED=ALPHA-7')
 })
 
 test('Antigravity parser marks a run running until a final answer and failed on error step', () => {
@@ -67,11 +68,13 @@ test('Antigravity parser marks a run running until a final answer and failed on 
   for (const object of all.slice(0, 4)) parser.ingest(object)
   const running = parser.view({ now: Date.parse('2026-12-15T02:55:06Z') })
   assert.equal(running.status, 'running')
+  assert.equal(running.summary, '')
   assert.equal(running.steps[2].tools[0].status, 'done')
 
   const failed = parseAntigravity('antigravity-failed.jsonl')
   const failedView = failed.view({ now: Date.parse('2026-12-15T02:52:52Z') })
   assert.equal(failedView.status, 'failed')
+  assert.equal(failedView.summary, '')
   assert.match(failedView.error, /permission check failed/)
   assert.equal(failedView.steps[2].tools[0].status, 'failed')
 })
@@ -93,16 +96,42 @@ test('Codex parser reads prompts, reasoning, tool calls, failures, tokens and co
   assert.deepEqual(view.tokens, { input: 7481, cacheRead: 6144, output: 453, total: 14078 })
   assert.equal(view.lastStep.kind, 'assistant')
   assert.equal(view.lastStep.text, 'OK')
+  assert.equal(view.summary, 'OK')
 })
 
 test('Codex parser keeps an incomplete run running with a pending tool', () => {
   const parser = parseCodex('codex-running.jsonl')
   const view = parser.view({ now: Date.parse('2026-12-15T02:51:03Z') })
   assert.equal(view.status, 'running')
+  assert.equal(view.summary, '')
   assert.equal(view.title, 'Run the tests.')
   const call = view.steps.find(step => step.kind === 'tool_call')
   assert.equal(call.tools[0].status, 'running')
   assert.equal(parser.view({ now: Date.parse('2026-12-15T02:57:00Z') }).status, 'done')
+})
+
+test('Antigravity summary skips a final assistant step that only calls tools', () => {
+  const parser = new AntigravityParser()
+  const records = [
+    { source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: '2026-12-15T03:00:00Z', content: '<USER_REQUEST>Fix it.</USER_REQUEST>' },
+    { source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-12-15T03:00:01Z', model: 'gemini-4-neon-low', content: 'Checking the file.' },
+    { source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-12-15T03:00:02Z', model: 'gemini-4-neon-low', tool_calls: [{ name: 'read_file', args: {} }] },
+  ]
+  for (const record of records) parser.ingest(record)
+  const view = parser.view({ now: Date.parse('2026-12-15T03:10:00Z') })
+  assert.equal(view.status, 'done')
+  assert.equal(view.summary, 'Checking the file.')
+})
+
+test('Parser summaries clip long final answers to the snapshot limit', () => {
+  const parser = new CodexParser()
+  parser.ingest({ timestamp: '2026-12-15T02:50:00.000Z', type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Long task' }] } })
+  parser.ingest({ timestamp: '2026-12-15T02:50:01.000Z', type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'x'.repeat(5000) }] } })
+  parser.ingest({ timestamp: '2026-12-15T02:50:02.000Z', type: 'event_msg', payload: { type: 'task_complete', last_agent_message: 'x'.repeat(5000) } })
+  const view = parser.view({ now: Date.parse('2026-12-15T02:51:00Z') })
+  assert.equal(view.status, 'done')
+  assert.equal(view.summary.length, 4000)
+  assert.equal(view.summary.endsWith('…'), true)
 })
 
 test('Prompt matching accepts exact, wrapped and prefix-equal prompts', () => {

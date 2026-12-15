@@ -119,6 +119,7 @@ test('mergeLauncherRuns dedupes by external id and synthesizes missing log runs'
       id: 'l1', key: 'launch:l1', sessionId: 'sess', harness: 'codex', model: 'deepseek-v4.1-flash',
       modelFamily: 'deepseek-v4.1-flash', effort: 'high', prompt: 'Reply OK', status: 'done', externalId: 'thread-1',
       startedAt: 900, updatedAt: 2000, errorCode: '', error: '',
+      finalText: 'OK',
     },
     {
       id: 'l2', key: 'launch:l2', sessionId: 'sess', harness: 'antigravity', model: 'gemini-4-neon',
@@ -139,6 +140,7 @@ test('mergeLauncherRuns dedupes by external id and synthesizes missing log runs'
   assert.equal(logRun.effort, 'high')
   assert.equal(logRun.matched, true)
   assert.equal(logRun.launched, true)
+  assert.equal(logRun.summary, 'OK')
   const synthesized = merged.runs.find(run => run.key === 'launch:l2')
   assert.equal(synthesized.status, 'running')
   assert.equal(synthesized.matched, true)
@@ -203,7 +205,7 @@ test('scopeSnapshotToSession keeps only the requested session after the full lau
   const launches = [
     launch('l1', 'sess', 'codex', 'Bound task', { externalId: 'thread-current', updatedAt: 1600 }),
     launch('l2', 'other', 'antigravity', 'Other task', { externalId: 'conv-other', status: 'failed', errorCode: 'timeout', error: 'The run timed out.', updatedAt: 1700 }),
-    launch('l3', 'sess', 'antigravity', 'Fresh current task', { updatedAt: 1800 }),
+    launch('l3', 'sess', 'antigravity', 'Fresh current task', { updatedAt: 1800, finalText: 'fresh summary' }),
     launch('l4', 'other', 'antigravity', 'Fresh other task', { status: 'running', updatedAt: 1900 }),
     launch('l5', 'other', 'codex', 'Other task', { externalId: 'thread-other', updatedAt: 1750 }),
   ]
@@ -221,6 +223,7 @@ test('scopeSnapshotToSession keeps only the requested session after the full lau
   assert.deepEqual(bound.steps, [{ kind: 'assistant', text: 'step' }])
   assert.equal(bound.tokens.total, 15)
   assert.equal(scoped.runs.some(run => run.key === 'launch:l1'), false)
+  assert.equal(scoped.runs.find(run => run.key === 'launch:l3').summary, 'fresh summary')
   assert.equal(scoped.runs.some(run => run.key === 'launch:l2' || run.key === 'launch:l4'), false)
   assert.equal(scoped.session.promptCount, 1)
   assert.equal(scoped.session.matchedCount, 3)

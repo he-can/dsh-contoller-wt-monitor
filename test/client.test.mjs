@@ -221,4 +221,125 @@ test('client copy and header describe session-scoped runs without a session badg
   assert.equal(source.includes('No external agent runs in this session yet'), true)
   assert.equal(source.includes('无法确认外部 agent 运行的归属'), true)
   assert.equal(source.includes('run attribution'), false)
+  assert.equal(source.includes("'summary': '总结'"), true)
+  assert.equal(source.includes("'summary': 'Summary'"), true)
+})
+
+function runCardHarness() {
+  const start = source.indexOf('    function pad(')
+  const end = source.indexOf('    function DefaultsForm(', start)
+  assert.ok(start >= 0 && end > start, 'RunCard helpers found in client source')
+  const h = (type, props, ...children) => ({ type, props: props || {}, children })
+  assert.equal(source.includes('function RunCard('), true)
+  let hookIndex = 0
+  const stateValues = []
+  const stateRefs = []
+  const React = {
+    createElement: h,
+    useState(initial) {
+      const index = hookIndex++
+      if (!(index in stateValues)) stateValues[index] = initial
+      return [stateValues[index], (value) => {
+        stateValues[index] = typeof value === 'function' ? value(stateValues[index]) : value
+      }]
+    },
+    useRef(initial) {
+      const index = hookIndex++
+      if (!(index in stateRefs)) stateRefs[index] = { current: initial }
+      return stateRefs[index]
+    },
+    useEffect() {},
+  }
+  const context = vm.createContext({ React, h, console })
+  vm.runInContext(
+    source.slice(start, end) + '\n;globalThis.__runCard = RunCard',
+    context,
+  )
+  const render = (run, t) => {
+    hookIndex = 0
+    return context.__runCard({ run, t })
+  }
+  const text = (node) => {
+    if (node === null || node === undefined || node === false) return ''
+    if (typeof node === 'string' || typeof node === 'number') return String(node)
+    if (Array.isArray(node)) return node.map(text).join('')
+    return text(node.children || [])
+  }
+  const findAll = (node, predicate, found = []) => {
+    if (!node || typeof node !== 'object') return found
+    if (Array.isArray(node)) {
+      for (const item of node) findAll(item, predicate, found)
+      return found
+    }
+    if (predicate(node)) found.push(node)
+    findAll(node.children || [], predicate, found)
+    return found
+  }
+  return { render, text, findAll }
+}
+
+test('RunCard shows the run summary at the top when expanded and its start when collapsed', () => {
+  const harness = runCardHarness()
+  const t = key => ({
+    summary: '总结', lastStep: '最后一步', status: 'status', untitled: 'untitled', 'step.assistant': '助手',
+    'tokens.input': 'in {n}', 'tokens.cache': 'cache {n}', 'tokens.output': 'out {n}', 'tokens.total': 'total {n}',
+  }[key] || key)
+  const summary = 'Fixed the parser and ran the full test suite successfully.\nAll checks pass.'
+  const run = {
+    key: 'codex:1', harness: 'codex', shortId: '12345678', status: 'done', title: 'Fix the parser',
+    summary, lastStep: { kind: 'assistant', text: 'Fixed the parser', tools: [] }, steps: [], tokens: {},
+  }
+  let tree = harness.render(run, t)
+  let button = harness.findAll(tree, node => node.props && node.props.className === 'agm-card-head')[0]
+  assert.equal(button.props['aria-expanded'], false)
+  const collapsed = harness.findAll(tree, node => node.props && node.props.className === 'agm-head-summary')[0]
+  assert.ok(collapsed)
+  assert.equal(collapsed.props['data-kind'], 'summary')
+  assert.equal(harness.text(collapsed), summary)
+
+  button.props.onClick()
+  tree = harness.render(run, t)
+  button = harness.findAll(tree, node => node.props && node.props.className === 'agm-card-head')[0]
+  assert.equal(button.props['aria-expanded'], true)
+  const body = harness.findAll(tree, node => node.props && node.props.className === 'agm-body')[0]
+  assert.equal(body.props.hidden, false)
+  const bodyChildren = body.children.flat(Infinity)
+  const firstChild = bodyChildren[0]
+  assert.equal(firstChild.props.className, 'agm-summary')
+  assert.match(harness.text(firstChild), /总结/)
+  assert.match(harness.text(firstChild), /Fixed the parser/)
+  const titles = harness.findAll(bodyChildren, node => node.props && node.props.className === 'agm-title')
+  assert.equal(titles.length, 1)
+  assert.equal(bodyChildren[0].props.className, 'agm-summary')
+  assert.equal(bodyChildren[1].props.className, 'agm-title')
+  assert.match(source, /agm-head-summary\[data-kind='summary'\][^\n]*-webkit-line-clamp: 2/)
+  assert.match(source, /\.agm-summary-text\s*\{[^\n]*overflow-y: auto/)
+})
+
+test('RunCard falls back to the last step when a run has no summary', () => {
+  const harness = runCardHarness()
+  const t = key => ({
+    summary: 'Summary', lastStep: 'Last step', 'step.assistant': 'Assistant', toolDone: 'done',
+    'tokens.input': 'in {n}', 'tokens.cache': 'cache {n}', 'tokens.output': 'out {n}', 'tokens.total': 'total {n}',
+  }[key] || key)
+  const run = {
+    key: 'antigravity:1', harness: 'antigravity', shortId: 'abcd1234', status: 'running', title: 'Task',
+    summary: '', lastStep: { kind: 'assistant', text: 'working', tools: ['read_file'] }, steps: [], tokens: {},
+  }
+  const tree = harness.render(run, t)
+  const button = harness.findAll(tree, node => node.props && node.props.className === 'agm-card-head')[0]
+  assert.equal(button.props['aria-expanded'], true)
+  const collapsed = harness.findAll(tree, node => node.props && node.props.className === 'agm-head-summary')
+  assert.equal(collapsed.length, 0)
+  const summaries = harness.findAll(tree, node => node.props && node.props.className === 'agm-summary')
+  assert.equal(summaries.length, 0)
+  const body = harness.findAll(tree, node => node.props && node.props.className === 'agm-body')[0]
+  assert.equal(body.children.flat(Infinity).filter(Boolean)[0].props.className, 'agm-title')
+
+  button.props.onClick()
+  const collapsedTree = harness.render(run, t)
+  const head = harness.findAll(collapsedTree, node => node.props && node.props.className === 'agm-head-summary')[0]
+  assert.ok(head)
+  assert.equal(head.props['data-kind'], 'last')
+  assert.match(harness.text(head), /working/)
 })
