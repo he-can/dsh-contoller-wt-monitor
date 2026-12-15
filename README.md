@@ -46,8 +46,18 @@ Host 按 `watchdogIntervalMs`（默认 30 秒）定时巡检运行中的 run，�
 
 - 仅 `running` 的 run 会带警告；`done` / `failed` 的 `warnings` 恒为空数组。
 - 看不到日志的 launcher-only running run 用启动时间/launcher 记录的最后活动时间判断 `stalled`，阈值放宽为 `stallWarnAfterMs` 的 2 倍，避免误报。
+- watchdog 每次巡检都会自行读取 `monitor.snapshot()` 刷新 run 与日志的匹配观测（与面板合并共用同一匹配/进展逻辑），不依赖面板轮询；合并函数 `mergeLauncherRuns` 仍为纯函数，不产生通知副作用。
 - 警告不改变任何控制行为：每个 run 视图始终包含 `warnings`（无警告为 `[]`），跨会话合并时警告随各自 run 输出，不泄漏到其它会话。定时器在插件启动时创建，插件卸载/`stop()` 时清理，重复启动不会创建多个定时器。
 - 限制：这只是基于日志活动时间和工具调用参数重复的启发式提示，**无法真正判断语义上的循环**（例如不断换参数的无效重试不会触发 `possibleLoop`）；纯日志 run 仍会随 `staleAfterMs`（默认 5 分钟）被监控判为 `done` 并自动清除警告；无日志的 launcher-only run 也看不到真实步骤。需要停止时请手动点击卡片上的「停止」按钮（或调用 `stop_external_agent` 工具）；纯日志 run 没有进程句柄，无法通过插件停止。
+
+### 主会话提醒
+
+某个 running run 出现**新的警告 code** 时，watchdog 除了更新面板状态，还会向**发起该运行的 DSH 会话**推送一条提醒消息（默认启用，无新增配置项）：
+
+- 通知目标取自 run 的 `sessionId`（不是当前打开的面板会话，跨会话运行不会发错会话）：Host 通过 `ctx.get('agents')?.get(sessionId)` 获取该会话的 live Agent，再调用 `agent.followup(...)` 写入一条用户可见消息（`source.kind` 为 `antigravity-monitor`），排队下一轮并唤醒主会话（空闲会话也会被唤醒），让主会话的 AI 助手提醒用户。
+- 消息为中文，包含：`[外部运行告警]` 标题、harness、运行短 id、模型与思考强度、工作目录、`runId`、告警类型与详情（疑似卡住持续时长 / 疑似死循环的工具名与重复次数），并明确要求 AI 助手「请提醒用户；不要自动停止运行，除非用户确认；用户确认后可调用 `stop_external_agent({ runId })` 或在面板点击停止；该运行仅先标记警告」。
+- 去重与重新触发：仅当该 run 出现新的警告 code 时通知一次（`stalled` + `possibleLoop` 同时出现会合并为一条汇总当前全部警告的消息）；同一警告持续期间后续巡检周期不会重复推送；警告消失（有进展 / 不再重复）后再次出现会重新通知；run 变为 `done` / `failed` / 取消后清理通知状态。
+- 失败处理：若发起会话当前没有 live Agent（会话未打开 / 已关闭）、`agents` 服务不可用或 `followup` 抛错，本次提醒会被跳过并记入 Launcher 诊断（`launcher.diag`，不抛错）；面板警告、run 状态与后续巡检均不受影响，**不会自动停止运行**。同一警告持续期间不会重试通知（该警告 episode 只尝试一次），此时仅面板显示警告。
 
 ## 默认模型、权限与子代理设置
 

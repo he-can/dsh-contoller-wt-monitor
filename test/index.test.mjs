@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { EventEmitter } from 'node:events'
-import { apply, STATE_PATH, OPTIONS_PATH, DEFAULTS_PATH, CANCEL_PATH } from '../index.js'
+import { apply, createWatchdogNotifier, STATE_PATH, OPTIONS_PATH, DEFAULTS_PATH, CANCEL_PATH } from '../index.js'
 import { RUN_TOOL_NAME } from '../lib/ai-tools.js'
 
 function createHost({ withTools = true, config = {}, workingDirectory = null } = {}) {
@@ -270,6 +270,46 @@ test('Options permissions fall back to config defaultPermission and saved values
     host?.dispose()
     fs.rmSync(temp, { recursive: true, force: true })
   }
+})
+
+test('watchdog notifier follows only the owning session live agent with a user-visible message', () => {
+  const calls = { 'sess-a': [], 'sess-b': [] }
+  const agents = {
+    'sess-a': { followup(message) { calls['sess-a'].push(message) } },
+    'sess-b': { followup(message) { calls['sess-b'].push(message) } },
+  }
+  const ctx = {
+    get(name) {
+      return name === 'agents' ? { get: (id) => agents[id] } : undefined
+    },
+  }
+  const notify = createWatchdogNotifier(ctx)
+  const run = { id: 'run-1', sessionId: 'sess-a', harness: 'codex', model: 'm', effort: 'high', cwd: 'C:\\work' }
+
+  notify(run, [{ code: 'stalled', inactiveMs: 30001 }], '提醒内容')
+  assert.equal(calls['sess-a'].length, 1)
+  assert.equal(calls['sess-b'].length, 0)
+  const message = calls['sess-a'][0]
+  assert.equal(message.role, 'user')
+  assert.equal(typeof message.id, 'string')
+  assert.ok(message.id.length >= 16)
+  assert.deepEqual(message.content, [{ type: 'text', text: '提醒内容' }])
+  assert.deepEqual(message.source, { kind: 'antigravity-monitor' })
+
+  notify(run, [], '第二条')
+  assert.equal(calls['sess-a'].length, 2)
+  assert.notEqual(calls['sess-a'][1].id, message.id)
+  assert.equal(calls['sess-b'].length, 0)
+
+  assert.throws(() => notify({ ...run, sessionId: 'sess-missing' }, [], 'x'), /no live agent/)
+  assert.throws(() => notify({ ...run, sessionId: '' }, [], 'x'), /missing session id/)
+  assert.equal(calls['sess-a'].length, 2)
+  assert.equal(calls['sess-b'].length, 0)
+
+  assert.throws(() => createWatchdogNotifier({ get: () => undefined })(run, [], 'x'), /no live agent/)
+
+  const failing = createWatchdogNotifier({ get: () => ({ get: () => ({ followup() { throw new Error('queue failed') } }) }) })
+  assert.throws(() => failing(run, [], 'x'), /queue failed/)
 })
 
 test('Cancel route enforces owner, method, body format and missing-run responses', async () => {

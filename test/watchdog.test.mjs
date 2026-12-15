@@ -390,6 +390,279 @@ test('warnings stay scoped to each session and never leak between snapshots', as
   }
 })
 
+test('watchdog pushes one reminder per new warning code and re-notifies after it clears', async () => {
+  let clock = 100000
+  let resolveRunner
+  let currentLog = logRun({
+    updatedAt: 100000, startedAt: 100000,
+    steps: toolSteps(5, 'shell', 'npm test'), stepCount: 5,
+  })
+  const monitor = {
+    snapshot: () => ({
+      runs: [{ ...currentLog }],
+      session: { id: null, matchedCount: 0 },
+      limits: { maxRuns: 30, lookbackHours: 24 },
+      totalRecent: 1,
+      generatedAt: clock,
+    }),
+  }
+  const notices = []
+  const launcher = new Launcher({
+    monitor,
+    config: { stallWarnAfterMs: 30000, watchdogIntervalMs: 5000, loopWarnRepeats: 5 },
+    now: () => clock,
+    runners: {
+      codex: (options) => {
+        options.onStart('ext-1')
+        return new Promise((resolve) => { resolveRunner = resolve })
+      },
+    },
+    notify: (run, warnings, text) => notices.push({ run, warnings, text }),
+  })
+  try {
+    const run = launcher.start({
+      sessionId: 'sess', harness: 'codex', model: 'm', effort: 'high', permission: 'readonly', prompt: 'Task',
+    }, 'C:\\work')
+    await new Promise(resolve => setTimeout(resolve, 0))
+
+    clock = 130001
+    launcher.checkWatchdog()
+    assert.deepEqual(run.warnings, [
+      { code: 'stalled', inactiveMs: 30001 },
+      { code: 'possibleLoop', tool: 'shell', args: 'npm test', count: 5 },
+    ])
+    assert.equal(notices.length, 1, 'both codes arrive as one message')
+    assert.equal(notices[0].run, run)
+    assert.deepEqual(notices[0].warnings.map(item => item.code), ['stalled', 'possibleLoop'])
+    const text = notices[0].text
+    assert.match(text, /^\[外部运行告警\]/)
+    assert.match(text, /codex/)
+    assert.match(text, new RegExp(run.id))
+    assert.match(text, /ext-1/)
+    assert.match(text, /m \/ high/)
+    assert.match(text, /C:\\work/)
+    assert.match(text, /疑似卡住：已 30 秒 无进展/)
+    assert.match(text, /疑似死循环：工具 shell 已连续重复 5 次/)
+    assert.match(text, /stop_external_agent\(\{ runId/)
+    assert.match(text, /不要自动停止/)
+    assert.match(text, /请提醒用户/)
+
+    clock = 160001
+    launcher.checkWatchdog()
+    assert.equal(run.warnings.length, 2)
+    assert.equal(notices.length, 1, 'same warning episode does not repeat notifications')
+
+    currentLog = logRun({
+      updatedAt: 160000, startedAt: 100000,
+      steps: toolSteps(2, 'shell', 'npm test'), stepCount: 2,
+    })
+    clock = 160001
+    launcher.checkWatchdog()
+    assert.deepEqual(run.warnings, [])
+    assert.equal(notices.length, 1)
+
+    currentLog = logRun({
+      updatedAt: 160000, startedAt: 100000,
+      steps: toolSteps(5, 'shell', 'npm test'), stepCount: 5,
+    })
+    clock = 200001
+    launcher.checkWatchdog()
+    assert.deepEqual(run.warnings, [
+      { code: 'stalled', inactiveMs: 40001 },
+      { code: 'possibleLoop', tool: 'shell', args: 'npm test', count: 5 },
+    ])
+    assert.equal(notices.length, 2, 'warning reappears after clearing -> notify again')
+
+    resolveRunner({ status: 'completed', finalText: 'ok' })
+    await run.promise
+    assert.equal(run.status, 'done')
+    assert.deepEqual(run.warnings, [])
+    assert.equal(run.notifiedWarningCodes.size, 0)
+    clock = 300001
+    launcher.checkWatchdog()
+    assert.equal(notices.length, 2)
+  } finally {
+    launcher.stop()
+    resolveRunner?.({ status: 'completed', finalText: 'late' })
+  }
+})
+
+test('watchdog clears warning notification state on cancel and failure', async () => {
+  let clock = 100000
+  let rejectRunner
+  let launchCount = 0
+  const notices = []
+  const monitor = {
+    snapshot: () => ({
+      runs: [logRun({ externalId: 'ext-' + launchCount, updatedAt: 100000, startedAt: 100000 })],
+      session: { id: null, matchedCount: 0 },
+      limits: { maxRuns: 30, lookbackHours: 24 },
+      totalRecent: 1,
+      generatedAt: clock,
+    }),
+  }
+  const launcher = new Launcher({
+    monitor,
+    config: { stallWarnAfterMs: 30000, watchdogIntervalMs: 5000, loopWarnRepeats: 5 },
+    now: () => clock,
+    runners: {
+      codex: (options) => {
+        launchCount += 1
+        options.onStart('ext-' + launchCount)
+        return new Promise((resolve, reject) => { rejectRunner = reject })
+      },
+    },
+    notify: (run, warnings, text) => notices.push({ run, warnings, text }),
+  })
+  try {
+    const cancelled = launcher.start({
+      sessionId: 'sess', harness: 'codex', model: 'm', effort: 'high', permission: 'readonly', prompt: 'Task',
+    }, 'C:\\work')
+    await new Promise(resolve => setTimeout(resolve, 0))
+    clock = 130001
+    launcher.checkWatchdog()
+    assert.equal(notices.length, 1)
+    launcher.cancel(cancelled.id, 'sess')
+    assert.equal(cancelled.status, 'failed')
+    assert.equal(cancelled.errorCode, 'cancelled')
+    assert.deepEqual(cancelled.warnings, [])
+    assert.equal(cancelled.notifiedWarningCodes.size, 0)
+    clock = 160001
+    launcher.checkWatchdog()
+    assert.equal(notices.length, 1, 'cancelled run adds no notification')
+
+    const failing = launcher.start({
+      sessionId: 'sess', harness: 'codex', model: 'm', effort: 'high', permission: 'readonly', prompt: 'Task',
+    }, 'C:\\work')
+    await new Promise(resolve => setTimeout(resolve, 0))
+    clock = 190002
+    launcher.checkWatchdog()
+    assert.equal(notices.length, 2)
+    rejectRunner(new Error('boom'))
+    await failing.promise
+    assert.equal(failing.status, 'failed')
+    assert.deepEqual(failing.warnings, [])
+    assert.equal(failing.notifiedWarningCodes.size, 0)
+    clock = 220001
+    launcher.checkWatchdog()
+    assert.equal(notices.length, 2, 'failed run adds no notification')
+  } finally {
+    launcher.stop()
+  }
+})
+
+test('watchdog catches notifier failures and keeps checking warnings', async () => {
+  let clock = 100000
+  let resolveRunner
+  let currentLog = logRun({ updatedAt: 100000, startedAt: 100000 })
+  let shouldThrow = true
+  const notices = []
+  const launcher = new Launcher({
+    monitor: {
+      snapshot: () => ({
+        runs: [{ ...currentLog }],
+        session: { id: null, matchedCount: 0 },
+        limits: { maxRuns: 30, lookbackHours: 24 },
+        totalRecent: 1,
+        generatedAt: clock,
+      }),
+    },
+    config: { stallWarnAfterMs: 30000, watchdogIntervalMs: 5000, loopWarnRepeats: 5 },
+    now: () => clock,
+    runners: {
+      codex: (options) => {
+        options.onStart('ext-1')
+        return new Promise((resolve) => { resolveRunner = resolve })
+      },
+    },
+    notify: (run, warnings, text) => {
+      if (shouldThrow) throw new Error('agent boom')
+      notices.push({ run, warnings, text })
+    },
+  })
+  try {
+    const run = launcher.start({
+      sessionId: 'sess', harness: 'codex', model: 'm', effort: 'high', permission: 'readonly', prompt: 'Task',
+    }, 'C:\\work')
+    await new Promise(resolve => setTimeout(resolve, 0))
+    clock = 130001
+    launcher.checkWatchdog()
+    assert.deepEqual(run.warnings, [{ code: 'stalled', inactiveMs: 30001 }])
+    assert.equal(run.status, 'running')
+    assert.equal(run.controller.signal.aborted, false)
+    assert.equal(launcher.activeCount(), 1)
+    assert.equal(notices.length, 0)
+    assert.ok(launcher.diagnostics.some(line => /watchdog notify/.test(line) && /agent boom/.test(line)))
+
+    currentLog = logRun({ updatedAt: 130000, startedAt: 100000, stepCount: 1 })
+    clock = 130001
+    launcher.checkWatchdog()
+    assert.deepEqual(run.warnings, [])
+
+    shouldThrow = false
+    clock = 170001
+    launcher.checkWatchdog()
+    assert.deepEqual(run.warnings, [{ code: 'stalled', inactiveMs: 40001 }])
+    assert.equal(notices.length, 1)
+  } finally {
+    launcher.stop()
+    resolveRunner?.({ status: 'completed', finalText: 'late' })
+  }
+})
+
+test('watchdog refreshes progress from monitor snapshots without any panel merge', async () => {
+  let clock = 100000
+  let resolveRunner
+  let snapshotAt = 100000
+  const monitor = {
+    snapshot: () => ({
+      runs: [logRun({ updatedAt: snapshotAt, startedAt: 100000 })],
+      session: { id: null, matchedCount: 0 },
+      limits: { maxRuns: 30, lookbackHours: 24 },
+      totalRecent: 1,
+      generatedAt: clock,
+    }),
+  }
+  const notices = []
+  const launcher = new Launcher({
+    monitor,
+    config: { stallWarnAfterMs: 30000, watchdogIntervalMs: 5000, loopWarnRepeats: 5 },
+    now: () => clock,
+    runners: {
+      codex: (options) => {
+        options.onStart('ext-1')
+        return new Promise((resolve) => { resolveRunner = resolve })
+      },
+    },
+    notify: (run, warnings, text) => notices.push({ run, warnings, text }),
+  })
+  try {
+    const run = launcher.start({
+      sessionId: 'sess', harness: 'codex', model: 'm', effort: 'high', permission: 'readonly', prompt: 'Task',
+    }, 'C:\\work')
+    await new Promise(resolve => setTimeout(resolve, 0))
+    clock = 130001
+    launcher.checkWatchdog()
+    assert.deepEqual(run.warnings, [{ code: 'stalled', inactiveMs: 30001 }])
+    assert.equal(notices.length, 1)
+
+    snapshotAt = 130000
+    clock = 130001
+    launcher.checkWatchdog()
+    assert.deepEqual(run.warnings, [], 'progress is read from the monitor snapshot without merge')
+    assert.equal(run.status, 'running')
+    assert.equal(notices.length, 1)
+
+    clock = 170001
+    launcher.checkWatchdog()
+    assert.deepEqual(run.warnings, [{ code: 'stalled', inactiveMs: 40001 }])
+    assert.equal(notices.length, 2)
+  } finally {
+    launcher.stop()
+    resolveRunner?.({ status: 'completed', finalText: 'late' })
+  }
+})
+
 function createClientHarness() {
   const source = fs.readFileSync(path.join(import.meta.dirname, '..', 'client.js'), 'utf8')
   const start = source.indexOf('    function pad(')

@@ -1,5 +1,6 @@
 /** Host half: polls external agent logs, serves monitor and model-default state, and exposes AI tools. */
 
+import { randomUUID } from 'node:crypto'
 import { Monitor, normalizeConfig } from './lib/monitor.js'
 import { Launcher, LaunchError, validateCancelInput } from './lib/launcher.js'
 import {
@@ -20,6 +21,30 @@ export const DEFAULTS_PATH = '/antigravity-monitor/defaults'
 export const CANCEL_PATH = '/antigravity-monitor/cancel'
 
 const MAX_BODY_BYTES = 64 * 1024
+const WATCHDOG_MESSAGE_SOURCE = 'antigravity-monitor'
+
+/** Queue a user-visible reminder in the session that started the warned run. */
+export function createWatchdogNotifier(ctx) {
+  return (run, warnings, text) => {
+    const sessionId = typeof run?.sessionId === 'string' ? run.sessionId : ''
+    if (!sessionId) throw new Error('missing session id')
+    let agents
+    try {
+      agents = typeof ctx?.get === 'function' ? ctx.get('agents') : undefined
+    } catch {
+      agents = undefined
+    }
+    const agent = typeof agents?.get === 'function' ? agents.get(sessionId) : undefined
+    if (!agent) throw new Error('no live agent for session ' + sessionId)
+    if (typeof agent.followup !== 'function') throw new Error('agent followup unavailable')
+    agent.followup({
+      id: randomUUID(),
+      role: 'user',
+      content: [{ type: 'text', text: String(text ?? '') }],
+      source: { kind: WATCHDOG_MESSAGE_SOURCE },
+    })
+  }
+}
 
 function sendJson(res, status, payload) {
   res.statusCode = status
@@ -87,7 +112,13 @@ export function apply(ctx, config = {}) {
   const defaultsStore = new DefaultsStore(defaultsFilePath(), {
     diag: (message) => launcher?.diag(message),
   })
-  launcher = new Launcher({ monitor, config: normalizedConfig, logger: ctx.logger, defaultsStore })
+  launcher = new Launcher({
+    monitor,
+    config: normalizedConfig,
+    logger: ctx.logger,
+    defaultsStore,
+    notify: createWatchdogNotifier(ctx),
+  })
   ctx.effect(() => {
     monitor.start()
     return () => monitor.stop()
