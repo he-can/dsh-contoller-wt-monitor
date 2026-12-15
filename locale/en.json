@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Antigravity & Codex monitor",
-    "description": "Read-only External runs section in the session panel: shows recent Antigravity and Codex subagent runs polled from their local logs, with status, last step, tool calls, thinking summaries, token counts, and errors. Open the session panel from the Chat view header; runs dispatched from the current session are marked This session. It only reads ~/.gemini/antigravity-cli/brain and ~/.codex/sessions and keeps parsed state in memory. It never writes, approves, cancels, or steers. Antigravity and Codex log formats are internal and may change.",
+    "description": "External runs section in the session panel: shows recent Antigravity and Codex subagent and external agent runs polled from local logs, with status, model and reasoning effort, last step, tool calls, thinking summaries, token counts, and errors. It can also start an Antigravity (ACP) or Codex (app-server) task from the panel after choosing the model, reasoning effort, and permission; active run cards start expanded, finished or failed cards start collapsed, and clicking a card header toggles it. Open the session panel from the Chat view header. Monitoring only reads ~/.gemini/antigravity-cli/brain, ~/.codex/sessions, and DSH session logs. Launches are read-only by default; choosing Allow writing files and commands runs with workspace-write permissions in the session working directory and never uses full access. Antigravity and Codex log and internal protocol formats are not public APIs and may change.",
     "detail": "docs/DETAIL.md"
   }
 }

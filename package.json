@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Read-only Session panel showing Antigravity and Codex subagent runs polled from their local logs",
+  "description": "Session panel that monitors Antigravity and Codex runs from local logs and launches external agent tasks with a selected model, reasoning effort and permission",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",

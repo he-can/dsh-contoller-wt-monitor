@@ -6,3 +6,8 @@
         lookbackHours: 24
         maxRuns: 30
         staleAfterMs: 300000
+        agyCommand: agy
+        codexCommand: codex
+        probeTimeoutMs: 15000
+        launchTimeoutMs: 1800000
+        defaultPermission: readonly

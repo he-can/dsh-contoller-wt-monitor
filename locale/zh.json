@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Antigravity 与 Codex 监控",
-    "description": "会话面板中的只读「外部运行」分区：从本机日志轮询显示最近由 Antigravity 与 Codex 子代理产生的运行，包含状态、最后一步、工具调用、思考摘要、token 统计和错误。在聊天视图头部打开「会话面板」即可查看；由当前会话派出的运行会标注「本会话」。只读取 ~/.gemini/antigravity-cli/brain 与 ~/.codex/sessions，解析结果只保存在内存中；不写入、不审批、不取消、不插队。Antigravity 与 Codex 的日志格式非公开接口，升级后可能变化。",
+    "description": "会话面板中的「外部运行」分区：从本机日志轮询显示 Antigravity 与 Codex 子代理和外部 agent 的运行，包含状态、模型与思考强度、最后一步、工具调用、思考摘要、token 统计和错误。可直接在面板里选择模型、思考强度和权限，启动 Antigravity（ACP）或 Codex（app-server）任务；运行的卡片默认展开，已完成或失败的卡片默认收起，点卡片头可切换。打开 Chat 视图头部的会话面板即可使用。监控只读取 ~/.gemini/antigravity-cli/brain、~/.codex/sessions 和 DSH 会话日志；派单时默认只读，选择「允许写文件和命令」后会在会话工作目录内以工作区写权限运行，不会使用完全访问模式。Antigravity 与 Codex 的日志和内部协议不是公开接口，升级后可能变化。",
     "detail": "docs/DETAIL.zh.md"
   }
 }
