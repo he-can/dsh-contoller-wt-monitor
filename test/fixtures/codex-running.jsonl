@@ -1,0 +1,3 @@
+{"timestamp":"2026-12-15T02:51:00.000Z","ordinal":0,"type":"session_meta","payload":{"id":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","cwd":"C:\\work"}}
+{"timestamp":"2026-12-15T02:51:00.100Z","ordinal":1,"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>\n  <cwd>C:\\work</cwd>\n</environment_context>\n\nRun the tests."}]}}
+{"timestamp":"2026-12-15T02:51:01.000Z","ordinal":2,"type":"response_item","payload":{"type":"function_call","status":"completed","id":"fc_2","name":"exec_command","arguments":"{\"cmd\":\"npm test\"}","call_id":"call_2"}}

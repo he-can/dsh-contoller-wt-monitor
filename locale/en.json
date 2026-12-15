@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Antigravity & Codex monitor",
+    "description": "Read-only External runs section in the session panel: shows recent Antigravity and Codex subagent runs polled from their local logs, with status, last step, tool calls, thinking summaries, token counts, and errors. Open the session panel from the Chat view header; runs dispatched from the current session are marked This session. It only reads ~/.gemini/antigravity-cli/brain and ~/.codex/sessions and keeps parsed state in memory. It never writes, approves, cancels, or steers. Antigravity and Codex log formats are internal and may change.",
+    "detail": "docs/DETAIL.md"
+  }
+}

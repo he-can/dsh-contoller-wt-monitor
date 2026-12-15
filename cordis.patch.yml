@@ -1,0 +1,8 @@
+- insert:
+    - id: antigravity-monitor
+      name: '@local/antigravity-monitor'
+      config:
+        pollIntervalMs: 1000
+        lookbackHours: 24
+        maxRuns: 30
+        staleAfterMs: 300000

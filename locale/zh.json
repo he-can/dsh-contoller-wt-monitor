@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Antigravity 与 Codex 监控",
+    "description": "会话面板中的只读「外部运行」分区：从本机日志轮询显示最近由 Antigravity 与 Codex 子代理产生的运行，包含状态、最后一步、工具调用、思考摘要、token 统计和错误。在聊天视图头部打开「会话面板」即可查看；由当前会话派出的运行会标注「本会话」。只读取 ~/.gemini/antigravity-cli/brain 与 ~/.codex/sessions，解析结果只保存在内存中；不写入、不审批、不取消、不插队。Antigravity 与 Codex 的日志格式非公开接口，升级后可能变化。",
+    "detail": "docs/DETAIL.zh.md"
+  }
+}
