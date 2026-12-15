@@ -5,7 +5,7 @@ import path from 'node:path'
 import vm from 'node:vm'
 import { DEFAULT_CONFIG, normalizeConfig } from '../lib/monitor.js'
 import {
-  Launcher, evaluateRunWarnings, mergeLauncherRuns,
+  Launcher, evaluateRunWarnings, mergeLauncherRuns, buildWatchdogNotice,
 } from '../lib/launcher.js'
 
 function baseSnapshot(runs) {
@@ -54,6 +54,104 @@ function emptySnapshot(now, sessionId = 'sess') {
     limits: { maxRuns: 30, lookbackHours: 24 },
     totalRecent: 0,
     generatedAt: now,
+  }
+}
+
+function createTimeoutTimers() {
+  let nextId = 1
+  const timeouts = new Map()
+  const intervals = []
+  const timers = {
+    setInterval(handler, ms) {
+      const handle = { handler, ms, unref() {} }
+      intervals.push(handle)
+      return handle
+    },
+    clearInterval(handle) {
+      const index = intervals.indexOf(handle)
+      if (index >= 0) intervals.splice(index, 1)
+    },
+    setTimeout(handler, ms) {
+      const handle = { id: nextId++, handler, ms, cleared: false, unref() {} }
+      timeouts.set(handle.id, handle)
+      return handle
+    },
+    clearTimeout(handle) {
+      if (!handle) return
+      handle.cleared = true
+      timeouts.delete(handle.id)
+    },
+  }
+  return {
+    timers,
+    pending() { return [...timeouts.values()] },
+    fire(handle) {
+      if (!handle || handle.cleared) return
+      timeouts.delete(handle.id)
+      handle.cleared = true
+      handle.handler()
+    },
+  }
+}
+
+function createAutoStopHarness({ notify = () => {}, config = {} } = {}) {
+  let clock = 100000
+  let resolveRunner = null
+  let rejectRunner = null
+  let currentLog = logRun({ updatedAt: 100000, startedAt: 100000 })
+  const fake = createTimeoutTimers()
+  const launcher = new Launcher({
+    monitor: {
+      snapshot: () => ({
+        runs: currentLog ? [{ ...currentLog }] : [],
+        session: { id: null, matchedCount: 0 },
+        limits: { maxRuns: 30, lookbackHours: 24 },
+        totalRecent: currentLog ? 1 : 0,
+        generatedAt: clock,
+      }),
+    },
+    config: {
+      stallWarnAfterMs: 30000,
+      watchdogIntervalMs: 5000,
+      loopWarnRepeats: 5,
+      warningAutoStopAfterMs: 60000,
+      ...config,
+    },
+    now: () => clock,
+    timers: fake.timers,
+    runners: {
+      codex: (options) => {
+        options.onStart('ext-1')
+        return new Promise((resolve, reject) => {
+          resolveRunner = resolve
+          rejectRunner = reject
+        })
+      },
+    },
+    notify,
+  })
+  return {
+    launcher,
+    fake,
+    setClock(value) { clock = value },
+    setLog(log) { currentLog = log },
+    async startRun() {
+      const run = launcher.start({
+        sessionId: 'sess', harness: 'codex', model: 'm', effort: 'high', permission: 'readonly', prompt: 'Task',
+      }, 'C:\\work')
+      await new Promise(resolve => setTimeout(resolve, 0))
+      return run
+    },
+    resolve(result = { status: 'completed', finalText: 'ok' }) {
+      resolveRunner?.(result)
+    },
+    reject(error) {
+      rejectRunner?.(error)
+    },
+    stop() {
+      launcher.stop()
+      resolveRunner?.({ status: 'completed', finalText: 'late' })
+    },
   }
 }
 
@@ -390,6 +488,220 @@ test('warnings stay scoped to each session and never leak between snapshots', as
   }
 })
 
+test('warning auto-stop timeout config defaults to 5 minutes and clamps to 5s-1h', () => {
+  assert.equal(DEFAULT_CONFIG.warningAutoStopAfterMs, 300000)
+  assert.equal(normalizeConfig({}).warningAutoStopAfterMs, 300000)
+  assert.equal(normalizeConfig({ warningAutoStopAfterMs: 1 }).warningAutoStopAfterMs, 5000)
+  assert.equal(normalizeConfig({ warningAutoStopAfterMs: 99999999 }).warningAutoStopAfterMs, 3600000)
+  assert.equal(normalizeConfig({ warningAutoStopAfterMs: 'nope' }).warningAutoStopAfterMs, 300000)
+  assert.equal(normalizeConfig({ warningAutoStopAfterMs: 60000.4 }).warningAutoStopAfterMs, 60000)
+
+  const warning = [{ code: 'stalled', inactiveMs: 30001 }]
+  const run = { id: 'run-1', harness: 'codex', model: 'm', effort: 'high', cwd: 'C:\\work' }
+  const defaultText = buildWatchdogNotice(run, warning)
+  assert.match(defaultText, /若用户在 5 分钟内未回复，系统会自动停止该运行/)
+  assert.match(defaultText, /用户回复后不再自动停止/)
+  assert.match(defaultText, /请提醒用户及时回应\/确认/)
+  assert.match(defaultText, /stop_external_agent\(\{ runId: "run-1" \}\)/)
+  assert.match(defaultText, /或在面板点击停止/)
+  assert.match(buildWatchdogNotice(run, warning, { warningAutoStopAfterMs: 120000 }), /若用户在 2 分钟内未回复/)
+  assert.match(buildWatchdogNotice(run, warning, { warningAutoStopAfterMs: 5000 }), /若用户在 5 秒内未回复/)
+})
+
+test('successful warning notice arms one auto-stop timer that fails the run on expiry', async () => {
+  const notices = []
+  const h = createAutoStopHarness({ notify: (run, warnings, text) => notices.push({ run, warnings, text }) })
+  const run = await h.startRun()
+  try {
+    h.setLog(logRun({ updatedAt: 100000, startedAt: 100000, steps: toolSteps(5, 'shell', 'npm test'), stepCount: 5 }))
+    h.setClock(130001)
+    h.launcher.checkWatchdog()
+    assert.equal(notices.length, 1)
+    assert.equal(notices[0].run, run)
+    assert.match(notices[0].text, /若用户在 1 分钟内未回复/)
+    assert.equal(h.fake.pending().length, 1)
+    const timer = h.fake.pending()[0]
+    assert.equal(timer.ms, 60000)
+    assert.equal(run.status, 'running')
+    assert.equal(run.warningAutoStopTimer, timer)
+
+    h.setClock(160001)
+    h.launcher.checkWatchdog()
+    assert.equal(notices.length, 1, 'same warning episode does not notify again')
+    assert.deepEqual(h.fake.pending(), [timer], 'same warning episode does not reset the timer')
+    assert.equal(run.status, 'running')
+
+    h.setClock(190001)
+    h.fake.fire(timer)
+    assert.equal(run.status, 'failed')
+    assert.equal(run.errorCode, 'warningTimeout')
+    assert.equal(run.error, 'The run was stopped automatically because no user response arrived after a warning.')
+    assert.equal(run.errorDetail, '')
+    assert.deepEqual(run.warnings, [])
+    assert.equal(run.controller.signal.aborted, true)
+    assert.equal(run.warningAutoStopTimer, null)
+    assert.equal(h.fake.pending().length, 0)
+    assert.equal(h.launcher.activeCount(), 0)
+    assert.equal(run.notifiedWarningCodes.size, 0)
+    assert.ok(h.launcher.diagnostics.some(line => /watchdog auto-stop/.test(line) && /warningTimeout/.test(line) && line.includes('ext-1')))
+    assert.equal(await run.promise, run)
+    h.launcher.checkWatchdog()
+    assert.equal(notices.length, 1, 'an auto-stopped run is not notified or stopped again')
+  } finally {
+    h.stop()
+  }
+})
+
+test('real user response cancels only that session\'s auto-stop and later episodes re-arm', async () => {
+  const notices = []
+  const h = createAutoStopHarness({ notify: (run, warnings, text) => notices.push({ run, warnings, text }) })
+  const run = await h.startRun()
+  try {
+    h.setLog(logRun({ updatedAt: 100000, startedAt: 100000, steps: toolSteps(5, 'shell', 'npm test'), stepCount: 5 }))
+    h.setClock(130001)
+    h.launcher.checkWatchdog()
+    assert.equal(notices.length, 1)
+    const timer = run.warningAutoStopTimer
+    assert.ok(timer)
+    assert.equal(h.launcher.noteUserResponse('other-session'), false)
+    assert.equal(run.warningAutoStopTimer, timer, 'other sessions do not cancel the timer')
+    assert.equal(h.launcher.noteUserResponse('sess'), true)
+    assert.equal(run.warningAutoStopTimer, null)
+    assert.equal(run.warningAutoStopCanceled, true)
+    assert.equal(h.fake.pending().length, 0)
+    assert.equal(run.status, 'running')
+    h.fake.fire(timer)
+    assert.equal(run.status, 'running', 'cancelled timer does not stop the run')
+    assert.equal(h.launcher.activeCount(), 1)
+
+    h.setClock(160001)
+    h.launcher.checkWatchdog()
+    assert.equal(notices.length, 1)
+    assert.equal(h.fake.pending().length, 0, 'same episode stays cancelled after a response')
+    assert.equal(run.status, 'running')
+
+    h.setLog(logRun({ updatedAt: 160000, startedAt: 100000 }))
+    h.setClock(160001)
+    h.launcher.checkWatchdog()
+    assert.deepEqual(run.warnings, [])
+    assert.equal(run.warningAutoStopCanceled, false)
+
+    h.setLog(logRun({ updatedAt: 160000, startedAt: 100000, steps: toolSteps(5, 'shell', 'npm test'), stepCount: 5 }))
+    h.setClock(200001)
+    h.launcher.checkWatchdog()
+    assert.equal(notices.length, 2)
+    assert.equal(h.fake.pending().length, 1)
+    const nextTimer = run.warningAutoStopTimer
+    assert.ok(nextTimer)
+    h.fake.fire(nextTimer)
+    assert.equal(run.status, 'failed')
+    assert.equal(run.errorCode, 'warningTimeout')
+  } finally {
+    h.stop()
+  }
+})
+
+test('warning disappearance and terminal run states clear pending auto-stop timers', async () => {
+  const h = createAutoStopHarness({})
+  try {
+    const cleared = await h.startRun()
+    h.setClock(cleared.startedAt + 30001)
+    h.launcher.checkWatchdog()
+    assert.equal(h.fake.pending().length, 1)
+    const clearedTimer = cleared.warningAutoStopTimer
+    assert.ok(clearedTimer)
+    h.setLog(logRun({ updatedAt: cleared.startedAt + 30001, startedAt: cleared.startedAt }))
+    h.launcher.checkWatchdog()
+    assert.deepEqual(cleared.warnings, [])
+    assert.equal(cleared.warningAutoStopTimer, null)
+    assert.equal(h.fake.pending().length, 0)
+    h.fake.fire(clearedTimer)
+    assert.equal(cleared.status, 'running')
+    h.resolve({ status: 'completed', finalText: 'ok' })
+    await cleared.promise
+    assert.equal(cleared.status, 'done')
+
+    h.setLog(logRun({ updatedAt: 100000, startedAt: 100000 }))
+    const cancelled = await h.startRun()
+    h.setClock(cancelled.startedAt + 60001)
+    h.launcher.checkWatchdog()
+    assert.equal(h.fake.pending().length, 1)
+    const cancelledTimer = cancelled.warningAutoStopTimer
+    assert.ok(cancelledTimer)
+    h.launcher.cancel(cancelled.id, 'sess')
+    assert.equal(cancelled.status, 'failed')
+    assert.equal(cancelled.errorCode, 'cancelled')
+    assert.equal(cancelled.warningAutoStopTimer, null)
+    assert.equal(h.fake.pending().length, 0)
+    h.fake.fire(cancelledTimer)
+    assert.equal(cancelled.errorCode, 'cancelled')
+
+    h.setLog(logRun({ updatedAt: 100000, startedAt: 100000 }))
+    const failed = await h.startRun()
+    h.setClock(failed.startedAt + 60001)
+    h.launcher.checkWatchdog()
+    assert.equal(h.fake.pending().length, 1)
+    const failedTimer = failed.warningAutoStopTimer
+    assert.ok(failedTimer)
+    h.reject(new Error('boom'))
+    await failed.promise
+    assert.equal(failed.status, 'failed')
+    assert.equal(failed.errorCode, 'unknown')
+    assert.equal(failed.warningAutoStopTimer, null)
+    assert.equal(h.fake.pending().length, 0)
+    h.fake.fire(failedTimer)
+    assert.equal(failed.errorCode, 'unknown')
+  } finally {
+    h.stop()
+  }
+})
+
+test('failed or pending warning notifications only arm auto-stop after success', async () => {
+  const thrown = createAutoStopHarness({ notify: () => { throw new Error('no live agent') } })
+  const run = await thrown.startRun()
+  try {
+    thrown.setClock(130001)
+    thrown.launcher.checkWatchdog()
+    assert.deepEqual(run.warnings, [{ code: 'stalled', inactiveMs: 30001 }])
+    assert.equal(run.status, 'running')
+    assert.equal(run.warningAutoStopTimer, null)
+    assert.equal(thrown.fake.pending().length, 0)
+    assert.ok(thrown.launcher.diagnostics.some(line => /watchdog notify/.test(line) && /no live agent/.test(line)))
+  } finally {
+    thrown.stop()
+  }
+
+  const rejected = createAutoStopHarness({ notify: () => Promise.reject(new Error('queue failed')) })
+  const rejectedRun = await rejected.startRun()
+  try {
+    rejected.setClock(130001)
+    rejected.launcher.checkWatchdog()
+    await Promise.resolve()
+    await Promise.resolve()
+    assert.deepEqual(rejectedRun.warnings, [{ code: 'stalled', inactiveMs: 30001 }])
+    assert.equal(rejectedRun.status, 'running')
+    assert.equal(rejectedRun.warningAutoStopTimer, null)
+    assert.equal(rejected.fake.pending().length, 0)
+    assert.ok(rejected.launcher.diagnostics.some(line => /watchdog notify/.test(line) && /queue failed/.test(line)))
+  } finally {
+    rejected.stop()
+  }
+
+  const resolved = createAutoStopHarness({ notify: () => Promise.resolve() })
+  const resolvedRun = await resolved.startRun()
+  try {
+    resolved.setClock(130001)
+    resolved.launcher.checkWatchdog()
+    assert.equal(resolved.fake.pending().length, 0, 'pending notification has not armed yet')
+    await Promise.resolve()
+    await Promise.resolve()
+    assert.equal(resolved.fake.pending().length, 1)
+    assert.ok(resolvedRun.warningAutoStopTimer)
+  } finally {
+    resolved.stop()
+  }
+})
+
 test('watchdog pushes one reminder per new warning code and re-notifies after it clears', async () => {
   let clock = 100000
   let resolveRunner
@@ -444,8 +756,9 @@ test('watchdog pushes one reminder per new warning code and re-notifies after it
     assert.match(text, /疑似卡住：已 30 秒 无进展/)
     assert.match(text, /疑似死循环：工具 shell 已连续重复 5 次/)
     assert.match(text, /stop_external_agent\(\{ runId/)
-    assert.match(text, /不要自动停止/)
-    assert.match(text, /请提醒用户/)
+    assert.match(text, /若用户在 5 分钟内未回复，系统会自动停止该运行/)
+    assert.match(text, /用户回复后不再自动停止/)
+    assert.match(text, /请提醒用户及时回应\/确认/)
 
     clock = 160001
     launcher.checkWatchdog()
@@ -665,7 +978,7 @@ test('watchdog refreshes progress from monitor snapshots without any panel merge
 
 function createClientHarness() {
   const source = fs.readFileSync(path.join(import.meta.dirname, '..', 'client.js'), 'utf8')
-  const start = source.indexOf('    function pad(')
+  const start = source.indexOf('    const DEFAULTS_ERROR_CODES = [')
   const end = source.indexOf('    function DefaultsForm(', start)
   assert.ok(start >= 0 && end > start, 'RunCard helpers found in client source')
   const h = (type, props, ...children) => ({ type, props: props || {}, children })
@@ -763,4 +1076,31 @@ test('client RunCard shows readable stall and loop warnings even when collapsed'
   assert.match(harness.source, /'run\.warning\.possibleLoop': '疑似死循环/)
   assert.match(harness.source, /'run\.warning\.stalled': 'Possible stall/)
   assert.match(harness.source, /'run\.warning\.possibleLoop': 'Possible loop/)
+})
+
+test('client RunCard renders the warningTimeout failure reason', () => {
+  const harness = createClientHarness()
+  const copy = {
+    'run.error.warningTimeout': '告警提醒后用户超时未响应，运行已自动停止。',
+    'status.failed': '失败',
+  }
+  const t = (key, params = {}) => {
+    let value = copy[key] || key
+    for (const [name, replacement] of Object.entries(params)) {
+      value = value.split('{' + name + '}').join(String(replacement))
+    }
+    return value
+  }
+  const tree = harness.render({
+    key: 'launch:l2', harness: 'codex', shortId: 'l2', status: 'failed', title: 'Task',
+    errorCode: 'warningTimeout',
+    error: 'The run was stopped automatically because no user response arrived after a warning.',
+    steps: [], tokens: {},
+  }, t, 'session-9')
+  const errors = harness.findAll(tree, node => node.props && node.props.className === 'agm-error')
+  assert.equal(errors.length, 1)
+  assert.match(harness.text(errors[0]), /告警提醒后用户超时未响应，运行已自动停止/)
+  assert.match(harness.source, /'run\.error\.warningTimeout': '告警提醒后用户超时未响应，运行已自动停止。'/)
+  assert.match(harness.source, /'run\.error\.warningTimeout': 'The run was stopped automatically because no user response arrived after a warning\.'/)
+  assert.match(harness.source, /const RUN_ERROR_CODES = \[[^\]]*'warningTimeout'/)
 })

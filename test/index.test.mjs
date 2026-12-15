@@ -3,13 +3,31 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { EventEmitter } from 'node:events'
-import { apply, createWatchdogNotifier, STATE_PATH, OPTIONS_PATH, DEFAULTS_PATH, CANCEL_PATH } from '../index.js'
+import { apply, attachUserResponseListeners, createWatchdogNotifier, STATE_PATH, OPTIONS_PATH, DEFAULTS_PATH, CANCEL_PATH } from '../index.js'
 import { RUN_TOOL_NAME } from '../lib/ai-tools.js'
 
 function createHost({ withTools = true, config = {}, workingDirectory = null } = {}) {
   const routes = []
   const disposers = []
   const registered = []
+  const eventListeners = new Map()
+  const events = {
+    on(name, handler) {
+      const list = eventListeners.get(name) || []
+      list.push(handler)
+      eventListeners.set(name, list)
+      return () => {
+        const index = list.indexOf(handler)
+        if (index >= 0) list.splice(index, 1)
+      }
+    },
+    emit(name, ...args) {
+      for (const handler of [...(eventListeners.get(name) || [])]) handler(...args)
+    },
+    count(name) {
+      return (eventListeners.get(name) || []).length
+    },
+  }
   const tools = {
     register(definition) {
       registered.push(definition)
@@ -34,6 +52,7 @@ function createHost({ withTools = true, config = {}, workingDirectory = null } =
   if (workingDirectory) services.workingDirectory = { get: () => workingDirectory }
   const makeCtx = (available) => ({
     ...available,
+    on: events.on,
     logger: { warn() {} },
     effect(callback) {
       const dispose = callback()
@@ -65,6 +84,7 @@ function createHost({ withTools = true, config = {}, workingDirectory = null } =
   return {
     routes,
     registered,
+    events,
     dispose() {
       while (disposers.length) {
         const dispose = disposers.pop()
@@ -310,6 +330,84 @@ test('watchdog notifier follows only the owning session live agent with a user-v
 
   const failing = createWatchdogNotifier({ get: () => ({ get: () => ({ followup() { throw new Error('queue failed') } }) }) })
   assert.throws(() => failing(run, [], 'x'), /queue failed/)
+})
+
+test('Host wires real user-message events to launcher response tracking and cleans up on dispose', () => {
+  const calls = []
+  const launcher = { noteUserResponse: (sessionId) => { calls.push(sessionId); return true } }
+  const removers = []
+  const listeners = new Map()
+  const ctx = {
+    on(name, handler) {
+      const list = listeners.get(name) || []
+      list.push(handler)
+      listeners.set(name, list)
+      const remove = () => {
+        const index = list.indexOf(handler)
+        if (index >= 0) list.splice(index, 1)
+      }
+      removers.push(remove)
+      return remove
+    },
+  }
+  const detach = attachUserResponseListeners(ctx, launcher)
+  const emit = (name, ...args) => {
+    for (const handler of [...(listeners.get(name) || [])]) handler(...args)
+  }
+
+  emit('agent/inbox/inserted', {
+    agent: { id: 'sess-a' },
+    message: { id: 'm1', role: 'user', content: [], source: { kind: 'user' } },
+  })
+  assert.deepEqual(calls, ['sess-a'])
+
+  emit('agent/inbox/inserted', {
+    agent: { id: 'sess-a' },
+    message: { id: 'm2', role: 'user', content: [], source: { kind: 'antigravity-monitor' } },
+  })
+  emit('agent/inbox/inserted', {
+    agent: { id: 'sess-a' },
+    message: { id: 'm3', role: 'user', content: [], source: { kind: 'schedule' } },
+  })
+  assert.deepEqual(calls, ['sess-a'], 'plugin reminders and other non-user sources are ignored')
+
+  emit('agent/inbox/inserted', {
+    agent: { id: 'sess-b' },
+    message: { id: 'm4', role: 'user', content: [], source: { kind: 'user' } },
+  })
+  assert.deepEqual(calls, ['sess-a', 'sess-b'])
+
+  emit('session/event', { id: 'sess-c' }, {
+    type: 'user/message',
+    data: { id: 'm5', role: 'user', content: [], source: { kind: 'user' } },
+  })
+  emit('session/event', { id: 'sess-c' }, {
+    type: 'user/message',
+    data: { id: 'm6', role: 'user', content: [], source: { kind: 'antigravity-monitor' } },
+  })
+  emit('session/event', { id: 'sess-c' }, { type: 'assistant/message', data: {} })
+  assert.deepEqual(calls, ['sess-a', 'sess-b', 'sess-c'])
+
+  detach()
+  assert.ok(removers.every(remove => typeof remove === 'function'))
+  assert.equal([...listeners.values()].every(list => list.length === 0), true)
+  emit('agent/inbox/inserted', {
+    agent: { id: 'sess-d' },
+    message: { id: 'm7', role: 'user', content: [], source: { kind: 'user' } },
+  })
+  assert.deepEqual(calls, ['sess-a', 'sess-b', 'sess-c'], 'listeners are removed after dispose')
+})
+
+test('Host registers and disposes the user-response event listeners through ctx.effect', () => {
+  const host = createHost({ withTools: false })
+  try {
+    assert.equal(host.events.count('agent/inbox/inserted'), 1)
+    assert.equal(host.events.count('session/event'), 1)
+  } finally {
+    host.dispose()
+  }
+  assert.equal(host.events.count('agent/inbox/inserted'), 0)
+  assert.equal(host.events.count('session/event'), 0)
 })
 
 test('Cancel route enforces owner, method, body format and missing-run responses', async () => {

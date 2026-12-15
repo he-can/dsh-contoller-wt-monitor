@@ -9,6 +9,7 @@
         watchdogIntervalMs: 30000
         stallWarnAfterMs: 180000
         loopWarnRepeats: 5
+        warningAutoStopAfterMs: 300000
         agyCommand: agy
         codexCommand: codex
         probeTimeoutMs: 15000

@@ -13,7 +13,7 @@
 - 最后一步，以及带工具名和紧凑参数的步骤列表、每步状态、耗时与增量、思考摘要，
 - token 总计（输入、缓存读取、输出）以及任何错误。
 
-运行中的卡片在疑似卡住或疑似死循环时会在卡片头下方、操作区上方显示可见的警告标记（收起时也可见），但**只标记警告，不会自动中止运行**；需要停止时请使用卡片上的「停止」按钮（下文「巡检警告」）。
+运行中的卡片在疑似卡住或疑似死循环时会在卡片头下方、操作区上方显示可见的警告标记（收起时也可见）；警告本身只做标记，但告警提醒发出后若用户超过 `warningAutoStopAfterMs`（默认 5 分钟）未回复，Host 会自动停止该运行（下文「巡检警告」「主会话提醒」）。需要立即停止时仍可使用卡片上的「停止」按钮。
 
 由本插件 Launcher 启动且仍在运行的卡片（运行中且带 `launchId` / `cancellable: true`）会显示 **停止** 按钮（位置在卡片头下方，点击不会折叠卡片）：点击后请求 `POST /antigravity-monitor/cancel`，请求中按钮禁用并显示「停止中…」，成功后显示「已请求停止」并等待轮询刷新为失败（`cancelled`），失败时在卡片内显示可读错误并可重试。DSH 原生 `subagent_antigravity` / `subagent_codex` 产生的纯日志运行没有进程句柄，不显示停止按钮。
 
@@ -37,7 +37,7 @@
 
 ## 巡检警告（watchdog）
 
-Host 按 `watchdogIntervalMs`（默认 30 秒）定时巡检运行中的 run，只计算并附加只读的 `warnings` 数据到面板状态（`GET /antigravity-monitor/state` 的快照 `runs[].warnings`）；**不会修改 `status`、不会 abort/停止进程，也不影响并发计数**。警告在卡片上显示，收起时同样可见。
+Host 按 `watchdogIntervalMs`（默认 30 秒）定时巡检运行中的 run，计算并附加只读的 `warnings` 数据到面板状态（`GET /antigravity-monitor/state` 的快照 `runs[].warnings`）。巡检本身**不会修改 `status`、不会 abort/停止进程，也不影响并发计数**；只有告警提醒成功送达且用户在 `warningAutoStopAfterMs`（默认 5 分钟）内未响应时，才会按下文规则自动停止该 run。警告在卡片上显示，收起时同样可见。
 
 | 警告 `code` | 触发条件 | 清除条件 |
 | --- | --- | --- |
@@ -47,17 +47,26 @@ Host 按 `watchdogIntervalMs`（默认 30 秒）定时巡检运行中的 run，�
 - 仅 `running` 的 run 会带警告；`done` / `failed` 的 `warnings` 恒为空数组。
 - 看不到日志的 launcher-only running run 用启动时间/launcher 记录的最后活动时间判断 `stalled`，阈值放宽为 `stallWarnAfterMs` 的 2 倍，避免误报。
 - watchdog 每次巡检都会自行读取 `monitor.snapshot()` 刷新 run 与日志的匹配观测（与面板合并共用同一匹配/进展逻辑），不依赖面板轮询；合并函数 `mergeLauncherRuns` 仍为纯函数，不产生通知副作用。
-- 警告不改变任何控制行为：每个 run 视图始终包含 `warnings`（无警告为 `[]`），跨会话合并时警告随各自 run 输出，不泄漏到其它会话。定时器在插件启动时创建，插件卸载/`stop()` 时清理，重复启动不会创建多个定时器。
-- 限制：这只是基于日志活动时间和工具调用参数重复的启发式提示，**无法真正判断语义上的循环**（例如不断换参数的无效重试不会触发 `possibleLoop`）；纯日志 run 仍会随 `staleAfterMs`（默认 5 分钟）被监控判为 `done` 并自动清除警告；无日志的 launcher-only run 也看不到真实步骤。需要停止时请手动点击卡片上的「停止」按钮（或调用 `stop_external_agent` 工具）；纯日志 run 没有进程句柄，无法通过插件停止。
+- 每个 run 视图始终包含 `warnings`（无警告为 `[]`），跨会话合并时警告随各自 run 输出，不泄漏到其它会话。巡检定时器在插件启动时创建，插件卸载/`stop()` 时清理，重复启动不会创建多个定时器。
+- 限制：这只是基于日志活动时间和工具调用参数重复的启发式提示，**无法真正判断语义上的循环**（例如不断换参数的无效重试不会触发 `possibleLoop`）；纯日志 run 仍会随 `staleAfterMs`（默认 5 分钟）被监控判为 `done` 并自动清除警告；无日志的 launcher-only run 也看不到真实步骤。警告本身不会立即停止运行；需要在超时前停止时请手动点击卡片上的「停止」按钮（或调用 `stop_external_agent` 工具）；只有在提醒成功送达后用户超时未响应才会自动停止该 Launcher run（下文），纯日志 run 没有进程句柄，无法通过插件停止。
 
 ### 主会话提醒
 
-某个 running run 出现**新的警告 code** 时，watchdog 除了更新面板状态，还会向**发起该运行的 DSH 会话**推送一条提醒消息（默认启用，无新增配置项）：
+某个 running run 出现**新的警告 code** 时，watchdog 除了更新面板状态，还会向**发起该运行的 DSH 会话**推送一条提醒消息（默认启用，提醒后的自动停止超时由 `warningAutoStopAfterMs` 控制，默认 5 分钟）：
 
 - 通知目标取自 run 的 `sessionId`（不是当前打开的面板会话，跨会话运行不会发错会话）：Host 通过 `ctx.get('agents')?.get(sessionId)` 获取该会话的 live Agent，再调用 `agent.followup(...)` 写入一条用户可见消息（`source.kind` 为 `antigravity-monitor`），排队下一轮并唤醒主会话（空闲会话也会被唤醒），让主会话的 AI 助手提醒用户。
-- 消息为中文，包含：`[外部运行告警]` 标题、harness、运行短 id、模型与思考强度、工作目录、`runId`、告警类型与详情（疑似卡住持续时长 / 疑似死循环的工具名与重复次数），并明确要求 AI 助手「请提醒用户；不要自动停止运行，除非用户确认；用户确认后可调用 `stop_external_agent({ runId })` 或在面板点击停止；该运行仅先标记警告」。
-- 去重与重新触发：仅当该 run 出现新的警告 code 时通知一次（`stalled` + `possibleLoop` 同时出现会合并为一条汇总当前全部警告的消息）；同一警告持续期间后续巡检周期不会重复推送；警告消失（有进展 / 不再重复）后再次出现会重新通知；run 变为 `done` / `failed` / 取消后清理通知状态。
-- 失败处理：若发起会话当前没有 live Agent（会话未打开 / 已关闭）、`agents` 服务不可用或 `followup` 抛错，本次提醒会被跳过并记入 Launcher 诊断（`launcher.diag`，不抛错）；面板警告、run 状态与后续巡检均不受影响，**不会自动停止运行**。同一警告持续期间不会重试通知（该警告 episode 只尝试一次），此时仅面板显示警告。
+- 消息为中文，包含：`[外部运行告警]` 标题、harness、运行短 id、模型与思考强度、工作目录、`runId`、告警类型与详情（疑似卡住持续时长 / 疑似死循环的工具名与重复次数），并明确告诉主会话 AI 与用户「若用户在 N 分钟内未回复，系统会自动停止该运行；请提醒用户及时回应/确认；用户回复后不再自动停止；用户确认后仍可立即调用 `stop_external_agent({ runId })` 或在面板点击停止」（N 由 `warningAutoStopAfterMs` 换算为易读时长，默认「5 分钟」）。
+- 去重与重新触发：仅当该 run 出现新的警告 code 时通知一次（`stalled` + `possibleLoop` 同时出现会合并为一条汇总当前全部警告的消息）；同一警告持续期间后续巡检周期不会重复推送，也不会重置/延长自动停止定时器；警告消失（有进展 / 不再重复）后再次出现会重新通知并重新计时；run 变为 `done` / `failed` / 取消后清理通知状态与定时器。
+- 失败处理：若发起会话当前没有 live Agent（会话未打开 / 已关闭）、`agents` 服务不可用、`followup` 抛错或异步失败，本次提醒会被跳过并记入 Launcher 诊断（`launcher.diag`，不抛错）；面板警告、run 状态与后续巡检均不受影响，**不会启动自动停止计时器，也不会自动停止运行**。同一警告持续期间不会重试通知（该警告 episode 只尝试一次），此时仅面板显示警告。
+
+### 告警提醒后超时自动停止
+
+- 配置：`warningAutoStopAfterMs`，默认 `300000`（5 分钟），范围 `5000–3600000`（5 秒–1 小时），在插件 Config / `cordis.patch.yml` 中设置；提醒文案按该值换算易读时长（如「5 分钟内未回复」）。
+- 启动计时：仅当 watchdog 在某 running run 产生新告警 code，且向发起会话的提醒成功后（`notify` 无异常、无异步失败），才为该 run 的当前告警 episode 启动一次性超时定时器。同一 episode 内多个 warning code 合并为一条提醒并共用一个定时器；同一警告持续期间后续巡检不会重复通知，也不会重置/延长定时器。
+- 不启动计时：没有 live Agent、`agents` 服务不可用、`followup` 抛错或异步失败时，不启动自动停止定时器、不自动停止，仅保留面板警告与诊断记录。
+- 清除计时：警告消失（有进展 / 不再重复）、run 变为 `done` / `failed` / 被取消，或插件卸载/`stop()` 时清除定时器；之后同一 run 再次出现新告警 episode 时会重新通知并重新计时。
+- 用户响应取消：计时窗口内，只要发起该 run 的 DSH 会话收到真实用户消息（`user/message` / `agent/inbox/inserted` 中 `message.source.kind === 'user'`，无论排队、进入 inbox 还是提交），即取消该会话对应 run 的自动停止定时器，运行继续；其它会话的用户消息不影响。插件自身提醒（`source.kind` 为 `antigravity-monitor`）、`schedule` 等其它 source 不算用户响应。取消后该告警 episode 内不再自动停止，直到新 episode。
+- 超时行为：定时器到点时，仅当 run 仍为 `running` 且该 episode 未收到用户响应（未被取消）才自动停止：状态置为 `failed`、`errorCode` 为 `warningTimeout`、`error` 为英文说明 `The run was stopped automatically because no user response arrived after a warning.`、`errorDetail` 为空；立即 abort 并沿用现有子进程清理，清理定时器并结算 `run.promise`（等待中的 `wait_external_agent` 与阻塞调用立即返回失败）；面板显示可读错误（中文文案：告警提醒后用户超时未响应，运行已自动停止）。不影响其它 run，已结束的 run 不会被覆盖；自动停止会记入 `launcher.diag`（含 run 短 id 与 `warningTimeout`）。
 
 ## 默认模型、权限与子代理设置
 
@@ -176,6 +185,7 @@ Host 按 `watchdogIntervalMs`（默认 30 秒）定时巡检运行中的 run，�
     watchdogIntervalMs: 30000     # Host 巡检间隔（毫秒），5000–600000
     stallWarnAfterMs: 180000      # 多久无进展标「疑似卡住」警告，30000–3600000（日志 run；无日志 launcher run 放宽为 2 倍）
     loopWarnRepeats: 5            # 同一工具名 + 参数连续重复多少次标「疑似死循环」警告，整数 2–100
+    warningAutoStopAfterMs: 300000  # 告警提醒成功送达后用户无响应多久自动停止该 run，5000–3600000（默认 5 分钟；真实用户回复会取消计时）
     agyCommand: agy           # Antigravity CLI 可执行文件（作为 acp 子进程启动）
     codexCommand: codex       # Codex CLI 可执行文件（作为 app-server --stdio 启动）
     probeTimeoutMs: 15000     # 模型选项探测超时，1000–120000
@@ -194,5 +204,5 @@ Host 按 `watchdogIntervalMs`（默认 30 秒）定时巡检运行中的 run，�
 - 运行权限按 harness 保存在面板设置（`defaults.json`）中，属于用户级设置，未保存或值非法时回退插件 Config 的 `defaultPermission`（默认 `readonly`）；AI 工具参数不能更改。只读权限下 Antigravity 对 `session/request_permission` 一律返回 `cancelled`；Codex 使用 `sandbox: "read-only"` + `approvalPolicy: "never"`。配置为 `allow` 时 Antigravity 选择第一个 `allow_once` / `allow_always`，Codex 使用 `workspace-write` + `on-request` 并自动应答审批请求；不会使用 `danger-full-access`。Codex 的最终 sandbox 仍受其自身平台与配置策略影响。
 - 只能停止本插件 Launcher 启动且仍为 running 的运行（面板上带 `cancellable: true` 的卡片）。插件重载后内存记录丢失，或 DSH 原生 `subagent_antigravity` / `subagent_codex` 产生的纯日志运行没有进程句柄，无法通过 `/cancel` 取消；已结束的运行返回 409 `notRunning`。
 - `directory` 只允许当前会话所在 git 仓库已登记的 worktree 根目录：不检查 worktree 是否干净或有未提交改动，也不检查分支，派单前请自行保证每个写任务独占独立 worktree；非 git 会话不能指定 `directory`，只能省略并使用会话工作目录。
-- 巡检警告只是启发式提示：无法判断语义上的死循环（不同参数的反复无效重试不会触发 `possibleLoop`）；`stalled` 依赖日志更新时间和步骤/token 变化，看不到日志的 launcher-only run 只能按启动/最后活动时间并以 2 倍阈值宽松判断，且日志-only run 可能随 `staleAfterMs` 变成 `done` 而自动清除警告。警告不会自动停止运行，需要手动点「停止」。
+- 巡检警告只是启发式提示：无法判断语义上的死循环（不同参数的反复无效重试不会触发 `possibleLoop`）；`stalled` 依赖日志更新时间和步骤/token 变化，看不到日志的 launcher-only run 只能按启动/最后活动时间并以 2 倍阈值宽松判断，且日志-only run 可能随 `staleAfterMs` 变成 `done` 而自动清除警告。警告本身不会立即停止运行；只有在提醒成功送达后用户超过 `warningAutoStopAfterMs` 未响应才会自动停止该 Launcher run（提醒失败/无 live Agent 不自动停止），否则需要手动点「停止」。
 - 该分区和侧边栏标签页只列出当前会话发起的外部运行，不显示其它会话的近期运行，也不读取 git diff。

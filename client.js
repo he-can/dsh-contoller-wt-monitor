@@ -91,6 +91,7 @@ window.__ModuleLoader__.load({
       'run.error.turnFailed': '外部 agent 返回失败。',
       'run.error.options': '无法应用所选模型或思考强度。',
       'run.error.cancelled': '运行已取消。',
+      'run.error.warningTimeout': '告警提醒后用户超时未响应，运行已自动停止。',
       'run.error.unknown': '外部 agent 运行失败。',
       'run.stop': '停止',
       'run.stopping': '停止中…',
@@ -193,6 +194,7 @@ window.__ModuleLoader__.load({
       'run.error.turnFailed': 'The external agent reported a failed turn.',
       'run.error.options': 'The selected model or effort could not be applied.',
       'run.error.cancelled': 'The run was cancelled.',
+      'run.error.warningTimeout': 'The run was stopped automatically because no user response arrived after a warning.',
       'run.error.unknown': 'The external agent run failed.',
       'run.stop': 'Stop',
       'run.stopping': 'Stopping…',
@@ -297,7 +299,7 @@ window.__ModuleLoader__.load({
       'invalidAllowSubagents', 'invalidMaxDepth', 'invalidMaxConcurrent',
       'invalidJson', 'bodyTooLarge', 'forbidden', 'saveFailed', 'unavailable', 'network',
     ]
-    const RUN_ERROR_CODES = ['spawn', 'protocol', 'timeout', 'stopped', 'turnFailed', 'options', 'cancelled', 'unknown']
+    const RUN_ERROR_CODES = ['spawn', 'protocol', 'timeout', 'stopped', 'turnFailed', 'options', 'cancelled', 'warningTimeout', 'unknown']
     const SUBAGENT_FALLBACK = { allowSubagents: true, maxDepth: 1, maxConcurrent: 4 }
     const SUBAGENT_DEPTH_RANGE = [0, 8]
     const SUBAGENT_CONCURRENT_RANGE = [1, 16]

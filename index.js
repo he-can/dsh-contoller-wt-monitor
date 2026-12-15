@@ -46,6 +46,37 @@ export function createWatchdogNotifier(ctx) {
   }
 }
 
+/** Wire real human user messages from any session to the launcher's warning-timeout cancellation. */
+export function attachUserResponseListeners(ctx, launcher) {
+  if (typeof ctx?.on !== 'function') return () => {}
+  const noteSession = (sessionId) => {
+    if (typeof sessionId !== 'string' || !sessionId) return
+    if (launcher && typeof launcher.noteUserResponse === 'function') launcher.noteUserResponse(sessionId)
+  }
+  const onInboxInserted = (payload) => {
+    const message = payload?.message
+    if (!message || message.source?.kind !== 'user') return
+    const agent = payload?.agent
+    const sessionId = typeof agent?.id === 'string' ? agent.id : (typeof agent?.session?.id === 'string' ? agent.session.id : '')
+    noteSession(sessionId)
+  }
+  const onSessionEvent = (session, event) => {
+    if (!event || event.type !== 'user/message') return
+    if (!event.data || event.data.source?.kind !== 'user') return
+    const sessionId = typeof session?.id === 'string' ? session.id : (typeof session?.header?.id === 'string' ? session.header.id : '')
+    noteSession(sessionId)
+  }
+  const disposers = [
+    ctx.on('agent/inbox/inserted', onInboxInserted),
+    ctx.on('session/event', onSessionEvent),
+  ]
+  return () => {
+    for (const dispose of disposers) {
+      try { dispose?.() } catch { /* already disposed */ }
+    }
+  }
+}
+
 function sendJson(res, status, payload) {
   res.statusCode = status
   res.setHeader('content-type', 'application/json; charset=utf-8')
@@ -127,6 +158,7 @@ export function apply(ctx, config = {}) {
     launcher.startWatchdog()
     return () => launcher.stop()
   }, 'antigravity-monitor: launcher')
+  ctx.effect(() => attachUserResponseListeners(ctx, launcher), 'antigravity-monitor: user response')
 
   const register = (routePath, handler, label) => {
     ctx.effect(() => ctx.webServer.register({
