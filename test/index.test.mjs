@@ -133,13 +133,27 @@ test('Options and defaults routes expose and persist subagent settings', async (
 
     const options = await callRoute(optionsRoute, { method: 'GET', url: OPTIONS_PATH })
     assert.equal(options.status, 200)
+    assert.equal(options.body.defaultPermission, 'readonly')
     assert.deepEqual(options.body.defaults.antigravity, {
       model: 'gemini-4-neon', effort: 'high', source: 'probe',
-      allowSubagents: true, maxDepth: 1, maxConcurrent: 4,
+      allowSubagents: true, maxDepth: 1, maxConcurrent: 4, permission: 'readonly',
     })
     assert.equal(options.body.defaults.codex.allowSubagents, true)
     assert.equal(options.body.defaults.codex.maxDepth, 1)
     assert.equal(options.body.defaults.codex.maxConcurrent, 4)
+    assert.equal(options.body.defaults.codex.permission, 'readonly')
+
+    const invalidPermission = await callRoute(defaultsRoute, {
+      method: 'POST',
+      url: DEFAULTS_PATH,
+      body: { harnesses: { antigravity: {
+        model: 'gemini-4-neon', effort: 'high', permission: 'admin',
+      } } },
+    })
+    assert.equal(invalidPermission.status, 400)
+    assert.equal(invalidPermission.body.error, 'invalidPermission')
+    assert.equal(invalidPermission.body.harness, 'antigravity')
+    assert.match(invalidPermission.body.message, /permission must be "readonly" or "allow"/)
 
     const invalid = await callRoute(defaultsRoute, {
       method: 'POST',
@@ -164,22 +178,86 @@ test('Options and defaults routes expose and persist subagent settings', async (
     assert.equal(saved.body.defaults.antigravity.allowSubagents, false)
     assert.equal(saved.body.defaults.antigravity.maxDepth, 0)
     assert.equal(saved.body.defaults.antigravity.maxConcurrent, 2)
+    assert.equal(saved.body.defaults.antigravity.permission, 'readonly')
     const file = path.join(temp, 'subagent-monitor', 'defaults.json')
     const stored = JSON.parse(fs.readFileSync(file, 'utf8'))
     assert.equal(stored.harnesses.antigravity.allowSubagents, false)
     assert.equal(stored.harnesses.antigravity.maxDepth, 0)
     assert.equal(stored.harnesses.antigravity.maxConcurrent, 2)
+    assert.equal('permission' in stored.harnesses.antigravity, false)
+
+    const savedPermission = await callRoute(defaultsRoute, {
+      method: 'POST',
+      url: DEFAULTS_PATH,
+      body: { harnesses: { antigravity: {
+        model: 'gemini-4-neon', effort: 'high', permission: 'allow',
+      } } },
+    })
+    assert.equal(savedPermission.status, 200)
+    assert.equal(savedPermission.body.defaults.antigravity.permission, 'allow')
+    assert.equal(savedPermission.body.defaults.antigravity.allowSubagents, false)
+    assert.equal(savedPermission.body.defaults.antigravity.maxDepth, 0)
+    assert.equal(savedPermission.body.defaults.antigravity.maxConcurrent, 2)
+    assert.equal(savedPermission.body.defaults.codex.permission, 'readonly')
+    const storedPermission = JSON.parse(fs.readFileSync(file, 'utf8'))
+    assert.equal(storedPermission.harnesses.antigravity.permission, 'allow')
 
     const reloaded = await callRoute(optionsRoute, { method: 'GET', url: OPTIONS_PATH })
     assert.equal(reloaded.status, 200)
     assert.equal(reloaded.body.defaults.antigravity.allowSubagents, false)
     assert.equal(reloaded.body.defaults.antigravity.maxDepth, 0)
     assert.equal(reloaded.body.defaults.antigravity.maxConcurrent, 2)
+    assert.equal(reloaded.body.defaults.antigravity.permission, 'allow')
+    assert.equal(reloaded.body.defaults.codex.permission, 'readonly')
 
     const forbidden = await callRoute(optionsRoute, {
       method: 'GET', url: OPTIONS_PATH, peer: { principal: { kind: 'guest' } },
     })
     assert.equal(forbidden.status, 403)
+  } finally {
+    if (previousHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previousHome
+    host?.dispose()
+    fs.rmSync(temp, { recursive: true, force: true })
+  }
+})
+
+test('Options permissions fall back to config defaultPermission and saved values win per harness', async () => {
+  const temp = fs.mkdtempSync(path.join(import.meta.dirname, '.tmp-index-'))
+  const previousHome = process.env.DSH_HOME
+  let host
+  try {
+    process.env.DSH_HOME = temp
+    host = createHost({ config: {
+      agyCommand: '__missing_agy_for_test__',
+      codexCommand: '__missing_codex_for_test__',
+      defaultPermission: 'allow',
+    } })
+    process.env.DSH_HOME = previousHome
+    const optionsRoute = host.routes.find(route => route.path === OPTIONS_PATH)
+    const defaultsRoute = host.routes.find(route => route.path === DEFAULTS_PATH)
+
+    const options = await callRoute(optionsRoute, { method: 'GET', url: OPTIONS_PATH })
+    assert.equal(options.status, 200)
+    assert.equal(options.body.defaultPermission, 'allow')
+    assert.equal(options.body.defaults.antigravity.permission, 'allow')
+    assert.equal(options.body.defaults.codex.permission, 'allow')
+
+    const saved = await callRoute(defaultsRoute, {
+      method: 'POST',
+      url: DEFAULTS_PATH,
+      body: { harnesses: { antigravity: {
+        model: 'gemini-4-neon', effort: 'high', permission: 'readonly',
+      } } },
+    })
+    assert.equal(saved.status, 200)
+    assert.equal(saved.body.defaults.antigravity.permission, 'readonly')
+    assert.equal(saved.body.defaults.codex.permission, 'allow')
+
+    const reloaded = await callRoute(optionsRoute, { method: 'GET', url: OPTIONS_PATH })
+    assert.equal(reloaded.status, 200)
+    assert.equal(reloaded.body.defaults.antigravity.permission, 'readonly')
+    assert.equal(reloaded.body.defaults.codex.permission, 'allow')
   } finally {
     if (previousHome === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = previousHome

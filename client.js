@@ -46,9 +46,13 @@ window.__ModuleLoader__.load({
       'untitled': '（无标题）',
       'step.tokenLine': '输入 {input} · 缓存 {cache} · 输出 {output}',
       'defaults.title': '默认模型',
-      'defaults.hint': 'AI 调用 run_external_agent 时默认使用这里的模型、思考强度与子代理限制；对话中也可以让 AI 指定其他模型。',
+      'defaults.hint': 'AI 调用 run_external_agent 时默认使用这里的模型、思考强度、权限与子代理限制；权限和子代理限制是用户级设置，AI 不能通过工具参数更改；对话中也可以让 AI 指定其他模型。',
       'defaults.model': '默认模型',
       'defaults.effort': '默认思考强度',
+      'defaults.permission': '权限',
+      'defaults.permission.readonly': '只读',
+      'defaults.permission.allow': '允许',
+      'defaults.permissionNote': '「允许」允许外部 agent 修改文件、执行命令；这是用户级设置，AI 不能通过工具参数更改。',
       'defaults.save': '保存',
       'defaults.saving': '保存中…',
       'defaults.saved': '默认模型已保存',
@@ -61,6 +65,7 @@ window.__ModuleLoader__.load({
       'defaults.error.invalidHarness': '外部 agent 无效。',
       'defaults.error.invalidModel': '模型无效，请重新选择。',
       'defaults.error.invalidEffort': '思考强度无效，请重新选择。',
+      'defaults.error.invalidPermission': '权限取值无效。',
       'defaults.error.invalidAllowSubagents': '「允许执行子代理」的取值无效。',
       'defaults.error.invalidMaxDepth': '嵌套层数上限必须是 0–8 的整数。',
       'defaults.error.invalidMaxConcurrent': '同时运行的子代理上限必须是 1–16 的整数。',
@@ -128,9 +133,13 @@ window.__ModuleLoader__.load({
       'untitled': '(untitled)',
       'step.tokenLine': 'in {input} · cache {cache} · out {output}',
       'defaults.title': 'Default models',
-      'defaults.hint': 'These models, reasoning efforts and subagent limits are used by default when the AI calls run_external_agent. The AI can also be asked to use another model.',
+      'defaults.hint': 'These models, reasoning efforts, permissions and subagent limits are used by default when the AI calls run_external_agent. Permissions and subagent limits are user settings the AI cannot change through tool arguments. The AI can also be asked to use another model.',
       'defaults.model': 'Default model',
       'defaults.effort': 'Default reasoning effort',
+      'defaults.permission': 'Permission',
+      'defaults.permission.readonly': 'Read-only',
+      'defaults.permission.allow': 'Allow',
+      'defaults.permissionNote': 'Allow lets the external agent modify files and run commands. This is a user setting; the AI cannot change it through tool arguments.',
       'defaults.save': 'Save',
       'defaults.saving': 'Saving…',
       'defaults.saved': 'Default models saved',
@@ -143,6 +152,7 @@ window.__ModuleLoader__.load({
       'defaults.error.invalidHarness': 'Invalid external agent.',
       'defaults.error.invalidModel': 'Invalid model. Choose another.',
       'defaults.error.invalidEffort': 'Invalid effort. Choose another.',
+      'defaults.error.invalidPermission': 'Invalid permission value.',
       'defaults.error.invalidAllowSubagents': 'Invalid allow-subagents value.',
       'defaults.error.invalidMaxDepth': 'Subagent nesting depth must be an integer from 0 to 8.',
       'defaults.error.invalidMaxConcurrent': 'Concurrent subagent limit must be an integer from 1 to 16.',
@@ -246,7 +256,7 @@ window.__ModuleLoader__.load({
 .agm-section[data-agm-surface='sidebar'] { height: 100%; min-height: 0; box-sizing: border-box; overflow-y: auto; overflow-x: hidden; padding: 12px 14px 18px; gap: 10px; }
 `
     const DEFAULTS_ERROR_CODES = [
-      'invalidBody', 'invalidDefaults', 'invalidHarness', 'invalidModel', 'invalidEffort',
+      'invalidBody', 'invalidDefaults', 'invalidHarness', 'invalidModel', 'invalidEffort', 'invalidPermission',
       'invalidAllowSubagents', 'invalidMaxDepth', 'invalidMaxConcurrent',
       'invalidJson', 'bodyTooLarge', 'forbidden', 'saveFailed', 'unavailable', 'network',
     ]
@@ -300,14 +310,19 @@ window.__ModuleLoader__.load({
       const effort = preferred || (efforts[0] ? efforts[0].id : '')
       return { model: chosen.id, effort }
     }
-    function pickSavedSelection(harnessOptions, saved) {
+    function normalizePermission(value) {
+      return value === 'readonly' || value === 'allow' ? value : ''
+    }
+    function pickSavedSelection(harnessOptions, saved, fallbackPermission) {
       const subagents = subagentState(saved)
-      if (!saved || !saved.model) return { ...pickSelection(harnessOptions, '', ''), ...subagents }
+      const permission = normalizePermission(saved && saved.permission)
+        || normalizePermission(fallbackPermission) || 'readonly'
+      if (!saved || !saved.model) return { ...pickSelection(harnessOptions, '', ''), ...subagents, permission }
       const models = harnessOptions && Array.isArray(harnessOptions.models) ? harnessOptions.models : []
       if (models.some(model => model.id === saved.model)) {
-        return { ...pickSelection(harnessOptions, saved.model, saved.effort), ...subagents }
+        return { ...pickSelection(harnessOptions, saved.model, saved.effort), ...subagents, permission }
       }
-      return { model: saved.model, effort: saved.effort || '', ...subagents }
+      return { model: saved.model, effort: saved.effort || '', ...subagents, permission }
     }
     function subagentState(source) {
       const value = source && typeof source === 'object' ? source : {}
@@ -449,8 +464,8 @@ window.__ModuleLoader__.load({
       const [open, setOpen] = React.useState(false)
       const [options, setOptions] = React.useState(null)
       const [rows, setRows] = React.useState({
-        antigravity: { model: '', effort: '', ...subagentState(null) },
-        codex: { model: '', effort: '', ...subagentState(null) },
+        antigravity: { model: '', effort: '', permission: 'readonly', ...subagentState(null) },
+        codex: { model: '', effort: '', permission: 'readonly', ...subagentState(null) },
       })
       const [loading, setLoading] = React.useState(false)
       const [loadFailed, setLoadFailed] = React.useState(false)
@@ -469,11 +484,12 @@ window.__ModuleLoader__.load({
           const response = await fetch('/antigravity-monitor/options' + query, { credentials: 'same-origin', cache: 'no-store' })
           if (!response.ok) throw new Error('HTTP ' + response.status)
           const data = await response.json()
+          const fallbackPermission = normalizePermission(data && data.defaultPermission) || 'readonly'
           const next = {}
           for (const name of harnesses) {
             const harnessOptions = harnessOf(data, name)
             const saved = data && data.defaults && data.defaults[name] ? data.defaults[name] : null
-            next[name] = pickSavedSelection(harnessOptions, saved)
+            next[name] = pickSavedSelection(harnessOptions, saved, fallbackPermission)
           }
           setOptions(data)
           setRows(next)
@@ -501,6 +517,12 @@ window.__ModuleLoader__.load({
       }
       const changeEffort = (harness) => (event) => {
         setRows({ ...rows, [harness]: { ...(rows[harness] || {}), effort: event.target.value } })
+        setNotice('')
+        setFailure(null)
+      }
+      const changePermission = (harness) => (event) => {
+        const permission = normalizePermission(event.target.value) || 'readonly'
+        setRows({ ...rows, [harness]: { ...(rows[harness] || {}), permission } })
         setNotice('')
         setFailure(null)
       }
@@ -547,6 +569,7 @@ window.__ModuleLoader__.load({
             harnessesToSave[name] = {
               model: selection.model,
               effort: selection.effort || '',
+              permission: normalizePermission(selection.permission) || 'readonly',
               allowSubagents: selection.allowSubagents !== false,
               maxDepth,
               maxConcurrent,
@@ -603,7 +626,7 @@ window.__ModuleLoader__.load({
         for (const name of harnesses) {
           const harnessOptions = harnessOf(options, name)
           const models = harnessOptions && Array.isArray(harnessOptions.models) ? harnessOptions.models : []
-          const selection = rows[name] || { model: '', effort: '', ...subagentState(null) }
+          const selection = rows[name] || { model: '', effort: '', permission: 'readonly', ...subagentState(null) }
           const chosen = models.find(item => item.id === selection.model) || null
           const efforts = chosen && Array.isArray(chosen.efforts) ? chosen.efforts : []
           const modelItems = models.map(item => h('option', { key: item.id, value: item.id }, item.name || item.id))
@@ -635,7 +658,20 @@ window.__ModuleLoader__.load({
                   disabled: busy || !efforts.length,
                 }, effortItems),
               ]),
+              h('label', { className: 'agm-field', key: 'permission' }, [
+                h('span', { className: 'agm-field-label' }, t('defaults.permission')),
+                h('select', {
+                  className: 'agm-select',
+                  value: selection.permission === 'allow' ? 'allow' : 'readonly',
+                  onChange: changePermission(name),
+                  disabled: busy,
+                }, [
+                  h('option', { key: 'readonly', value: 'readonly' }, t('defaults.permission.readonly')),
+                  h('option', { key: 'allow', value: 'allow' }, t('defaults.permission.allow')),
+                ]),
+              ]),
             ]),
+            h('div', { className: 'agm-note', key: 'permission-note' }, t('defaults.permissionNote')),
             h('div', { className: 'agm-subagent', key: 'subagent' }, [
               h('label', { className: 'agm-checkbox', key: 'allow' }, [
                 h('input', {

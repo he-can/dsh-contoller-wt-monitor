@@ -192,6 +192,8 @@ test('client has no manual launch form and saves default models through the defa
   assert.match(source, /\/antigravity-monitor\/defaults/)
   assert.match(source, /defaults\.title/)
   assert.match(source, /agm-defaults-form/)
+  assert.match(source, /defaults\.permission/)
+  assert.match(source, /invalidPermission/)
 })
 
 test('client unload removes sidebar registrations and disables the section opener', () => {
@@ -389,8 +391,9 @@ function defaultsFormHarness(fetchImpl) {
   return { render, findAll, byClass }
 }
 
-test('DefaultsForm loads, validates and saves subagent settings', async () => {
+test('DefaultsForm loads, validates and saves subagent settings and permissions', async () => {
   const optionsPayload = {
+    defaultPermission: 'readonly',
     harnesses: {
       antigravity: {
         source: 'live', defaultModel: 'gemini-4-hydrogen', defaultEffort: 'low',
@@ -402,7 +405,7 @@ test('DefaultsForm loads, validates and saves subagent settings', async () => {
       },
     },
     defaults: {
-      antigravity: { model: 'gemini-4-hydrogen', effort: 'low', source: 'saved', allowSubagents: false, maxDepth: 0, maxConcurrent: 2 },
+      antigravity: { model: 'gemini-4-hydrogen', effort: 'low', source: 'saved', permission: 'allow', allowSubagents: false, maxDepth: 0, maxConcurrent: 2 },
       codex: { model: 'deepseek-v4.1-flash', effort: 'high', source: 'saved', allowSubagents: true, maxDepth: 3, maxConcurrent: 6 },
     },
   }
@@ -428,8 +431,14 @@ test('DefaultsForm loads, validates and saves subagent settings', async () => {
 
   let checkboxes = harness.findAll(tree, node => node.type === 'input' && node.props.type === 'checkbox')
   let numbers = harness.byClass(tree, 'agm-number')
+  let permissionSelects = harness.findAll(tree, node => node.type === 'select'
+    && node.children.flat(Infinity).some(child => child && child.props && child.props.value === 'allow'))
   assert.equal(checkboxes.length, 2)
   assert.equal(numbers.length, 4)
+  assert.equal(permissionSelects.length, 2)
+  assert.equal(permissionSelects[0].props.value, 'allow')
+  assert.equal(permissionSelects[1].props.value, 'readonly')
+  assert.equal(permissionSelects[0].props.disabled, false)
   assert.equal(checkboxes[0].props.checked, false)
   assert.equal(checkboxes[1].props.checked, true)
   assert.equal(numbers[0].props.value, '0')
@@ -440,6 +449,7 @@ test('DefaultsForm loads, validates and saves subagent settings', async () => {
   assert.equal(numbers[2].props.disabled, false)
   assert.ok(harness.byClass(tree, 'agm-note').some(node => node.children.includes('defaults.subagents.antigravityNote')))
   assert.ok(harness.byClass(tree, 'agm-note').some(node => node.children.includes('defaults.subagents.codexNote')))
+  assert.ok(harness.byClass(tree, 'agm-note').some(node => node.children.includes('defaults.permissionNote')))
 
   numbers[2].props.onChange({ target: { value: '9' } })
   tree = harness.render()
@@ -471,6 +481,10 @@ test('DefaultsForm loads, validates and saves subagent settings', async () => {
   checkboxes = harness.findAll(tree, node => node.type === 'input' && node.props.type === 'checkbox')
   checkboxes[1].props.onChange({ target: { checked: true } })
   tree = harness.render()
+  permissionSelects = harness.findAll(tree, node => node.type === 'select'
+    && node.children.flat(Infinity).some(child => child && child.props && child.props.value === 'allow'))
+  permissionSelects[1].props.onChange({ target: { value: 'allow' } })
+  tree = harness.render()
   const submitForm = harness.findAll(tree, node => node.type === 'form')[0]
   submitForm.props.onSubmit({ preventDefault() {} })
   await flush()
@@ -479,11 +493,40 @@ test('DefaultsForm loads, validates and saves subagent settings', async () => {
   assert.match(calls[1].url, /^\/antigravity-monitor\/defaults\?sessionId=s1$/)
   const body = JSON.parse(calls[1].init.body)
   assert.deepEqual(body.harnesses.antigravity, {
-    model: 'gemini-4-hydrogen', effort: 'low', allowSubagents: false, maxDepth: 0, maxConcurrent: 2,
+    model: 'gemini-4-hydrogen', effort: 'low', permission: 'allow', allowSubagents: false, maxDepth: 0, maxConcurrent: 2,
   })
   assert.deepEqual(body.harnesses.codex, {
-    model: 'deepseek-v4.1-flash', effort: 'high', allowSubagents: true, maxDepth: 2, maxConcurrent: 5,
+    model: 'deepseek-v4.1-flash', effort: 'high', permission: 'allow', allowSubagents: true, maxDepth: 2, maxConcurrent: 5,
   })
   tree = harness.render()
   assert.ok(harness.byClass(tree, 'agm-note').some(node => node.children.includes('defaults.saved')))
+})
+
+test('DefaultsForm permission falls back to options defaultPermission then readonly', async () => {
+  const flush = async () => { await new Promise(resolve => setTimeout(resolve, 0)); await new Promise(resolve => setTimeout(resolve, 0)) }
+  const makePayload = (defaultPermission) => ({
+    ...(defaultPermission ? { defaultPermission } : {}),
+    harnesses: {
+      antigravity: {
+        source: 'live', defaultModel: 'm', defaultEffort: 'low',
+        models: [{ id: 'm', name: 'm', efforts: [{ id: 'low' }], defaultEffort: 'low' }],
+      },
+      codex: {
+        source: 'live', defaultModel: 'n', defaultEffort: 'low',
+        models: [{ id: 'n', name: 'n', efforts: [{ id: 'low' }], defaultEffort: 'low' }],
+      },
+    },
+    defaults: {},
+  })
+  for (const [defaultPermission, expected] of [['allow', 'allow'], [undefined, 'readonly']]) {
+    const harness = defaultsFormHarness(async () => ({ ok: true, status: 200, json: async () => makePayload(defaultPermission) }))
+    let tree = harness.render()
+    harness.byClass(tree, 'agm-defaults-toggle')[0].props.onClick()
+    await flush()
+    tree = harness.render()
+    const selects = harness.findAll(tree, node => node.type === 'select'
+      && node.children.flat(Infinity).some(child => child && child.props && child.props.value === 'allow'))
+    assert.equal(selects.length, 2)
+    assert.deepEqual(selects.map(node => node.props.value), [expected, expected])
+  }
 })

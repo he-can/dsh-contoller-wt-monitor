@@ -96,7 +96,10 @@ test('tool schemas expose no permission parameter and require agent and prompt',
 test('formatModelList reports models, per-model efforts, defaults, permission and limits', () => {
   const text = formatModelList({
     options: liveOptions,
-    defaults: { antigravity: { model: 'gemini-4-neon', effort: 'high' }, codex: { model: 'gpt-x', effort: 'high' } },
+    defaults: {
+      antigravity: { model: 'gemini-4-neon', effort: 'high', permission: 'allow' },
+      codex: { model: 'gpt-x', effort: 'high', permission: 'readonly' },
+    },
     permission: 'readonly',
     maxConcurrent: 4,
     maxPromptChars: 20000,
@@ -107,27 +110,39 @@ test('formatModelList reports models, per-model efforts, defaults, permission an
   assert.match(text, /claude-opus-5-5 \(Claude Opus 5.5\) — efforts: low \(model default\), high/)
   assert.match(text, /codex — default model: gpt-x · default effort: high/)
   assert.match(text, /gpt-y — efforts: medium \(model default\)/)
-  assert.match(text, /Fixed permission: readonly/)
+  assert.match(text, /Fixed permission is a user setting per external agent; tool arguments cannot change it\./)
+  assert.match(text, /antigravity — .* · fixed permission: allow/)
+  assert.match(text, /codex — .* · fixed permission: readonly/)
   assert.match(text, /up to 4 concurrent runs; prompt up to 20000 characters/)
   assert.match(text, new RegExp(RUN_TOOL_NAME))
   const filtered = formatModelList({ options: liveOptions, defaults: {}, agent: 'codex', permission: 'readonly' })
-  assert.match(filtered, /codex — default model: \(none\)/)
+  assert.match(filtered, /codex — default model: \(none\) · default effort: \(none\)/)
+  assert.match(filtered, /codex — .* · fixed permission: readonly/)
   assert.doesNotMatch(filtered, /antigravity/)
+  const configAllow = formatModelList({
+    options: { ...liveOptions, defaultPermission: 'allow' },
+    defaults: {},
+    agent: 'antigravity',
+  })
+  assert.match(configAllow, /antigravity — .* · fixed permission: allow/)
 })
 
 test('list tool reads defaults from the store and filters by agent', async () => {
-  const store = createStore({ version: 1, harnesses: { codex: { model: 'gpt-y', effort: 'medium' } } })
+  const store = createStore({ version: 1, harnesses: { codex: { model: 'gpt-y', effort: 'medium', permission: 'allow' } } })
   const { list } = createDefinitions({ store })
   const both = await list.execute({}, createExec())
   assert.match(both, /antigravity/)
   assert.match(both, /codex — default model: gpt-y · default effort: medium/)
+  assert.match(both, /antigravity — .* · fixed permission: readonly/)
+  assert.match(both, /codex — .* · fixed permission: allow/)
   const codex = await list.execute({ agent: 'codex' }, createExec())
   assert.doesNotMatch(codex, /antigravity/)
   assert.match(codex, /gpt-y — efforts: medium \(model default\)/)
+  assert.match(codex, /codex — .* · fixed permission: allow/)
   await assert.rejects(() => list.execute({ agent: 'unknown' }, createExec()), /Unknown external agent/)
 })
 
-test('run tool uses default model and effort, fixed permission, and returns final text', async () => {
+test('run tool uses default model and effort, resolved permission, and returns final text', async () => {
   const store = createStore({ version: 1, harnesses: { antigravity: { model: 'claude-opus-5-5', effort: 'high' } } })
   const { run, calls } = createDefinitions({ store })
   const result = await run.execute({ agent: 'antigravity', prompt: 'Do the task', permission: 'allow' }, createExec())
@@ -143,6 +158,25 @@ test('run tool uses default model and effort, fixed permission, and returns fina
     prompt: 'Do the task',
   })
   assert.equal(calls[0].context.cwd, path.join('C:', 'work'))
+})
+
+test('run tool passes each harness resolved default permission and ignores tool permission args', async () => {
+  const store = createStore({ version: 1, harnesses: {
+    antigravity: { model: 'gemini-4-neon', effort: 'high', permission: 'allow' },
+    codex: { model: 'gpt-x', effort: 'high', permission: 'invalid' },
+  } })
+  const { run, calls } = createDefinitions({ store })
+  await run.execute({ agent: 'antigravity', prompt: 'a', permission: 'readonly' }, createExec())
+  await run.execute({ agent: 'codex', prompt: 'b', permission: 'allow' }, createExec())
+  assert.equal(calls[0].input.permission, 'allow')
+  assert.equal(calls[1].input.permission, 'readonly')
+
+  const fallback = createDefinitions({
+    options: { ...liveOptions, defaultPermission: 'allow' },
+    store: createStore({ version: 1, harnesses: {} }),
+  })
+  await fallback.run.execute({ agent: 'antigravity', prompt: 'c', permission: 'readonly' }, createExec())
+  assert.equal(fallback.calls[0].input.permission, 'allow')
 })
 
 test('explicit model/effort override defaults and effort follows the chosen model when omitted', async () => {
@@ -250,13 +284,13 @@ test('tool execution flows through Launcher.runAndWait, returns finalText and re
       },
     },
   })
-  const store = createStore({ version: 1, harnesses: { antigravity: { model: 'gemini-4-neon', effort: 'high' } } })
+  const store = createStore({ version: 1, harnesses: { antigravity: { model: 'gemini-4-neon', effort: 'high', permission: 'allow' } } })
   // getDirectory returns null here so the tool falls back to monitor.sessionCwd.
   const { run: fallbackRun } = createDefinitions({ launcher, store, getDirectory: () => null })
   const result = await fallbackRun.execute({ agent: 'antigravity', prompt: 'Respond OK' }, createExec())
   assert.match(result, /FINAL: Respond OK/)
   assert.equal(seen.cwd, path.join('C:', 'work'))
-  assert.equal(seen.permission, 'readonly')
+  assert.equal(seen.permission, 'allow')
   assert.equal(seen.model, 'gemini-4-neon')
   assert.equal(seen.effort, 'high')
   const snapshot = launcher.merge({
@@ -270,7 +304,7 @@ test('tool execution flows through Launcher.runAndWait, returns finalText and re
   assert.equal(snapshot.runs[0].status, 'done')
   assert.equal(snapshot.runs[0].matched, true)
   assert.equal(snapshot.runs[0].model, 'gemini-4-neon')
-  assert.equal(snapshot.runs[0].permission, 'readonly')
+  assert.equal(snapshot.runs[0].permission, 'allow')
 })
 
 test('Launcher.runAndWait aborts runs on caller cancellation and stop(), resolving cancellation errors', async () => {

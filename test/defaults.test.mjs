@@ -90,24 +90,24 @@ test('normalizeSavedDefaults drops malformed entries', () => {
 
 test('resolveDefaults prefers probe defaults, then saved defaults with validation fallback', () => {
   const probe = resolveDefaults(liveOptions, { version: 1, harnesses: {} })
-  assert.deepEqual(probe.antigravity, { model: 'gemini-4-neon', effort: 'high', source: 'probe', ...defaultSubagents })
-  assert.deepEqual(probe.codex, { model: 'gpt-x', effort: 'high', source: 'probe', ...defaultSubagents })
+  assert.deepEqual(probe.antigravity, { model: 'gemini-4-neon', effort: 'high', source: 'probe', ...defaultSubagents, permission: 'readonly' })
+  assert.deepEqual(probe.codex, { model: 'gpt-x', effort: 'high', source: 'probe', ...defaultSubagents, permission: 'readonly' })
 
   const savedValid = resolveDefaults(liveOptions, {
     harnesses: { antigravity: { model: 'claude-opus-5-5', effort: 'high' }, codex: { model: 'gpt-y', effort: 'medium' } },
   })
-  assert.deepEqual(savedValid.antigravity, { model: 'claude-opus-5-5', effort: 'high', source: 'saved', ...defaultSubagents })
-  assert.deepEqual(savedValid.codex, { model: 'gpt-y', effort: 'medium', source: 'saved', ...defaultSubagents })
+  assert.deepEqual(savedValid.antigravity, { model: 'claude-opus-5-5', effort: 'high', source: 'saved', ...defaultSubagents, permission: 'readonly' })
+  assert.deepEqual(savedValid.codex, { model: 'gpt-y', effort: 'medium', source: 'saved', ...defaultSubagents, permission: 'readonly' })
 
   const savedWrongEffort = resolveDefaults(liveOptions, {
     harnesses: { antigravity: { model: 'claude-opus-5-5', effort: 'xhigh' } },
   })
-  assert.deepEqual(savedWrongEffort.antigravity, { model: 'claude-opus-5-5', effort: 'low', source: 'saved', ...defaultSubagents })
+  assert.deepEqual(savedWrongEffort.antigravity, { model: 'claude-opus-5-5', effort: 'low', source: 'saved', ...defaultSubagents, permission: 'readonly' })
 
   const savedRemovedModel = resolveDefaults(liveOptions, {
     harnesses: { antigravity: { model: 'removed-model', effort: 'high' } },
   })
-  assert.deepEqual(savedRemovedModel.antigravity, { model: 'gemini-4-neon', effort: 'high', source: 'probe', ...defaultSubagents })
+  assert.deepEqual(savedRemovedModel.antigravity, { model: 'gemini-4-neon', effort: 'high', source: 'probe', ...defaultSubagents, permission: 'readonly' })
 })
 
 test('resolveDefaults trusts format-valid saved values when probing failed', () => {
@@ -120,8 +120,8 @@ test('resolveDefaults trusts format-valid saved values when probing failed', () 
   const resolved = resolveDefaults(fallbackOptions, {
     harnesses: { antigravity: { model: 'saved-model', effort: 'low' }, codex: { model: 'saved-codex', effort: 'max' } },
   })
-  assert.deepEqual(resolved.antigravity, { model: 'saved-model', effort: 'low', source: 'saved', ...defaultSubagents })
-  assert.deepEqual(resolved.codex, { model: 'saved-codex', effort: 'max', source: 'saved', ...defaultSubagents })
+  assert.deepEqual(resolved.antigravity, { model: 'saved-model', effort: 'low', source: 'saved', ...defaultSubagents, permission: 'readonly' })
+  assert.deepEqual(resolved.codex, { model: 'saved-codex', effort: 'max', source: 'saved', ...defaultSubagents, permission: 'readonly' })
 })
 
 test('validateDefaultsInput rejects malformed save bodies', () => {
@@ -249,4 +249,112 @@ test('resolveDefaults keeps saved subagent settings even when the saved model fa
   assert.equal(result.antigravity.allowSubagents, false)
   assert.equal(result.antigravity.maxDepth, 4)
   assert.equal(result.antigravity.maxConcurrent, 2)
+})
+
+test('normalizeSavedDefaults keeps valid per-harness permission and drops missing or invalid ones', () => {
+  const normalized = normalizeSavedDefaults({ harnesses: {
+    antigravity: { model: 'gemini-4-neon', effort: 'high', permission: 'allow' },
+    codex: { model: 'gpt-x', effort: 'low', permission: 'admin' },
+  } })
+  assert.deepEqual(normalized.harnesses.antigravity, {
+    model: 'gemini-4-neon', effort: 'high', ...defaultSubagents, permission: 'allow',
+  })
+  assert.deepEqual(normalized.harnesses.codex, { model: 'gpt-x', effort: 'low', ...defaultSubagents })
+  assert.equal('permission' in normalized.harnesses.codex, false)
+  const missing = normalizeSavedDefaults({ harnesses: { antigravity: { model: 'gemini-4-neon', effort: 'high' } } })
+  assert.equal('permission' in missing.harnesses.antigravity, false)
+})
+
+test('defaults file round-trips permission and ignores invalid stored values', () => {
+  const temp = tempDir()
+  try {
+    const file = path.join(temp, 'defaults.json')
+    writeDefaults(file, { harnesses: {
+      antigravity: { model: 'gemini-4-neon', effort: 'high', permission: 'allow' },
+      codex: { model: 'gpt-x', effort: 'high' },
+    } })
+    const stored = JSON.parse(fs.readFileSync(file, 'utf8'))
+    assert.equal(stored.harnesses.antigravity.permission, 'allow')
+    assert.equal('permission' in stored.harnesses.codex, false)
+    assert.equal(new DefaultsStore(file).read().harnesses.antigravity.permission, 'allow')
+
+    fs.writeFileSync(file, JSON.stringify({ version: 1, harnesses: {
+      antigravity: { model: 'gemini-4-neon', effort: 'high', permission: 'admin' },
+      codex: { model: 'gpt-x', effort: 'high', permission: 'allow' },
+    } }))
+    const diagnostics = []
+    const read = readDefaults(file, { diag: message => diagnostics.push(message) })
+    assert.equal(diagnostics.length, 0)
+    assert.equal('permission' in read.harnesses.antigravity, false)
+    assert.equal(read.harnesses.codex.permission, 'allow')
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true })
+  }
+})
+
+test('resolveDefaults resolves permission per harness: saved valid wins, else options default, else readonly', () => {
+  const allowOptions = { ...liveOptions, defaultPermission: 'allow' }
+  const fromConfig = resolveDefaults(allowOptions, { version: 1, harnesses: {} })
+  assert.equal(fromConfig.antigravity.permission, 'allow')
+  assert.equal(fromConfig.codex.permission, 'allow')
+
+  const savedWins = resolveDefaults(allowOptions, { harnesses: {
+    antigravity: { model: 'gemini-4-neon', effort: 'high', permission: 'readonly' },
+    codex: { model: 'gpt-x', effort: 'high', permission: 'allow' },
+  } })
+  assert.equal(savedWins.antigravity.permission, 'readonly')
+  assert.equal(savedWins.codex.permission, 'allow')
+
+  const savedMissingOrInvalid = resolveDefaults(allowOptions, { harnesses: {
+    antigravity: { model: 'gemini-4-neon', effort: 'high' },
+    codex: { model: 'gpt-x', effort: 'high', permission: 'admin' },
+  } })
+  assert.equal(savedMissingOrInvalid.antigravity.permission, 'allow')
+  assert.equal(savedMissingOrInvalid.codex.permission, 'allow')
+
+  const removedModel = resolveDefaults(liveOptions, { harnesses: {
+    antigravity: { model: 'removed-model', effort: 'high', permission: 'allow' },
+  } })
+  assert.equal(removedModel.antigravity.source, 'probe')
+  assert.equal(removedModel.antigravity.permission, 'allow')
+
+  const readonlyFallback = resolveDefaults(liveOptions, { harnesses: {
+    antigravity: { model: 'gemini-4-neon', effort: 'high', permission: 'bad' },
+  } })
+  assert.equal(readonlyFallback.antigravity.permission, 'readonly')
+  const noOptionPermission = resolveDefaults({ harnesses: liveOptions.harnesses }, { harnesses: {} })
+  assert.equal(noOptionPermission.codex.permission, 'readonly')
+})
+
+test('validateDefaultsInput accepts valid permission and rejects invalid values with invalidPermission', () => {
+  for (const permission of ['readonly', 'allow']) {
+    const valid = validateDefaultsInput({ harnesses: { codex: { model: 'gpt-x', effort: 'high', permission } } })
+    assert.equal(valid.error, undefined)
+    assert.equal(valid.value.harnesses.codex.permission, permission)
+  }
+  for (const permission of ['admin', 'ALLOW', 'readonly ', '', null, 0, true]) {
+    const result = validateDefaultsInput({ harnesses: { antigravity: {
+      model: 'gemini-4-neon', effort: 'high', permission,
+    } } })
+    assert.equal(result.error, 'invalidPermission', 'permission=' + JSON.stringify(permission))
+    assert.equal(result.harness, 'antigravity')
+    assert.match(result.message, /antigravity/)
+  }
+})
+
+test('mergeDefaults preserves a saved permission when omitted and applies a submitted one', () => {
+  const saved = { version: 1, harnesses: { codex: {
+    model: 'gpt-x', effort: 'high', permission: 'allow',
+  } } }
+  const kept = mergeDefaults(saved, { codex: { model: 'gpt-y', effort: 'low' } })
+  assert.equal(kept.harnesses.codex.permission, 'allow')
+  const changed = mergeDefaults(saved, { codex: { model: 'gpt-y', effort: 'low', permission: 'readonly' } })
+  assert.equal(changed.harnesses.codex.permission, 'readonly')
+  const fresh = mergeDefaults({ version: 1, harnesses: {} }, { codex: { model: 'gpt-x', effort: 'high' } })
+  assert.equal('permission' in fresh.harnesses.codex, false)
+  const invalidSaved = mergeDefaults(
+    { version: 1, harnesses: { codex: { model: 'gpt-x', effort: 'high', permission: 'bad' } } },
+    { codex: { model: 'gpt-y', effort: 'low' } },
+  )
+  assert.equal('permission' in invalidSaved.harnesses.codex, false)
 })
