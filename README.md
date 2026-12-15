@@ -70,6 +70,17 @@ Host 按 `watchdogIntervalMs`（默认 30 秒）定时巡检运行中的 run，�
 - 用户响应取消：计时窗口内，只要发起该 run 的 DSH 会话收到真实用户消息（`user/message` / `agent/inbox/inserted` 中 `message.source.kind === 'user'`，无论排队、进入 inbox 还是提交），即取消该会话对应 run 的自动停止定时器，运行继续；其它会话的用户消息不影响。插件自身提醒（`source.kind` 为 `antigravity-monitor`）、`schedule` 等其它 source 不算用户响应（插件的会话内提醒只用于启动计时）。为消除与巡检的竞态，Launcher 会为会话内所有 running run 记录最近真实用户回复时间；若回复时间不早于当前警告 episode 的开始时间（`stalled` 为最后进展时间加有效阈值，无日志 run 为 2 倍阈值；`possibleLoop` 为检测时刻），即使当时尚未检测到警告，武装计时时也视为用户已回应，直接取消该 episode、不武装。取消后该告警 episode 内不再自动停止，直到新 episode。
 - 超时行为：定时器到点时，先用最新 `monitor.snapshot()` 刷新观测并重新计算该 run 的警告（快照失败只记诊断）：若警告已消失（例如最后 < `watchdogIntervalMs` 内有新进展），清空计时器与已通知 code、**不停止运行**；仍成立且 run 仍为 `running`、该 episode 未收到用户响应（未被取消）才自动停止：状态置为 `failed`、`errorCode` 为 `warningTimeout`、`error` 为英文说明 `The run was stopped automatically because no user response arrived after a warning.`、`errorDetail` 为空；立即 abort 并沿用现有子进程清理，清理定时器并结算 `run.promise`（等待中的 `wait_external_agent` 与阻塞调用立即返回失败）；面板显示可读错误（中文文案：告警提醒后用户超时未响应，运行已自动停止）。不影响其它 run，已结束的 run 不会被覆盖；自动停止会记入 `launcher.diag`（含 run 短 id 与 `warningTimeout`）。
 
+## 后台运行完成通知
+
+由 `start_external_agent` 启动的后台运行（`Launcher.startBackground`）进入终态（`done`，或 `failed`：取消、`warningTimeout`、超时、外部 agent 报错等）后，Host 会向**发起该运行的 DSH 会话**推送一条完成通知，主会话不再只能靠 `wait_external_agent` / `list_external_agent_runs` 查询：
+
+- 范围：只通知 `start_external_agent` 的后台运行；阻塞工具 `run_external_agent`（`Launcher.runAndWait`）不通知（结果已在工具返回中）；插件卸载/`Launcher.stop()` 中止运行时不通知。
+- 通知方式：与告警提醒共用同一 followup 实现（`ctx.get('agents')?.get(sessionId)` → `agent.followup(...)`），写入发起会话的 live Agent，`source.kind` 为 `antigravity-monitor-completion`（独立于用户消息 `user` 与告警提醒 `antigravity-monitor`）。该通知即使进入会话也**不**被当作真实用户回复（不会取消告警自动停止计时），也不会启动或重置告警自动停止计时器，不改变 run 的状态与 warnings。
+- 消息内容（中文）：`[外部运行完成]` 标题；成功（`done`）给出最终回答摘要（复用 `clipSummary`，有界，最多 4000 字符）；失败给出 `errorCode`、`error` 与 `errorDetail`（截断至 500 字符）；每个运行列出状态、harness、运行短 id、完整 `runId`、模型与思考强度、工作目录、截断的任务标题，并说明这是插件自动通知而非用户回复、请主会话 AI 向用户汇报、完整结果可调用 `wait_external_agent({ runIds: [...] })`（消息末尾直接给出可复制的 runIds 数组）或 `list_external_agent_runs` 查看。
+- 去重与合并：每个后台运行只通知一次（`finishRun` 被重复调用也不会重复通知），通知在 run 的终态与结果/错误字段确定之后才排队；同一会话内多个后台运行在 500 ms 窗口内先后结束时合并为一条 followup 消息（列出每个运行），不同会话各自发送；窗口为常量 `COMPLETION_BATCH_MS`（不提供用户配置）；定时器使用 `Launcher.timers` 并 `unref`。
+- 已消费结果的抑制：`wait_external_agent` 返回时，对其中已终态（`status !== 'running'`）的运行抑制完成通知（若已在合并队列中会被移除，定时器无剩余项时立即清除）；仍 `running`（等待超时）的运行不受影响，之后真正完成仍会通知。`stop_external_agent` 返回停止结果时同样抑制该运行的通知；面板「停止」按钮（`POST /antigravity-monitor/cancel`）没有工具返回值，因此仍会通知（`failed` / `cancelled`）；`list_external_agent_runs` 不抑制通知。
+- 失败处理：通知是信息性的，单次尝试不重试；若发起会话当前没有 live Agent（会话未打开/已关闭）、`agents` 服务不可用、`followup` 抛错或异步 reject，不会抛错、不改变 run 状态/warnings/告警计时，也不影响后续运行；失败记入 `launcher.diag`（`completion notify <短 id>: ...`），队列与定时器照常清理，后续运行仍会尝试通知。`Launcher` 构造参数 `notifyCompletion`（默认 `null`，回调签名 `(sessionId, text)`）为可选的完成通知回调；未注入时后台运行照常结束但不发送通知。
+
 ## 默认模型、权限与子代理设置
 
 面板里的 **默认模型** 设置区（点击展开）有 Antigravity 和 Codex 各一行，可选择默认模型、默认思考强度、运行权限（只读 / 允许），并配置该 harness 的子代理限制后一起保存；Codex 每个模型支持的思考强度不同，切换模型时会同步更新思考强度选项。
@@ -131,11 +142,11 @@ Host 按 `watchdogIntervalMs`（默认 30 秒）定时巡检运行中的 run，�
 
 ### `start_external_agent`
 
-参数与校验同 `run_external_agent`：`{ agent, prompt, model?, effort?, directory? }`，使用相同的默认模型/思考强度、用户级固定权限（无 `permission` 字段）、`directory` git worktree 校验与 prompt 长度限制。校验通过后**立即返回** JSON 文本（`runId`、`harness`、`status: "running"`、`model`、`effort`、`directory`、`startedAt`、`updatedAt`），不等待运行结束；后台运行绑定当前 `sessionId`，因此会出现在面板运行列表中并带「停止」按钮。后台运行不链接工具调用的 `exec.signal`：工具返回或被取消不会中止它；插件卸载/`stop()` 仍会中止全部运行。并发上限 4（与阻塞工具共用），超过返回可读错误（`tooManyRuns`）。`isConcurrencySafe: () => true`，可并行多次调用。
+参数与校验同 `run_external_agent`：`{ agent, prompt, model?, effort?, directory? }`，使用相同的默认模型/思考强度、用户级固定权限（无 `permission` 字段）、`directory` git worktree 校验与 prompt 长度限制。校验通过后**立即返回** JSON 文本（`runId`、`harness`、`status: "running"`、`model`、`effort`、`directory`、`startedAt`、`updatedAt`），不等待运行结束；后台运行绑定当前 `sessionId`，因此会出现在面板运行列表中并带「停止」按钮。后台运行不链接工具调用的 `exec.signal`：工具返回或被取消不会中止它；插件卸载/`stop()` 仍会中止全部运行。并发上限 4（与阻塞工具共用），超过返回可读错误（`tooManyRuns`）。`isConcurrencySafe: () => true`，可并行多次调用。后台运行结束时插件会向发起会话发送一条 `[外部运行完成]` 通知（见「后台运行完成通知」）；若用 `wait_external_agent` 或 `stop_external_agent` 取回其结果则不再重复通知。
 
 ### `wait_external_agent`
 
-参数 `{ runIds: string[], timeoutMs?: number }`。等待指定 runIds 全部到达终态或超时；`timeoutMs` 默认 30000，范围 0–600000，非法或越界返回可读错误。返回 JSON `{ runs, allDone, timedOut }`，`runs` 顺序与 `runIds` 一致：running 时不含最终文本；done 时含 `finalText` 与 `summary`；failed 时含 `errorCode` / `error` / `errorDetail`。未知 runId 或不属于当前会话的 runId 返回可读错误（不泄露其它会话的运行）。超时不取消运行，可再次等待、查询或停止。`isConcurrencySafe: () => true`。
+参数 `{ runIds: string[], timeoutMs?: number }`。等待指定 runIds 全部到达终态或超时；`timeoutMs` 默认 30000，范围 0–600000，非法或越界返回可读错误。返回 JSON `{ runs, allDone, timedOut }`，`runs` 顺序与 `runIds` 一致：running 时不含最终文本；done 时含 `finalText` 与 `summary`；failed 时含 `errorCode` / `error` / `errorDetail`。未知 runId 或不属于当前会话的 runId 返回可读错误（不泄露其它会话的运行）。超时不取消运行，可再次等待、查询或停止。`isConcurrencySafe: () => true`。返回时对其中已终态的运行会抑制其完成通知（running 超时的不受影响）。
 
 ### `list_external_agent_runs`
 
@@ -143,7 +154,7 @@ Host 按 `watchdogIntervalMs`（默认 30 秒）定时巡检运行中的 run，�
 
 ### `stop_external_agent`
 
-参数 `{ runId: string }`。取消属于当前会话且仍在运行的 run（复用 `Launcher.cancel`），返回安全视图 JSON（`status: "failed"`、`errorCode: "cancelled"`），等待中的 `wait_external_agent` 立即返回失败；未知、跨会话或非 running 的 run 返回可读错误。与面板的「停止」按钮（`POST /antigravity-monitor/cancel`）作用相同。`isConcurrencySafe: () => true`。
+参数 `{ runId: string }`。取消属于当前会话且仍在运行的 run（复用 `Launcher.cancel`），返回安全视图 JSON（`status: "failed"`、`errorCode: "cancelled"`），等待中的 `wait_external_agent` 立即返回失败；未知、跨会话或非 running 的 run 返回可读错误。与面板的「停止」按钮（`POST /antigravity-monitor/cancel`）作用相同，但通过本工具停止的运行不发送完成通知（面板停止仍会通知）。`isConcurrencySafe: () => true`。
 
 后台工具与阻塞工具共享同一个 Launcher 并发上限（4）和内存运行记录，面板无需额外改动即可显示这些后台运行；运行记录只在内存中保留，插件重载后丢失（已落盘的仍可从日志重新看到）。
 

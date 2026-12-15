@@ -22,29 +22,39 @@ export const CANCEL_PATH = '/antigravity-monitor/cancel'
 
 const MAX_BODY_BYTES = 64 * 1024
 const WATCHDOG_MESSAGE_SOURCE = 'antigravity-monitor'
+export const COMPLETION_MESSAGE_SOURCE = 'antigravity-monitor-completion'
+
+function followupToSession(ctx, sessionId, text, kind) {
+  if (typeof sessionId !== 'string' || !sessionId) throw new Error('missing session id')
+  let agents
+  try {
+    agents = typeof ctx?.get === 'function' ? ctx.get('agents') : undefined
+  } catch {
+    agents = undefined
+  }
+  const agent = typeof agents?.get === 'function' ? agents.get(sessionId) : undefined
+  if (!agent) throw new Error('no live agent for session ' + sessionId)
+  if (typeof agent.followup !== 'function') throw new Error('agent followup unavailable')
+  const result = agent.followup({
+    id: randomUUID(),
+    role: 'user',
+    content: [{ type: 'text', text: String(text ?? '') }],
+    source: { kind },
+  })
+  return result
+}
 
 /** Queue a user-visible reminder in the session that started the warned run. */
 export function createWatchdogNotifier(ctx) {
   return (run, warnings, text) => {
     const sessionId = typeof run?.sessionId === 'string' ? run.sessionId : ''
-    if (!sessionId) throw new Error('missing session id')
-    let agents
-    try {
-      agents = typeof ctx?.get === 'function' ? ctx.get('agents') : undefined
-    } catch {
-      agents = undefined
-    }
-    const agent = typeof agents?.get === 'function' ? agents.get(sessionId) : undefined
-    if (!agent) throw new Error('no live agent for session ' + sessionId)
-    if (typeof agent.followup !== 'function') throw new Error('agent followup unavailable')
-    const result = agent.followup({
-      id: randomUUID(),
-      role: 'user',
-      content: [{ type: 'text', text: String(text ?? '') }],
-      source: { kind: WATCHDOG_MESSAGE_SOURCE },
-    })
-    return result
+    return followupToSession(ctx, sessionId, text, WATCHDOG_MESSAGE_SOURCE)
   }
+}
+
+/** Queue a background-run completion notice in the session that started the run. */
+export function createCompletionNotifier(ctx) {
+  return (sessionId, text) => followupToSession(ctx, sessionId, text, COMPLETION_MESSAGE_SOURCE)
 }
 
 function messageText(content) {
@@ -164,6 +174,7 @@ export function apply(ctx, config = {}) {
     logger: ctx.logger,
     defaultsStore,
     notify: createWatchdogNotifier(ctx),
+    notifyCompletion: createCompletionNotifier(ctx),
   })
   ctx.effect(() => {
     monitor.start()

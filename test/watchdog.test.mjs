@@ -5,8 +5,9 @@ import path from 'node:path'
 import vm from 'node:vm'
 import { DEFAULT_CONFIG, normalizeConfig } from '../lib/monitor.js'
 import {
-  Launcher, evaluateRunWarnings, mergeLauncherRuns, buildWatchdogNotice,
+  Launcher, evaluateRunWarnings, mergeLauncherRuns, buildWatchdogNotice, buildCompletionNotice, COMPLETION_BATCH_MS,
 } from '../lib/launcher.js'
+import { LaunchFailure } from '../lib/failure.js'
 
 function baseSnapshot(runs) {
   return {
@@ -94,7 +95,7 @@ function createTimeoutTimers() {
   }
 }
 
-function createAutoStopHarness({ notify = () => {}, config = {} } = {}) {
+function createAutoStopHarness({ notify = () => {}, config = {}, notifyCompletion = null, background = false } = {}) {
   let clock = 100000
   let resolveRunner = null
   let rejectRunner = null
@@ -129,6 +130,7 @@ function createAutoStopHarness({ notify = () => {}, config = {} } = {}) {
       },
     },
     notify,
+    notifyCompletion,
   })
   return {
     launcher,
@@ -138,7 +140,7 @@ function createAutoStopHarness({ notify = () => {}, config = {} } = {}) {
     async startRun() {
       const run = launcher.start({
         sessionId: 'sess', harness: 'codex', model: 'm', effort: 'high', permission: 'readonly', prompt: 'Task',
-      }, 'C:\\work')
+      }, 'C:\\work', { background })
       await new Promise(resolve => setTimeout(resolve, 0))
       return run
     },
@@ -1322,4 +1324,297 @@ test('client RunCard renders the warningTimeout failure reason', () => {
   assert.match(harness.source, /'run\.error\.warningTimeout': '告警提醒后用户超时未响应，运行已自动停止。'/)
   assert.match(harness.source, /'run\.error\.warningTimeout': 'The run was stopped automatically because no user response arrived after a warning\.'/)
   assert.match(harness.source, /const RUN_ERROR_CODES = \[[^\]]*'warningTimeout'/)
+})
+
+function createCompletionHarness({ notifyCompletion = () => {} } = {}) {
+  let clock = 100000
+  const pending = new Map()
+  const fake = createTimeoutTimers()
+  const calls = []
+  const launcher = new Launcher({
+    monitor: { sessionCwd: () => 'C:\\work', snapshot: () => emptySnapshot(clock) },
+    config: { watchdogIntervalMs: 5000, stallWarnAfterMs: 30000, loopWarnRepeats: 5, warningAutoStopAfterMs: 60000 },
+    now: () => clock,
+    timers: fake.timers,
+    notify: () => {},
+    notifyCompletion: (sessionId, text) => {
+      calls.push({ sessionId, text })
+      return notifyCompletion(sessionId, text)
+    },
+    runners: {
+      codex: (options) => new Promise((resolve, reject) => {
+        pending.set(options.prompt, { resolve, reject })
+      }),
+    },
+  })
+  const input = { sessionId: 'sess', harness: 'codex', model: 'm', effort: 'high', permission: 'readonly', prompt: 'Task' }
+  return {
+    launcher,
+    fake,
+    calls,
+    async settle(prompt, outcome = {}) {
+      const entry = pending.get(prompt)
+      if (!entry) throw new Error('no pending runner for ' + prompt)
+      if (outcome.error) entry.reject(outcome.error)
+      else entry.resolve(outcome.result ?? { status: 'completed', finalText: 'finished ' + prompt })
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    },
+    start(prompt = 'Task', { sessionId = 'sess', background = true } = {}) {
+      const runInput = { ...input, sessionId, prompt }
+      return background ? launcher.startBackground(runInput, { cwd: 'C:\\work' }) : launcher.start(runInput, 'C:\\work')
+    },
+    completionTimers() {
+      return fake.pending().filter((handle) => handle.ms === COMPLETION_BATCH_MS)
+    },
+    fireCompletionTimers() {
+      for (const handle of fake.pending().filter((item) => item.ms === COMPLETION_BATCH_MS)) fake.fire(handle)
+    },
+  }
+}
+
+test('background runs send one completion notice on done and failed with bounded content', async () => {
+  const h = createCompletionHarness()
+  try {
+    const done = h.start('Background task')
+    await h.settle('Background task', { result: { status: 'completed', finalText: 'Finished the work' } })
+    assert.equal(h.completionTimers().length, 1)
+    assert.equal(h.calls.length, 0)
+    h.fireCompletionTimers()
+    assert.equal(h.calls.length, 1)
+    assert.equal(h.calls[0].sessionId, 'sess')
+    const doneText = h.calls[0].text
+    assert.match(doneText, /^\[外部运行完成\]/)
+    assert.match(doneText, /done（完成）/)
+    assert.match(doneText, /harness：codex/)
+    assert.ok(doneText.includes('短 id：' + done.id.slice(-8)))
+    assert.ok(doneText.includes('- runId：' + done.id))
+    assert.match(doneText, /模型 \/ 思考强度：m \/ high/)
+    assert.ok(doneText.includes('工作目录：C:\\work'))
+    assert.match(doneText, /任务：Background task/)
+    assert.match(doneText, /Finished the work/)
+    assert.match(doneText, /不是用户回复/)
+    assert.ok(doneText.includes('wait_external_agent({ runIds: ["' + done.id + '"] })'))
+    assert.match(doneText, /list_external_agent_runs/)
+    assert.equal(done.status, 'done')
+    assert.deepEqual(done.warnings, [])
+    h.launcher.finishRun(done)
+    assert.equal(h.completionTimers().length, 0)
+    assert.equal(h.calls.length, 1)
+
+    const failed = h.start('Failing task')
+    await h.settle('Failing task', { error: new LaunchFailure('timeout', 'x'.repeat(800)) })
+    assert.equal(failed.status, 'failed')
+    h.fireCompletionTimers()
+    assert.equal(h.calls.length, 2)
+    const failedText = h.calls[1].text
+    assert.match(failedText, /failed（失败）/)
+    assert.match(failedText, /错误码：timeout/)
+    assert.match(failedText, /错误：The run timed out\./)
+    assert.match(failedText, /错误详情：\n/)
+    assert.equal(failedText.includes('x'.repeat(600)), false, 'error detail is bounded')
+
+    const long = h.start('Long answer')
+    await h.settle('Long answer', { result: { status: 'completed', finalText: 'y'.repeat(6000) } })
+    h.fireCompletionTimers()
+    assert.equal(h.calls.length, 3)
+    assert.match(h.calls[2].text, /…/)
+    assert.ok(h.calls[2].text.length < 5200, 'final answer summary is bounded')
+
+    const blockingDirect = h.start('Blocking direct', { background: false })
+    await h.settle('Blocking direct')
+    await blockingDirect.promise
+    assert.equal(h.completionTimers().length, 0)
+    assert.equal(h.calls.length, 3)
+
+    const runAndWaitPromise = h.launcher.runAndWait({
+      sessionId: 'sess', harness: 'codex', model: 'm', effort: 'high', permission: 'readonly', prompt: 'runAndWait task',
+    }, { cwd: 'C:\\work' })
+    await h.settle('runAndWait task')
+    await runAndWaitPromise
+    assert.equal(h.completionTimers().length, 0)
+    assert.equal(h.calls.length, 3)
+  } finally {
+    h.launcher.stop()
+  }
+})
+
+test('background runs finishing in the same short window merge into one notice per session', async () => {
+  const h = createCompletionHarness()
+  try {
+    const first = h.start('First')
+    const second = h.start('Second')
+    await h.settle('First')
+    await h.settle('Second')
+    assert.equal(h.completionTimers().length, 1)
+    h.fireCompletionTimers()
+    assert.equal(h.calls.length, 1)
+    assert.match(h.calls[0].text, /2 个后台运行/)
+    assert.ok(h.calls[0].text.includes('- runId：' + first.id))
+    assert.ok(h.calls[0].text.includes('- runId：' + second.id))
+    assert.ok(h.calls[0].text.includes('"' + first.id + '"'))
+    assert.ok(h.calls[0].text.includes('"' + second.id + '"'))
+
+    const other = h.start('Other session', { sessionId: 'other' })
+    await h.settle('Other session')
+    assert.equal(h.completionTimers().length, 1)
+    h.fireCompletionTimers()
+    assert.equal(h.calls.length, 2)
+    assert.equal(h.calls[1].sessionId, 'other')
+    assert.ok(h.calls[1].text.includes(other.id))
+    assert.equal(h.calls[1].text.includes(first.id), false)
+  } finally {
+    h.launcher.stop()
+  }
+})
+
+test('waitRuns suppresses completion notices for terminal runs but not for still-running ones', async () => {
+  const h = createCompletionHarness()
+  try {
+    const first = h.start('Waited')
+    await h.settle('Waited', { result: { status: 'completed', finalText: 'waited result' } })
+    assert.equal(h.completionTimers().length, 1)
+    const waited = await h.launcher.waitRuns([first.id], 'sess', { timeoutMs: 1000 })
+    assert.equal(waited.allDone, true)
+    assert.equal(waited.runs[0].finalText, 'waited result')
+    assert.equal(h.completionTimers().length, 0)
+    h.fireCompletionTimers()
+    assert.equal(h.calls.length, 0)
+
+    const running = h.start('Still running')
+    const timed = await h.launcher.waitRuns([running.id], 'sess', { timeoutMs: 10 })
+    assert.equal(timed.timedOut, true)
+    await h.settle('Still running')
+    assert.equal(h.completionTimers().length, 1)
+    h.fireCompletionTimers()
+    assert.equal(h.calls.length, 1)
+    assert.ok(h.calls[0].text.includes(running.id))
+
+    const kept = h.start('Kept')
+    const removed = h.start('Removed')
+    await h.settle('Kept')
+    await h.settle('Removed')
+    assert.equal(h.completionTimers().length, 1)
+    const result = await h.launcher.waitRuns([removed.id], 'sess', { timeoutMs: 1000 })
+    assert.equal(result.runs[0].status, 'done')
+    h.fireCompletionTimers()
+    assert.equal(h.calls.length, 2)
+    assert.ok(h.calls[1].text.includes(kept.id))
+    assert.equal(h.calls[1].text.includes(removed.id), false)
+  } finally {
+    h.launcher.stop()
+  }
+})
+
+test('stop_external_agent suppresses its run notice while panel cancel still notifies', async () => {
+  const h = createCompletionHarness()
+  try {
+    const stoppedByTool = h.start('Stopped by tool')
+    const view = h.launcher.stopRun(stoppedByTool.id, 'sess')
+    assert.equal(view.status, 'failed')
+    assert.equal(view.errorCode, 'cancelled')
+    assert.equal(h.completionTimers().length, 0)
+    h.fireCompletionTimers()
+    assert.equal(h.calls.length, 0)
+
+    const stoppedByPanel = h.start('Stopped by panel')
+    const result = h.launcher.cancel(stoppedByPanel.id, 'sess')
+    assert.equal(result.errorCode, 'cancelled')
+    assert.equal(h.completionTimers().length, 1)
+    h.fireCompletionTimers()
+    assert.equal(h.calls.length, 1)
+    assert.ok(h.calls[0].text.includes(stoppedByPanel.id))
+    assert.match(h.calls[0].text, /cancelled/)
+    assert.match(h.calls[0].text, /failed（失败）/)
+  } finally {
+    h.launcher.stop()
+  }
+})
+
+test('Launcher.stop clears pending completion notices and never notifies on unload', async () => {
+  const queued = createCompletionHarness()
+  queued.start('Queued')
+  await queued.settle('Queued')
+  assert.equal(queued.completionTimers().length, 1)
+  queued.launcher.stop()
+  assert.equal(queued.fake.pending().length, 0)
+  queued.fireCompletionTimers()
+  assert.equal(queued.calls.length, 0)
+
+  const running = createCompletionHarness()
+  running.start('Running on stop')
+  running.launcher.stop()
+  assert.equal(running.completionTimers().length, 0)
+  running.fireCompletionTimers()
+  assert.equal(running.calls.length, 0)
+})
+
+test('completion notify failures are diagnosed, never thrown and leave no pending state', async () => {
+  let mode = 'throw'
+  const h = createCompletionHarness({
+    notifyCompletion: () => {
+      if (mode === 'throw') throw new Error('followup failed')
+      if (mode === 'reject') return Promise.reject(new Error('async failed'))
+      return undefined
+    },
+  })
+  try {
+    h.start('Throws')
+    await h.settle('Throws')
+    assert.doesNotThrow(() => h.fireCompletionTimers())
+    assert.ok(h.launcher.diagnostics.some((line) => line.includes('completion notify') && line.includes('followup failed')))
+    assert.equal(h.fake.pending().length, 0)
+
+    mode = 'reject'
+    h.start('Rejects')
+    await h.settle('Rejects')
+    h.fireCompletionTimers()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    assert.ok(h.launcher.diagnostics.some((line) => line.includes('completion notify') && line.includes('async failed')))
+    assert.equal(h.fake.pending().length, 0)
+
+    mode = 'ok'
+    const ok = h.start('Works later')
+    await h.settle('Works later')
+    h.fireCompletionTimers()
+    assert.equal(h.calls.length, 3)
+    assert.ok(h.calls[2].text.includes(ok.id))
+  } finally {
+    h.launcher.stop()
+  }
+})
+
+test('background run stopped by warningTimeout still sends one completion notice', async () => {
+  const notices = []
+  const completions = []
+  const h = createAutoStopHarness({
+    background: true,
+    notify: (run, warnings, text) => { notices.push(text) },
+    notifyCompletion: (sessionId, text) => { completions.push({ sessionId, text }) },
+  })
+  const run = await h.startRun()
+  try {
+    h.setLog(logRun({ updatedAt: 100000, startedAt: 100000, steps: toolSteps(5, 'shell', 'npm test'), stepCount: 5 }))
+    h.setClock(130001)
+    h.launcher.checkWatchdog()
+    assert.equal(notices.length, 1)
+    assert.equal(h.deliver(run), true)
+    const autoStop = run.warningAutoStopTimer
+    assert.ok(autoStop)
+    h.setClock(190001)
+    h.fake.fire(autoStop)
+    assert.equal(run.status, 'failed')
+    assert.equal(run.errorCode, 'warningTimeout')
+    const timers = h.fake.pending()
+    assert.equal(timers.length, 1)
+    assert.equal(timers[0].ms, COMPLETION_BATCH_MS)
+    h.fake.fire(timers[0])
+    assert.equal(completions.length, 1)
+    assert.equal(completions[0].sessionId, 'sess')
+    assert.match(completions[0].text, /failed（失败）/)
+    assert.match(completions[0].text, /错误码：warningTimeout/)
+    assert.equal(notices.length, 1)
+    assert.equal(h.fake.pending().length, 0)
+  } finally {
+    h.stop()
+  }
 })

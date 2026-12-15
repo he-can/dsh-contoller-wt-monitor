@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { EventEmitter } from 'node:events'
-import { apply, attachUserResponseListeners, createWatchdogNotifier, STATE_PATH, OPTIONS_PATH, DEFAULTS_PATH, CANCEL_PATH } from '../index.js'
+import { apply, attachUserResponseListeners, createWatchdogNotifier, createCompletionNotifier, COMPLETION_MESSAGE_SOURCE, STATE_PATH, OPTIONS_PATH, DEFAULTS_PATH, CANCEL_PATH } from '../index.js'
 import { RUN_TOOL_NAME } from '../lib/ai-tools.js'
 
 function createHost({ withTools = true, config = {}, workingDirectory = null } = {}) {
@@ -330,6 +330,90 @@ test('watchdog notifier follows only the owning session live agent with a user-v
 
   const failing = createWatchdogNotifier({ get: () => ({ get: () => ({ followup() { throw new Error('queue failed') } }) }) })
   assert.throws(() => failing(run, [], 'x'), /queue failed/)
+})
+
+test('completion notifier follows only the owning session live agent with a distinct non-user source', () => {
+  const calls = { 'sess-a': [], 'sess-b': [] }
+  const agents = {
+    'sess-a': { followup(message) { calls['sess-a'].push(message) } },
+    'sess-b': { followup(message) { calls['sess-b'].push(message) } },
+  }
+  const ctx = {
+    get(name) {
+      return name === 'agents' ? { get: (id) => agents[id] } : undefined
+    },
+  }
+  const notify = createCompletionNotifier(ctx)
+  notify('sess-a', '完成内容')
+
+  assert.equal(calls['sess-a'].length, 1)
+  assert.equal(calls['sess-b'].length, 0)
+  const message = calls['sess-a'][0]
+  assert.equal(message.role, 'user')
+  assert.equal(typeof message.id, 'string')
+  assert.ok(message.id.length >= 16)
+  assert.deepEqual(message.content, [{ type: 'text', text: '完成内容' }])
+  assert.deepEqual(message.source, { kind: COMPLETION_MESSAGE_SOURCE })
+  assert.notEqual(COMPLETION_MESSAGE_SOURCE, 'user')
+  assert.notEqual(COMPLETION_MESSAGE_SOURCE, 'antigravity-monitor')
+
+  notify('sess-b', '第二条')
+  assert.equal(calls['sess-b'].length, 1)
+  assert.notEqual(calls['sess-b'][0].id, message.id)
+
+  assert.throws(() => notify('', 'x'), /missing session id/)
+  assert.throws(() => notify('sess-missing', 'x'), /no live agent/)
+  assert.throws(() => createCompletionNotifier({ get: () => undefined })('sess-a', 'x'), /no live agent/)
+  assert.throws(() => createCompletionNotifier({ get: () => ({ get: () => ({}) }) })('sess-a', 'x'), /agent followup unavailable/)
+  const failing = createCompletionNotifier({ get: () => ({ get: () => ({ followup() { throw new Error('queue failed') } }) }) })
+  assert.throws(() => failing('sess-a', 'x'), /queue failed/)
+  assert.equal(calls['sess-a'].length, 1)
+  assert.equal(calls['sess-b'].length, 1)
+})
+
+test('completion notices are neither user responses nor delivered reminders', () => {
+  const calls = []
+  const reminders = []
+  const listeners = new Map()
+  const ctx = {
+    on(name, handler) {
+      const list = listeners.get(name) || []
+      list.push(handler)
+      listeners.set(name, list)
+      return () => {
+        const index = list.indexOf(handler)
+        if (index >= 0) list.splice(index, 1)
+      }
+    },
+  }
+  const detach = attachUserResponseListeners(ctx, {
+    noteUserResponse: (sessionId) => { calls.push(sessionId); return true },
+    noteReminderDelivered: (sessionId, text) => { reminders.push({ sessionId, text }); return true },
+  })
+  const emit = (name, ...args) => {
+    for (const handler of [...(listeners.get(name) || [])]) handler(...args)
+  }
+
+  emit('agent/inbox/inserted', {
+    agent: { id: 'sess-a' },
+    message: { id: 'm1', role: 'user', content: [], source: { kind: COMPLETION_MESSAGE_SOURCE } },
+  })
+  emit('session/event', { id: 'sess-a' }, {
+    type: 'user/message',
+    data: {
+      id: 'm2', role: 'user', source: { kind: COMPLETION_MESSAGE_SOURCE },
+      content: [{ type: 'text', text: '[外部运行完成]\n- runId：run-xyz' }],
+    },
+  })
+  assert.deepEqual(calls, [], 'completion notices are not treated as real user responses')
+  assert.deepEqual(reminders, [], 'completion notices do not arm warning auto-stop')
+
+  emit('agent/inbox/inserted', {
+    agent: { id: 'sess-a' },
+    message: { id: 'm3', role: 'user', content: [], source: { kind: 'user' } },
+  })
+  assert.deepEqual(calls, ['sess-a'])
+  detach()
 })
 
 test('Host wires real user-message events and delivered reminders to launcher tracking and cleans up on dispose', () => {
