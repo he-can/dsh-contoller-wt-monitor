@@ -112,15 +112,23 @@ test('Prompt matching accepts exact, wrapped and prefix-equal prompts', () => {
   assert.equal(promptsMatch('abc', 'xyz'), false)
 })
 
-test('extractSessionPrompts reads object and string dispatch arguments', () => {
+test('extractSessionPrompts reads object and string dispatch arguments including run_external_agent', () => {
   const jsonl = [
     { type: 'tool/ptc-dispatch', data: { name: 'subagent_antigravity', arguments: { prompt: 'alpha prompt', name: 'x' } } },
     { type: 'tool/call', data: { name: 'subagent_codex', arguments: JSON.stringify({ prompt: 'beta prompt' }) } },
+    { type: 'tool/ptc-dispatch', data: { name: 'run_external_agent', arguments: { agent: 'antigravity', prompt: 'gamma prompt', model: 'gemini-4-neon' } } },
+    { type: 'tool/call', data: { name: 'run_external_agent', arguments: JSON.stringify({ agent: 'codex', prompt: 'delta prompt' }) } },
+    { type: 'tool/call', data: { name: 'run_external_agent', arguments: JSON.stringify({ name: 'codex', prompt: 'epsilon prompt' }) } },
+    { type: 'tool/call', data: { name: 'run_external_agent', arguments: JSON.stringify({ agent: 'other', prompt: 'ignored' }) } },
+    { type: 'tool/call', data: { name: 'run_external_agent', arguments: JSON.stringify({ agent: 'codex', prompt: '   ' }) } },
     { type: 'tool/call', data: { name: 'read', arguments: JSON.stringify({ prompt: 'ignored' }) } },
   ].map(value => JSON.stringify(value)).join('\n')
   assert.deepEqual(extractSessionPrompts(jsonl), [
     { tool: 'antigravity', prompt: 'alpha prompt' },
     { tool: 'codex', prompt: 'beta prompt' },
+    { tool: 'antigravity', prompt: 'gamma prompt' },
+    { tool: 'codex', prompt: 'delta prompt' },
+    { tool: 'codex', prompt: 'epsilon prompt' },
   ])
 })
 
@@ -188,6 +196,40 @@ test('Monitor polls incrementally, matches current-session prompts, and handles 
     assert.equal(entry.parser.steps.length, 1)
     const refreshed = monitor.snapshot('session123')
     assert.equal(refreshed.runs.find(run => run.harness === 'antigravity').status, 'running')
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true })
+  }
+})
+
+
+test('Monitor marks a run launched through run_external_agent as matched to the session', () => {
+  const temp = fs.mkdtempSync(path.join(import.meta.dirname, '.tmp-monitor-'))
+  try {
+    const authPrompt = 'Read seed.txt and reply SEED=ALPHA-7.'
+    const transcriptDir = path.join(temp, '.gemini', 'antigravity-cli', 'brain', 'conv-tool-1')
+    fs.mkdirSync(path.join(transcriptDir, '.system_generated', 'logs'), { recursive: true })
+    fs.writeFileSync(
+      path.join(transcriptDir, '.system_generated', 'logs', 'transcript.jsonl'),
+      fs.readFileSync(path.join(fixtures, 'antigravity-ok.jsonl')),
+    )
+    const sessionDir = path.join(temp, '.dsh', 'sessions', 'ws', 'session-tool-session')
+    fs.mkdirSync(sessionDir, { recursive: true })
+    const sessionEvents = [
+      { type: 'tool/call', data: { name: 'run_external_agent', arguments: JSON.stringify({ agent: 'antigravity', prompt: authPrompt, model: 'gemini-4-neon', effort: 'high' }) } },
+    ].map(value => JSON.stringify(value)).join('\n')
+    fs.writeFileSync(
+      path.join(sessionDir, 'session.v4.jsonl.zstd'),
+      zlib.zstdCompressSync(Buffer.from(sessionEvents)),
+    )
+    const monitor = new Monitor({ pollIntervalMs: 1000, lookbackHours: 24, maxRuns: 30, staleAfterMs: 3600000 }, { home: temp, now: () => Date.parse('2026-12-15T02:56:10Z') })
+    monitor.poll()
+    const snapshot = monitor.snapshot('tool-session')
+    assert.equal(snapshot.session.promptCount, 1)
+    assert.equal(snapshot.session.matchedCount, 1)
+    assert.equal(snapshot.runs.length, 1)
+    assert.equal(snapshot.runs[0].harness, 'antigravity')
+    assert.equal(snapshot.runs[0].matched, true)
+    assert.equal(snapshot.runs[0].matchedTool, 'antigravity')
   } finally {
     fs.rmSync(temp, { recursive: true, force: true })
   }

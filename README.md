@@ -1,7 +1,8 @@
 # Antigravity 与 Codex 监控插件
 
-一个 DSH bundle。它在会话面板中新增 **外部运行** 分区：监控本机的 Antigravity 与 Codex 运行记录，并可以直接在面板里选择模型、思考强度和权限，启动一个外部 agent 任务。
-同一个面板也可以在右侧边栏以 **外部运行** 标签页打开。
+一个 DSH bundle。它在会话面板中新增 **外部运行** 分区：监控本机的 Antigravity 与 Codex 运行记录，并让用户设置这两个外部 agent 的默认模型与默认思考强度，供 AI 调用外部 agent 时使用。同一个面板也可以在右侧边栏以 **外部运行** 标签页打开。
+
+当前版本**不再提供用户手动填写任务的启动表单**，Host 也不再注册面向客户端的 `POST /antigravity-monitor/launch` 路由。派发外部 agent 任务只通过下面两个模型可见的工具完成。
 
 ## 显示位置
 
@@ -13,32 +14,52 @@
 
 运行中的卡片默认展开；已完成（done）和失败（failed）的卡片默认收起。点卡片头可以手动展开或收起，运行中的卡片结束时会自动收起（手动切换过的状态会保留）。
 
-由当前 DSH 会话派发或启动的运行会标记为 **本会话**；派发匹配方式是把 DSH 会话日志中记录的 `subagent_antigravity` / `subagent_codex` prompt 与外部日志里的第一条用户 prompt 做比较。
+由当前 DSH 会话调用 `run_external_agent`（以及原有的 `subagent_antigravity` / `subagent_codex`）发起的运行会标记为 **本会话**。匹配方式是把 DSH 会话日志中记录的调用参数里的 prompt 与外部日志里的第一条用户 prompt 做比较；`run_external_agent` 按参数 `agent` 映射到 Antigravity 或 Codex。
 
 ## 侧边栏标签页
 
-侧边栏里的 **外部运行** 标签页显示与会话面板分区相同的内容（运行列表、折叠、模型与思考强度、启动表单），并绑定标签页所在会话：
+侧边栏里的 **外部运行** 标签页显示与会话面板分区相同的内容（运行列表、折叠、模型与思考强度、默认模型设置），并绑定标签页所在会话：
 
 - 在会话面板的「外部运行」分区点 **在侧边栏打开**；侧边栏未展开时会自动展开并聚焦该标签页，重复点击只聚焦同一个标签页。
 - 或在右侧边栏的引导页（添加按钮打开的页面）里选择 **外部运行** 入口。
 - 标签页跟随所在会话：切换 DSH 会话后显示新会话的运行列表与数据；面板占满侧边栏并可独立滚动。
 - 关闭标签页、切换会话或卸载/重载插件时轮询会停止，不留定时器。
 
-## 使用外部 agent（派单）
+## 默认模型设置
 
-1. 点分区顶部的 **使用外部 agent** 展开表单。首次展开时 Host 会探测一次可用的模型与思考强度并缓存。
-2. 选择外部 agent（Antigravity / Codex）、模型、思考强度、权限，填写任务 prompt，点 **启动**。
-3. 启动后立刻返回并出现在列表里（即使日志索引还没跟上）；日志出现后会按外部会话 / 线程 id 与运行记录去重合并，不会重复显示。
+面板里的 **默认模型** 设置区（点击展开）有 Antigravity 和 Codex 各一行，可选择默认模型与默认思考强度并保存；Codex 每个模型支持的思考强度不同，切换模型时会同步更新思考强度选项。
 
-- Antigravity 通过正式 ACP 客户端（`agy acp --process-per-session --sandbox`）创建会话，用 `session/set_config_option` 设置 `model` 与 `thought_level`，再发送 `session/prompt`。
-- Codex 通过 `codex app-server --stdio` 创建线程，用 `turn/start` 携带 `model` 和 `effort`。
-- 外部 agent 的 cwd 使用当前 DSH 会话日志里记录的 `cwd`。
-- 面板的模型选项来自运行时探测：Antigravity 读取 `session/new` 的 `configOptions`；Codex 调用 `model/list` 读取每个模型支持的 `supportedReasoningEfforts`。探测失败时使用内置静态回退列表。
-- 单选权限默认 **只读**：
-  - Antigravity：只读时对 `session/request_permission` 一律返回 `cancelled`；选 **允许写文件和命令** 时选择第一个 `allow_once` / `allow_always`（与现有 ACP provider 的 allow 行为一致；Antigravity 的提问也会因此自动选第一项）。
-  - Codex：只读使用 `sandbox: "read-only"` + `approvalPolicy: "never"`；允许使用 `sandbox: "workspace-write"` + `approvalPolicy: "on-request"` 并自动应答审批请求。不会使用 `danger-full-access`。
-- 限制：prompt 最长 20000 字符；同时运行（启动中）的任务最多 4 个；同一时间只启动一个 prompt turn，面板暂不提供取消、排队或 steer 控件。
-- 插件卸载或重组时会终止所有探测和运行中的子进程、清理定时器；启动记录只保存在内存中，重载后可从日志重新看到已落盘的任务。
+- 存储位置：插件自己的 JSON 文件 `$DSH_HOME/subagent-monitor/defaults.json`（未设置 `DSH_HOME` 时为 `~/.dsh/subagent-monitor/defaults.json`）。不写入 `~/.dsh/antigravity-monitor/`，也不修改 profile 的 `cordis.patch.yml`。
+- 写入方式：先写同目录临时文件再重命名（原子写入）；读取时对缺失、损坏或形状不对的文件宽容处理，回退为没有保存值。
+- 校验规则：当某个 harness 的选项探测成功（`source: live`）时，保存的 model 必须在可选模型列表中，effort 必须在该模型的可选思考强度列表中；当选项探测失败、使用内置回退列表时，允许保存格式合法的值但不做列表校验（界面会提示）。保存接口返回可读错误码。
+- 默认值解析：没有保存过时使用探测结果里的默认值（current/default）；保存过就用保存的值。若之后选项探测成功但保存的模型/思考强度已不在实时列表中，则回退到探测默认值；探测失败时信任格式合法的保存值。
+- 这些设置只影响 AI 工具的默认选择，不会改动 `~/.gemini` 或 `~/.codex` 的原生配置。
+
+## AI 工具
+
+两个工具由 Host 通过 `ctx.tools` 注册（可选依赖 tools 服务：没有 tools 服务的 profile 只少这两个工具，监控、路由和设置照常工作）。工具描述使用英文，便于中英文模型理解。
+
+### `list_external_agent_models`
+
+可选参数 `{ agent?: 'antigravity' | 'codex' }`（省略则列出两者）。返回两个 agent 的可选模型、每个模型可用的思考强度（标出模型默认值）、当前生效的默认模型/思考强度、插件固定权限以及并发/长度/超时限制。AI 在指定模型前应先调用它，或用户询问有哪些外部模型时调用。
+
+### `run_external_agent`
+
+参数 `{ agent: 'antigravity' | 'codex', prompt: string, model?: string, effort?: string }`。
+
+- 省略 `model` / `effort` 使用用户保存或探测得到的默认值；显式传入则覆盖。只传 `model` 时，`effort` 优先用该模型的默认思考强度。
+- 校验 model/effort：选项探测成功时必须是列表中的值，无效时返回可读错误并列出可用值，提示调用 `list_external_agent_models`；探测失败时只校验格式。prompt 不能为空，最长 20000 字符。
+- 权限固定使用插件 Config 的 `defaultPermission`（默认 `readonly`），**工具参数里没有权限字段，AI 不能提权**。
+- 在当前 DSH 会话的工作目录中执行（优先使用 workingDirectory 记录，取不到时用会话日志里的 cwd），复用现有 Launcher 的 ACP（`agy acp --process-per-session --sandbox`）或 Codex app-server（`codex app-server --stdio`）启动流程。
+- 调用会**等待运行结束**，成功后返回状态行和外部 agent 的最终回答文本；失败时抛出可读错误（包含错误码与原因）。最终回答文本来自 ACP 的 `session/update` 消息块和 Codex app-server 的 agentMessage 通知；上游协议未提供文本时返回状态行加“没有返回文本”的说明。
+- 同时运行的任务最多 4 个（超过返回可读错误）；单次运行超时由 `launchTimeoutMs` 控制，超时会终止子进程。
+- 工具调用被取消（`exec.signal` 中止）时会中止对应运行并终止其子进程；插件卸载或重组时会 abort 所有探测和运行中的子进程并清理定时器。运行记录只在内存中保留，重载后可从日志重新看到已落盘的任务。
+
+对话中可以直接让 AI 指定模型，例如：
+
+- “用 Codex 的 `deepseek-v4.1-flash`、high 思考强度跑一下测试，把结果告诉我。”
+- “先看一下外部 agent 有哪些模型和默认值，再用默认模型总结这个仓库。”
+- “让 Antigravity 用 `claude-opus-5-5` 检查 README 有没有错别字。”
 
 ## 数据来源（监控只读）
 
@@ -46,7 +67,7 @@
 - `~/.codex/sessions/**/*.jsonl`
 - `~/.dsh/sessions/**/session.v4.jsonl.zstd`（读取派发 prompt 以匹配当前会话，以及当前会话的 cwd）
 
-监控部分按字节偏移增量读取这些文件，解析出的状态只保存在内存中，不会向这些目录写入任何内容。派单只会在用户点击 **启动** 后驱动 Antigravity / Codex 自己的会话流程。
+监控部分按字节偏移增量读取这些文件，解析出的状态只保存在内存中，不会向这些目录写入任何内容。
 
 模型与思考强度来自日志：Antigravity 取最新 `step.model`（如 `gemini-4-neon-high`，解析为 family `gemini-4-neon` + effort `high`，同时保留完整 id）；Codex 取最新 `turn_context` 的 `model` 与 `reasoning_effort` / `effort`（缺失时参考 `thread_settings_applied`）。没有数据时不显示。
 
@@ -54,9 +75,11 @@
 
 | 路由 | 方法 | 用途 |
 | --- | --- | --- |
-| `/antigravity-monitor/state?sessionId=...` | GET | 运行快照（原有字段不变，新增 `modelFamily`、`effort`、`errorCode`、`launched`、`permission` 等字段） |
-| `/antigravity-monitor/options?sessionId=...` | GET | 两种 harness 的可选模型与思考强度（探测结果缓存） |
-| `/antigravity-monitor/launch` | POST | body `{ sessionId, harness, model, effort, permission, prompt }`，返回 `{ runId, key, status }`，启动过程异步进行 |
+| `/antigravity-monitor/state?sessionId=...` | GET | 运行快照（原有字段不变，包含 `modelFamily`、`effort`、`errorCode`、`launched`、`permission` 等字段） |
+| `/antigravity-monitor/options?sessionId=...` | GET | 两种 harness 的可选模型与思考强度（探测结果缓存），并附带解析后的 `defaults`（每个 harness 的 `{ model, effort, source }`） |
+| `/antigravity-monitor/defaults?sessionId=...` | POST | body `{ harnesses: { antigravity?: { model, effort }, codex?: { model, effort } } }`，合并保存默认值并返回 `{ ok: true, defaults, saved }`；校验失败返回 400 和 `{ error, message, harness }` |
+
+原 `POST /antigravity-monitor/launch` 路由已移除。
 
 ## 配置
 
@@ -71,15 +94,16 @@
     agyCommand: agy           # Antigravity CLI 可执行文件（作为 acp 子进程启动）
     codexCommand: codex       # Codex CLI 可执行文件（作为 app-server --stdio 启动）
     probeTimeoutMs: 15000     # 模型选项探测超时，1000–120000
-    launchTimeoutMs: 1800000  # 单次派单最长运行时间，超时会终止子进程并标记失败
-    defaultPermission: readonly  # 表单默认权限：readonly 或 allow
+    launchTimeoutMs: 1800000  # 单次 AI 工具派单最长运行时间，超时会终止子进程并标记失败
+    defaultPermission: readonly  # AI 工具的固定权限：readonly 或 allow
 ```
 
 ## 限制
 
-- Antigravity 与 Codex 的日志格式、ACP 与 app-server 内部协议都属于内部实现，不是稳定 API；格式或字段一变，解析和派单可能失效，直到本插件更新。
+- Antigravity 与 Codex 的日志格式、ACP 与 app-server 内部协议都属于内部实现，不是稳定 API；格式或字段一变，解析、最终回答文本提取和派单可能失效，直到本插件更新。
 - 会话归属依赖 prompt 文本的启发式匹配。prompt 被改写或包装到无法识别的运行，会在全局近期列表中不带标记显示。
-- 状态是推断出来的：Antigravity 依据显式错误，或最后一个不带工具调用的 assistant 步骤；Codex 依据 `task_complete` / 错误事件；否则运行会一直保持 running，直到 `staleAfterMs` 内都没有变化。派单启动的 run 在内存中以启动流程的最终结果为准。
-- 选项探测会创建一个临时 Antigravity 会话后关闭；Codex 探测只启动一次 app-server 并列出模型。
-- Codex 的最终 sandbox 由 Codex 自身的平台与配置策略决定；插件在「允许写文件和命令」时传入 `workspace-write`，但某些 Codex 版本/平台可能仍把它收敛为只读并改走审批，插件会按上面的策略应答审批请求。
+- 状态是推断出来的：Antigravity 依据显式错误，或最后一个不带工具调用的 assistant 步骤；Codex 依据 `task_complete` / 错误事件；否则运行会一直保持 running，直到 `staleAfterMs` 内都没有变化。AI 工具启动的 run 在内存中以启动流程的最终结果为准。
+- 默认模型设置是全局的（不按会话区分）。选项探测会创建一个临时 Antigravity 会话后关闭；Codex 探测只启动一次 app-server 并列出模型。
+- 选项探测失败时界面显示内置回退列表，保存不做模型列表校验，AI 工具也只校验格式；如果保存/指定的模型实际不可用，会在启动或运行时报错。
+- 只读权限下 Antigravity 对 `session/request_permission` 一律返回 `cancelled`；Codex 使用 `sandbox: "read-only"` + `approvalPolicy: "never"`。配置为 `allow` 时 Antigravity 选择第一个 `allow_once` / `allow_always`，Codex 使用 `workspace-write` + `on-request` 并自动应答审批请求；不会使用 `danger-full-access`。Codex 的最终 sandbox 仍受其自身平台与配置策略影响。
 - 该分区列出全局的近期运行，不会只过滤当前会话，也不读取 git diff。

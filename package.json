@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Session panel and right sidebar tab that monitor Antigravity and Codex runs from local logs and launch external agent tasks with a selected model, reasoning effort and permission",
+  "description": "Session panel and right sidebar tab that monitor Antigravity and Codex runs from local logs, let the user set each agent's default model and effort, and expose AI tools to delegate tasks to Antigravity or Codex with a chosen model",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",

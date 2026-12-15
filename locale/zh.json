@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Antigravity 与 Codex 监控",
-    "description": "会话面板中的「外部运行」分区，以及右侧边栏的「外部运行」标签页：从本机日志轮询显示 Antigravity 与 Codex 子代理和外部 agent 的运行，包含状态、模型与思考强度、最后一步、工具调用、思考摘要、token 统计和错误。可直接在面板里选择模型、思考强度和权限，启动 Antigravity（ACP）或 Codex（app-server）任务；运行的卡片默认展开，已完成或失败的卡片默认收起，点卡片头可切换。打开 Chat 视图头部的会话面板即可使用，也可以点分区里的「在侧边栏打开」或从侧边栏引导页打开跟随当前会话的标签页。监控只读取 ~/.gemini/antigravity-cli/brain、~/.codex/sessions 和 DSH 会话日志；派单时默认只读，选择「允许写文件和命令」后会在会话工作目录内以工作区写权限运行，不会使用完全访问模式。Antigravity 与 Codex 的日志和内部协议不是公开接口，升级后可能变化。",
+    "description": "会话面板中的「外部运行」分区，以及右侧边栏的「外部运行」标签页：从本机日志轮询显示 Antigravity 与 Codex 子代理和外部 agent 的运行，包含状态、模型与思考强度、最后一步、工具调用、思考摘要、token 统计和错误。面板里可以设置 Antigravity 与 Codex 的默认模型和默认思考强度，默认值保存在插件自己的 defaults.json 中。AI 通过 list_external_agent_models 查看可选模型、思考强度、默认值与限制，通过 run_external_agent 按默认或指定的模型/思考强度派发任务并等待最终回答。不再提供用户手动填写任务的启动表单。运行卡片默认展开，已完成或失败的卡片默认收起，点卡片头可切换。打开 Chat 视图头部的会话面板即可使用，也可以点分区里的「在侧边栏打开」或从侧边栏引导页打开跟随当前会话的标签页。监控只读取 ~/.gemini/antigravity-cli/brain、~/.codex/sessions 和 DSH 会话日志；AI 工具固定使用插件配置的 defaultPermission（默认只读），不能通过工具参数提权，也不会修改 ~/.gemini 或 ~/.codex 的原生配置。Antigravity 与 Codex 的日志和内部协议不是公开接口，升级后可能变化。",
     "detail": "docs/DETAIL.zh.md"
   }
 }

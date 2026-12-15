@@ -1,7 +1,11 @@
-/** Host half: polls external agent logs, serves state and launches external agents. */
+/** Host half: polls external agent logs, serves monitor and model-default state, and exposes AI tools. */
 
-import { Monitor } from './lib/monitor.js'
-import { Launcher, LaunchError } from './lib/launcher.js'
+import { Monitor, normalizeConfig } from './lib/monitor.js'
+import { Launcher } from './lib/launcher.js'
+import {
+  DefaultsStore, defaultsFilePath, resolveDefaults, validateDefaultsInput, validateSelections, mergeDefaults,
+} from './lib/defaults.js'
+import { createExternalToolDefinitions } from './lib/ai-tools.js'
 
 /** Cordis plugin name. */
 export const name = 'antigravity-monitor'
@@ -12,7 +16,7 @@ export const inject = ['webServer']
 /** Route paths the client panel uses. */
 export const STATE_PATH = '/antigravity-monitor/state'
 export const OPTIONS_PATH = '/antigravity-monitor/options'
-export const LAUNCH_PATH = '/antigravity-monitor/launch'
+export const DEFAULTS_PATH = '/antigravity-monitor/defaults'
 
 const MAX_BODY_BYTES = 64 * 1024
 
@@ -71,13 +75,17 @@ function methodNotAllowed(res, allow) {
 }
 
 /**
- * Register the poller, the state, options and launch routes.
+ * Register the poller, state/options/defaults routes and optional AI tools.
  * @param ctx - Host context.
  * @param config - Plugin Config.
  */
 export function apply(ctx, config = {}) {
-  const monitor = new Monitor(config)
-  const launcher = new Launcher({ monitor, config, logger: ctx.logger })
+  const normalizedConfig = normalizeConfig(config)
+  const monitor = new Monitor(normalizedConfig)
+  const launcher = new Launcher({ monitor, config: normalizedConfig, logger: ctx.logger })
+  const defaultsStore = new DefaultsStore(defaultsFilePath(), {
+    diag: (message) => launcher.diag(message),
+  })
   ctx.effect(() => {
     monitor.start()
     return () => monitor.stop()
@@ -126,14 +134,17 @@ export function apply(ctx, config = {}) {
     const sessionId = url.searchParams.get('sessionId') ?? ''
     const cwd = sessionId ? monitor.sessionCwd(sessionId) : null
     launcher.getOptions({ cwd: cwd || undefined })
-      .then((options) => sendJson(res, 200, options))
+      .then((options) => sendJson(res, 200, {
+        ...options,
+        defaults: resolveDefaults(options, defaultsStore.read()),
+      }))
       .catch((error) => {
         launcher.diag('options route: ' + String(error?.message ?? error).slice(0, 200))
         sendJson(res, 500, { error: 'optionsUnavailable' })
       })
   }, 'antigravity-monitor: options route')
 
-  register(LAUNCH_PATH, (req, res, peer) => {
+  register(DEFAULTS_PATH, (req, res, peer) => {
     if (!isOwner(peer)) {
       sendJson(res, 403, { error: 'forbidden' })
       return
@@ -142,20 +153,77 @@ export function apply(ctx, config = {}) {
       methodNotAllowed(res, 'POST')
       return
     }
+    const url = new URL(req.url ?? DEFAULTS_PATH, 'http://localhost')
+    const sessionId = url.searchParams.get('sessionId') ?? ''
+    const cwd = sessionId ? monitor.sessionCwd(sessionId) : null
     readJsonBody(req, MAX_BODY_BYTES).then((body) => {
-      try {
-        sendJson(res, 200, launcher.launch(body))
-      } catch (error) {
-        if (error instanceof LaunchError) {
-          sendJson(res, error.status, { error: error.code })
-        } else {
-          launcher.diag('launch route: ' + String(error?.message ?? error).slice(0, 200))
-          sendJson(res, 500, { error: 'launchFailed' })
-        }
+      const parsed = validateDefaultsInput(body)
+      if (parsed.error) {
+        sendJson(res, 400, {
+          error: parsed.error,
+          ...(parsed.harness ? { harness: parsed.harness } : {}),
+        })
+        return
       }
+      launcher.getOptions({ cwd: cwd || undefined })
+        .then((options) => {
+          const failure = validateSelections(parsed.value.harnesses, options)
+          if (failure) {
+            sendJson(res, 400, {
+              error: failure.error,
+              message: failure.message,
+              harness: failure.harness,
+            })
+            return
+          }
+          const saved = mergeDefaults(defaultsStore.read(), parsed.value.harnesses)
+          try {
+            defaultsStore.write(saved)
+          } catch (error) {
+            launcher.diag('defaults write: ' + String(error?.message ?? error).slice(0, 200))
+            sendJson(res, 500, { error: 'saveFailed' })
+            return
+          }
+          sendJson(res, 200, {
+            ok: true,
+            defaults: resolveDefaults(options, saved),
+            saved: saved.harnesses,
+          })
+        })
+        .catch((error) => {
+          launcher.diag('defaults route: ' + String(error?.message ?? error).slice(0, 200))
+          sendJson(res, 500, { error: 'saveFailed' })
+        })
     }).catch((error) => {
       const code = error?.code === 'bodyTooLarge' ? 'bodyTooLarge' : 'invalidJson'
       sendJson(res, 400, { error: code })
     })
-  }, 'antigravity-monitor: launch route')
+  }, 'antigravity-monitor: defaults route')
+
+  // Optional: profiles without the tools service still keep monitoring and settings.
+  ctx.inject(['tools'], (toolCtx) => {
+    toolCtx.effect(() => {
+      const definitions = createExternalToolDefinitions({
+        launcher,
+        defaultsStore,
+        monitor,
+        config: normalizedConfig,
+        getDirectory: (session) => {
+          try {
+            const service = typeof ctx.get === 'function' ? ctx.get('workingDirectory') : undefined
+            const directory = service?.get?.(session)
+            return typeof directory === 'string' && directory ? directory : null
+          } catch {
+            return null
+          }
+        },
+      })
+      const disposers = definitions.map((definition) => toolCtx.tools.register(definition))
+      return () => {
+        for (const dispose of disposers) {
+          try { dispose?.() } catch { /* already disposed */ }
+        }
+      }
+    }, 'antigravity-monitor: ai tools')
+  })
 }

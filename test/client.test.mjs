@@ -184,6 +184,16 @@ test('client treats sidebarRightTabs and sidebarRight as independent optional se
   assert.deepEqual(navOnly.openTabs, [])
 })
 
+test('client has no manual launch form and saves default models through the defaults route', () => {
+  assert.equal(source.includes('/antigravity-monitor/launch'), false)
+  assert.equal(source.includes('agm-launch'), false)
+  assert.equal(source.includes('launch.submit'), false)
+  assert.match(source, /\/antigravity-monitor\/options/)
+  assert.match(source, /\/antigravity-monitor\/defaults/)
+  assert.match(source, /defaults\.title/)
+  assert.match(source, /agm-defaults-form/)
+})
+
 test('client unload removes sidebar registrations and disables the section opener', () => {
   const { plugin } = loadPlugin()
   const harness = createHarness()
