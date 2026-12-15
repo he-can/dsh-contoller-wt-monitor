@@ -335,6 +335,30 @@ test('possibleLoop warns only for consecutive identical tool calls reaching the 
   ])
   assert.deepEqual(differentTools.warnings, [])
 
+  const six = render(toolSteps(6, 'shell', 'npm test'))
+  assert.deepEqual(six.warnings, [{ code: 'possibleLoop', tool: 'shell', args: 'npm test', count: 6 }])
+
+  const brokenByArgs = render([
+    ...toolSteps(5, 'shell', 'npm test'),
+    ...toolSteps(1, 'shell', 'npm run lint'),
+  ])
+  assert.deepEqual(brokenByArgs.warnings, [])
+  assert.equal(brokenByArgs.status, 'running')
+
+  const brokenByTool = render([
+    ...toolSteps(5, 'shell', 'npm test'),
+    ...toolSteps(1, 'read_file', 'npm test'),
+  ])
+  assert.deepEqual(brokenByTool.warnings, [])
+  assert.equal(brokenByTool.status, 'running')
+
+  const restarted = render([
+    ...toolSteps(5, 'shell', 'npm test'),
+    ...toolSteps(1, 'shell', 'npm run lint'),
+    ...toolSteps(5, 'shell', 'npm test'),
+  ])
+  assert.deepEqual(restarted.warnings, [{ code: 'possibleLoop', tool: 'shell', args: 'npm test', count: 5 }])
+
   const done = render(toolSteps(5, 'shell', 'npm test'))
   const ended = mergeLauncherRuns(
     baseSnapshot([logRun({ status: 'done', updatedAt: 2000, steps: toolSteps(5, 'shell', 'npm test'), stepCount: 5 })]),
@@ -962,7 +986,7 @@ test('watchdog pushes one reminder per new warning code and re-notifies after it
 
     currentLog = logRun({
       updatedAt: 160000, startedAt: 100000,
-      steps: toolSteps(2, 'shell', 'npm test'), stepCount: 2,
+      steps: [...toolSteps(5, 'shell', 'npm test'), ...toolSteps(1, 'shell', 'echo done')], stepCount: 6,
     })
     clock = 160001
     launcher.checkWatchdog()

@@ -43,7 +43,7 @@ Host 按 `watchdogIntervalMs`（默认 30 秒）定时巡检运行中的 run，�
 | 警告 `code` | 触发条件 | 清除条件 |
 | --- | --- | --- |
 | `stalled` | run 为 `running` 且距最后一次可观察进展超过 `stallWarnAfterMs`（默认 180000，即 3 分钟）。日志 run 以最近一次日志更新/新步骤/token 变化（以及 launcher 记录的外部 id 等启动进展）判断；合并视图里合成的 running updatedAt 不参与判断 | 有新的日志进展，或 run 变为 `done` / `failed` |
-| `possibleLoop` | 最近步骤（最多 60 步）中工具调用按顺序出现同一 `name + args` 的**连续**重复达到 `loopWarnRepeats`（默认 5）次（中间允许夹着工具结果/助手步骤，但不跨不同参数的调用） | 重复中断或 run 结束 |
+| `possibleLoop` | 最近步骤（最多 60 步）中工具调用按顺序出现同一 `name + args` 的**连续**重复达到 `loopWarnRepeats`（默认 5）次（中间允许夹着工具结果/助手步骤，但不跨不同参数的调用；只看末尾仍在持续的连续重复，被不同工具或参数调用打断即清除） | 重复中断或 run 结束 |
 
 - 仅 `running` 的 run 会带警告；`done` / `failed` 的 `warnings` 恒为空数组。
 - 看不到日志的 launcher-only running run 用启动时间/launcher 记录的最后活动时间判断 `stalled`，阈值放宽为 `stallWarnAfterMs` 的 2 倍，避免误报。
