@@ -227,7 +227,7 @@ test('client copy and header describe session-scoped runs without a session badg
   assert.equal(source.includes("'summary': 'Summary'"), true)
 })
 
-function runCardHarness() {
+function runCardHarness(fetchImpl = async () => ({ ok: true, status: 200, json: async () => ({ ok: true }) })) {
   const start = source.indexOf('    function pad(')
   const end = source.indexOf('    function DefaultsForm(', start)
   assert.ok(start >= 0 && end > start, 'RunCard helpers found in client source')
@@ -252,14 +252,14 @@ function runCardHarness() {
     },
     useEffect() {},
   }
-  const context = vm.createContext({ React, h, console })
+  const context = vm.createContext({ React, h, console, fetch: fetchImpl })
   vm.runInContext(
     source.slice(start, end) + '\n;globalThis.__runCard = RunCard',
     context,
   )
-  const render = (run, t) => {
+  const render = (run, t, monitorSessionId = 'session-1') => {
     hookIndex = 0
-    return context.__runCard({ run, t })
+    return context.__runCard({ run, t, monitorSessionId })
   }
   const text = (node) => {
     if (node === null || node === undefined || node === false) return ''
@@ -639,5 +639,132 @@ test('DefaultsForm permission falls back to options defaultPermission then reado
       && node.children.flat(Infinity).some(child => child && child.props && child.props.value === 'allow'))
     assert.equal(selects.length, 2)
     assert.deepEqual(selects.map(node => node.props.value), [expected, expected])
+  }
+})
+
+function stopCopy() {
+  return key => ({
+    'run.stop': '停止', 'run.stopping': '停止中…', 'run.stopRequested': '已请求停止，等待运行结束…',
+    'cancel.error.notRunning': '该运行已结束。', 'cancel.error.network': '网络错误。',
+    'cancel.error.generic': '停止失败（HTTP {status}）。',
+    'status.running': '运行中', 'tokens.input': 'in {n}', 'tokens.cache': 'cache {n}', 'tokens.output': 'out {n}', 'tokens.total': 'total {n}',
+  }[key] || key)
+}
+
+function runningRun(extra = {}) {
+  return {
+    key: 'launch:l1', harness: 'codex', shortId: 'l1', status: 'running', title: 'Task',
+    launchId: 'l1', cancellable: true, steps: [], tokens: {}, ...extra,
+  }
+}
+
+test('RunCard shows Stop for running cancellable runs, disables while stopping and posts session plus launchId', async () => {
+  let resolveFetch
+  const calls = []
+  const fetchImpl = (url, init) => {
+    calls.push({ url, init })
+    return new Promise(resolve => { resolveFetch = resolve })
+  }
+  const harness = runCardHarness(fetchImpl)
+  const t = stopCopy()
+  const run = runningRun()
+  let tree = harness.render(run, t, 'session-9')
+  let head = harness.findAll(tree, node => node.props && node.props.className === 'agm-card-head')[0]
+  assert.equal(head.props['aria-expanded'], true)
+  let stop = harness.findAll(tree, node => node.props && node.props.className === 'agm-stop')[0]
+  assert.ok(stop, 'stop button shown')
+  assert.equal(harness.text(stop), '停止')
+  assert.equal(stop.props.disabled, false)
+
+  const event = {
+    prevented: false, stopped: false,
+    preventDefault() { this.prevented = true },
+    stopPropagation() { this.stopped = true },
+  }
+  stop.props.onClick(event)
+  assert.equal(event.prevented, true)
+  assert.equal(event.stopped, true)
+  tree = harness.render(run, t, 'session-9')
+  stop = harness.findAll(tree, node => node.props && node.props.className === 'agm-stop')[0]
+  assert.ok(stop)
+  assert.equal(stop.props.disabled, true)
+  assert.equal(harness.text(stop), '停止中…')
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].url, '/antigravity-monitor/cancel')
+  assert.equal(calls[0].init.method, 'POST')
+  assert.equal(calls[0].init.credentials, 'same-origin')
+  assert.equal(calls[0].init.headers['content-type'], 'application/json')
+  assert.deepEqual(JSON.parse(calls[0].init.body), { sessionId: 'session-9', launchId: 'l1' })
+
+  resolveFetch({ ok: true, status: 200, json: async () => ({ ok: true }) })
+  await new Promise(resolve => setTimeout(resolve, 0))
+  await new Promise(resolve => setTimeout(resolve, 0))
+  tree = harness.render(run, t, 'session-9')
+  head = harness.findAll(tree, node => node.props && node.props.className === 'agm-card-head')[0]
+  assert.equal(head.props['aria-expanded'], true, 'stop click must not toggle the card')
+  assert.equal(harness.findAll(tree, node => node.props && node.props.className === 'agm-stop').length, 0)
+  const requested = harness.findAll(tree, node => node.props && node.props.className === 'agm-note')
+  assert.ok(requested.some(node => harness.text(node) === '已请求停止，等待运行结束…'))
+})
+
+test('RunCard shows a readable Stop failure and keeps the button retryable', async () => {
+  let attempts = 0
+  const fetchImpl = async () => {
+    attempts += 1
+    if (attempts === 1) {
+      return { ok: false, status: 409, json: async () => ({ error: 'notRunning' }) }
+    }
+    return { ok: true, status: 200, json: async () => ({ ok: true }) }
+  }
+  const harness = runCardHarness(fetchImpl)
+  const t = stopCopy()
+  const run = runningRun()
+  let tree = harness.render(run, t, 'session-9')
+  let stop = harness.findAll(tree, node => node.props && node.props.className === 'agm-stop')[0]
+  stop.props.onClick({ preventDefault() {}, stopPropagation() {} })
+  await new Promise(resolve => setTimeout(resolve, 0))
+  await new Promise(resolve => setTimeout(resolve, 0))
+  tree = harness.render(run, t, 'session-9')
+  const errors = harness.findAll(tree, node => node.props && node.props.className === 'agm-error')
+  assert.ok(errors.some(node => harness.text(node) === '该运行已结束。'))
+  stop = harness.findAll(tree, node => node.props && node.props.className === 'agm-stop')[0]
+  assert.ok(stop, 'stop button still available to retry')
+  assert.equal(stop.props.disabled, false)
+
+  stop.props.onClick({ preventDefault() {}, stopPropagation() {} })
+  await new Promise(resolve => setTimeout(resolve, 0))
+  await new Promise(resolve => setTimeout(resolve, 0))
+  tree = harness.render(run, t, 'session-9')
+  assert.equal(harness.findAll(tree, node => node.props && node.props.className === 'agm-error').length, 0)
+  assert.equal(harness.findAll(tree, node => node.props && node.props.className === 'agm-stop').length, 0)
+  assert.equal(attempts, 2)
+})
+
+test('RunCard hides Stop for log-only, non-running and non-cancellable runs', () => {
+  const harness = runCardHarness()
+  const t = stopCopy()
+  const cases = [
+    runningRun({ key: 'antigravity:log', launchId: undefined, cancellable: undefined }),
+    runningRun({ key: 'launch:no-flag', cancellable: false }),
+    runningRun({ key: 'launch:no-id', launchId: '' }),
+    runningRun({ key: 'launch:done', status: 'done' }),
+  ]
+  for (const run of cases) {
+    const tree = harness.render(run, t, 'session-9')
+    assert.equal(harness.findAll(tree, node => node.props && node.props.className === 'agm-stop').length, 0, run.key)
+    assert.equal(harness.findAll(tree, node => node.props && node.props.className === 'agm-run-actions').length, 0, run.key)
+  }
+})
+
+test('MonitorSection passes the current session id to RunCard and client posts to the cancel route', () => {
+  assert.match(source, /\/antigravity-monitor\/cancel/)
+  assert.match(source, /runs\.map\(run => h\(RunCard, \{ key: run\.key, run, t, monitorSessionId \}\)\)/)
+  assert.match(source, /function RunCard\(\{ run, t, monitorSessionId \}\)/)
+  assert.match(source, /\.agm-stop\s*\{[^\n]*var\(--dsw-alias-state-error-primary\)/)
+  const zh = source.slice(source.indexOf('const zh = {'), source.indexOf('const en = {'))
+  const en = source.slice(source.indexOf('const en = {'), source.indexOf('const CSS = `'))
+  for (const key of ['run.stop', 'run.stopping', 'run.stopRequested', 'cancel.error.notRunning', 'cancel.error.network']) {
+    assert.equal(zh.includes("'" + key + "'"), true, key + ' zh')
+    assert.equal(en.includes("'" + key + "'"), true, key + ' en')
   }
 })

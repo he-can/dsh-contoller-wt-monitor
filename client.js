@@ -92,6 +92,19 @@ window.__ModuleLoader__.load({
       'run.error.options': '无法应用所选模型或思考强度。',
       'run.error.cancelled': '运行已取消。',
       'run.error.unknown': '外部 agent 运行失败。',
+      'run.stop': '停止',
+      'run.stopping': '停止中…',
+      'run.stopRequested': '已请求停止，等待运行结束…',
+      'cancel.error.invalidBody': '停止请求无效。',
+      'cancel.error.invalidSession': '会话无效。',
+      'cancel.error.invalidLaunch': '运行标识无效。',
+      'cancel.error.notFound': '找不到该运行，或它不属于当前会话。',
+      'cancel.error.notRunning': '该运行已结束。',
+      'cancel.error.forbidden': '没有权限。',
+      'cancel.error.invalidJson': '请求格式无效。',
+      'cancel.error.bodyTooLarge': '请求过大。',
+      'cancel.error.network': '网络错误。',
+      'cancel.error.generic': '停止失败（HTTP {status}）。',
     }
     const en = {
       'section.title': 'External runs',
@@ -179,6 +192,19 @@ window.__ModuleLoader__.load({
       'run.error.options': 'The selected model or effort could not be applied.',
       'run.error.cancelled': 'The run was cancelled.',
       'run.error.unknown': 'The external agent run failed.',
+      'run.stop': 'Stop',
+      'run.stopping': 'Stopping…',
+      'run.stopRequested': 'Stop requested; waiting for the run to end…',
+      'cancel.error.invalidBody': 'Invalid stop request.',
+      'cancel.error.invalidSession': 'Invalid session.',
+      'cancel.error.invalidLaunch': 'Invalid run identifier.',
+      'cancel.error.notFound': 'Run not found, or it does not belong to this session.',
+      'cancel.error.notRunning': 'The run has already ended.',
+      'cancel.error.forbidden': 'Permission denied.',
+      'cancel.error.invalidJson': 'Malformed request.',
+      'cancel.error.bodyTooLarge': 'Request is too large.',
+      'cancel.error.network': 'Network error.',
+      'cancel.error.generic': 'Could not stop the run (HTTP {status}).',
     }
     const CSS = `
 .agm-section { display: flex; flex-direction: column; gap: 8px; padding: 2px 2px 10px; color: var(--dsw-alias-label-primary); font-size: 12px; line-height: 1.45; min-width: 0; }
@@ -199,6 +225,11 @@ window.__ModuleLoader__.load({
 .agm-status[data-status='running'] { color: var(--dsw-alias-state-business-primary); }
 .agm-status[data-status='done'] { color: var(--dsw-alias-state-success-primary); }
 .agm-status[data-status='failed'] { color: var(--dsw-alias-state-error-primary); }
+.agm-run-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.agm-stop { padding: 2px 10px; border: 1px solid var(--dsw-alias-state-error-primary); border-radius: 6px; background: transparent; color: var(--dsw-alias-state-error-primary); font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; }
+.agm-stop:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-3); }
+.agm-stop:disabled { opacity: 0.5; cursor: default; }
+.agm-stop:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
 .agm-model { color: var(--dsw-alias-label-secondary); font-size: 11px; overflow-wrap: anywhere; }
 .agm-head-summary { color: var(--dsw-alias-label-tertiary); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .agm-head-summary[data-kind='summary'] { white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
@@ -357,6 +388,16 @@ window.__ModuleLoader__.load({
       if (run.errorCode && RUN_ERROR_CODES.includes(run.errorCode)) return t('run.error.' + run.errorCode)
       return run.error || ''
     }
+    const CANCEL_ERROR_CODES = [
+      'invalidBody', 'invalidSession', 'invalidLaunch', 'notFound', 'notRunning', 'forbidden', 'invalidJson', 'bodyTooLarge', 'network',
+    ]
+    function cancelErrorText(t, failure) {
+      if (!failure) return ''
+      if (failure.code && CANCEL_ERROR_CODES.includes(failure.code)) {
+        return t('cancel.error.' + failure.code)
+      }
+      return t('cancel.error.generic', { status: failure.status || '' })
+    }
     function ToolLine({ tool, t }) {
       return h('div', { className: 'agm-tool' }, [
         h('span', { className: 'agm-tool-name' }, tool.name),
@@ -391,13 +432,16 @@ window.__ModuleLoader__.load({
       if (last.text) parts.push(last.text)
       return parts.join(' · ')
     }
-    function RunCard({ run, t }) {
+    function RunCard({ run, t, monitorSessionId }) {
       const tokens = run.tokens || { input: 0, cacheRead: 0, output: 0, total: 0 }
       const steps = run.steps || []
       const status = run.status || 'done'
       const [open, setOpen] = React.useState(status === 'running')
       const touched = React.useRef(false)
       const previousStatus = React.useRef(status)
+      const [stopping, setStopping] = React.useState(false)
+      const [stopRequested, setStopRequested] = React.useState(false)
+      const [stopFailure, setStopFailure] = React.useState(null)
       const bodyId = 'agm-run-' + String(run.key || '').replace(/[^A-Za-z0-9_-]/g, '-')
       React.useEffect(() => {
         if (previousStatus.current === 'running' && status !== 'running' && !touched.current) setOpen(false)
@@ -407,6 +451,33 @@ window.__ModuleLoader__.load({
         touched.current = true
         setOpen(!open)
       }
+      const stop = async (event) => {
+        if (event && typeof event.preventDefault === 'function') event.preventDefault()
+        if (event && typeof event.stopPropagation === 'function') event.stopPropagation()
+        if (stopping) return
+        setStopping(true)
+        setStopFailure(null)
+        try {
+          const response = await fetch('/antigravity-monitor/cancel', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ sessionId: monitorSessionId, launchId: run.launchId }),
+          })
+          let data = null
+          try { data = await response.json() } catch (error) { data = null }
+          if (!response.ok) {
+            setStopFailure({ code: data && typeof data.error === 'string' ? data.error : '', status: response.status })
+            return
+          }
+          setStopRequested(true)
+        } catch (error) {
+          setStopFailure({ code: 'network', status: 0 })
+        } finally {
+          setStopping(false)
+        }
+      }
+      const canCancel = status === 'running' && run.cancellable === true && typeof run.launchId === 'string' && run.launchId.length > 0
       const modelText = runModelText(t, run)
       const summary = lastStepText(t, run)
       const runSummary = typeof run.summary === 'string' ? run.summary.trim() : ''
@@ -432,6 +503,17 @@ window.__ModuleLoader__.load({
             ? h('span', { className: 'agm-head-summary', 'data-kind': runSummary ? 'summary' : 'last', key: 'summary' }, runSummary || summary)
             : null,
         ]),
+        canCancel ? h('div', { className: 'agm-run-actions', key: 'actions' }, [
+          stopRequested
+            ? h('span', { className: 'agm-note', key: 'requested' }, t('run.stopRequested'))
+            : h('button', {
+              type: 'button',
+              className: 'agm-stop',
+              onClick: stop,
+              disabled: stopping,
+            }, stopping ? t('run.stopping') : t('run.stop')),
+          stopFailure ? h('span', { className: 'agm-error', key: 'failure' }, cancelErrorText(t, stopFailure)) : null,
+        ]) : null,
         h('div', { className: 'agm-body', key: 'body', id: bodyId, hidden: !open }, [
           runSummary ? h('div', { className: 'agm-summary', key: 'summary' }, [
             h('div', { className: 'agm-label', key: 'label' }, t('summary')),
@@ -820,7 +902,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'agm-note', key: 'hint' }, t('empty.hint')),
         ]) : null,
         runs.length ? h('ul', { key: 'runs', style: { listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: '8px' } },
-          runs.map(run => h(RunCard, { key: run.key, run, t }))) : null,
+          runs.map(run => h(RunCard, { key: run.key, run, t, monitorSessionId }))) : null,
         snapshot && snapshot.diagnostics && snapshot.diagnostics.length
           ? h('div', { className: 'agm-note', key: 'diag' }, snapshot.diagnostics.join(' | '))
           : null,

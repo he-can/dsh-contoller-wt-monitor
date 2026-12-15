@@ -1,7 +1,7 @@
 /** Host half: polls external agent logs, serves monitor and model-default state, and exposes AI tools. */
 
 import { Monitor, normalizeConfig } from './lib/monitor.js'
-import { Launcher } from './lib/launcher.js'
+import { Launcher, LaunchError, validateCancelInput } from './lib/launcher.js'
 import {
   DefaultsStore, defaultsFilePath, resolveDefaults, validateDefaultsInput, validateSelections, mergeDefaults,
 } from './lib/defaults.js'
@@ -17,6 +17,7 @@ export const inject = ['webServer']
 export const STATE_PATH = '/antigravity-monitor/state'
 export const OPTIONS_PATH = '/antigravity-monitor/options'
 export const DEFAULTS_PATH = '/antigravity-monitor/defaults'
+export const CANCEL_PATH = '/antigravity-monitor/cancel'
 
 const MAX_BODY_BYTES = 64 * 1024
 
@@ -201,6 +202,38 @@ export function apply(ctx, config = {}) {
       sendJson(res, 400, { error: code })
     })
   }, 'antigravity-monitor: defaults route')
+
+  register(CANCEL_PATH, (req, res, peer) => {
+    if (!isOwner(peer)) {
+      sendJson(res, 403, { error: 'forbidden' })
+      return
+    }
+    if (req.method !== 'POST') {
+      methodNotAllowed(res, 'POST')
+      return
+    }
+    readJsonBody(req, MAX_BODY_BYTES).then((body) => {
+      const parsed = validateCancelInput(body)
+      if (parsed.error) {
+        sendJson(res, 400, { error: parsed.error })
+        return
+      }
+      try {
+        launcher.cancel(parsed.value.launchId, parsed.value.sessionId)
+        sendJson(res, 200, { ok: true })
+      } catch (error) {
+        if (error instanceof LaunchError) {
+          sendJson(res, error.status, { error: error.code })
+          return
+        }
+        launcher.diag('cancel route: ' + String(error?.message ?? error).slice(0, 200))
+        sendJson(res, 500, { error: 'cancelFailed' })
+      }
+    }).catch((error) => {
+      const code = error?.code === 'bodyTooLarge' ? 'bodyTooLarge' : 'invalidJson'
+      sendJson(res, 400, { error: code })
+    })
+  }, 'antigravity-monitor: cancel route')
 
   // Optional: profiles without the tools service still keep monitoring and settings.
   ctx.inject(['tools'], (toolCtx) => {

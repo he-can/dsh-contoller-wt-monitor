@@ -10,8 +10,9 @@ import { Monitor, scopeSnapshotToSession } from '../lib/monitor.js'
 import { extractAcpOptions } from '../lib/acp.js'
 import { extractCodexModels } from '../lib/codex.js'
 import {
-  Launcher, LaunchError, MAX_PROMPT_CHARS, mergeLauncherRuns, validateLaunchInput,
+  Launcher, LaunchError, MAX_PROMPT_CHARS, mergeLauncherRuns, validateCancelInput, validateLaunchInput,
 } from '../lib/launcher.js'
+import { LaunchFailure } from '../lib/failure.js'
 
 test('parseAntigravityModel splits family and effort suffix', () => {
   assert.deepEqual(parseAntigravityModel('gemini-4-neon-high'), {
@@ -380,4 +381,173 @@ test('Launcher rejects invalid sessions and enforces the concurrency limit', () 
   )
   launcher.stop()
   assert.equal(launcher.activeCount(), 0)
+})
+
+test('validateCancelInput accepts a session and launch id and reports readable format errors', () => {
+  assert.deepEqual(validateCancelInput({ sessionId: 'sess-1', launchId: 'launch-1' }), {
+    value: { sessionId: 'sess-1', launchId: 'launch-1' },
+  })
+  assert.equal(validateCancelInput(null).error, 'invalidBody')
+  assert.equal(validateCancelInput([]).error, 'invalidBody')
+  assert.equal(validateCancelInput({ launchId: 'l1' }).error, 'invalidSession')
+  assert.equal(validateCancelInput({ sessionId: 'bad id', launchId: 'l1' }).error, 'invalidSession')
+  assert.equal(validateCancelInput({ sessionId: 'sess' }).error, 'invalidLaunch')
+  assert.equal(validateCancelInput({ sessionId: 'sess', launchId: 'bad id' }).error, 'invalidLaunch')
+})
+
+test('Launcher.cancel settles a running run immediately, cleans up and releases concurrency', async () => {
+  const controller = new AbortController()
+  let receivedSignal = null
+  let rejectRunner = null
+  const runner = (options) => {
+    receivedSignal = options.signal
+    return new Promise((resolve, reject) => { rejectRunner = reject })
+  }
+  const launcher = new Launcher({
+    monitor: { sessionCwd: () => 'C:\\work' },
+    now: () => 1000,
+    runners: { codex: runner },
+  })
+  const input = {
+    sessionId: 'sess', harness: 'codex', model: 'm', effort: 'high', permission: 'readonly', prompt: 'hang',
+  }
+  const run = launcher.start(input, 'C:\\work', { signal: controller.signal })
+  assert.equal(run.status, 'running')
+  assert.equal(launcher.activeCount(), 1)
+  assert.notEqual(run.timer, null)
+  assert.notEqual(run.unlinkSignal, null)
+
+  const result = launcher.cancel(run.id, 'sess')
+  assert.deepEqual(result, { runId: run.id, status: 'failed', errorCode: 'cancelled' })
+  assert.equal(run.status, 'failed')
+  assert.equal(run.errorCode, 'cancelled')
+  assert.equal(run.error, 'The run was cancelled.')
+  assert.equal(receivedSignal.aborted, true)
+  assert.equal(receivedSignal.reason, 'cancelled')
+  assert.equal(run.timer, null)
+  assert.equal(run.unlinkSignal, null)
+  assert.equal(launcher.activeCount(), 0)
+  const settled = await Promise.race([
+    run.promise,
+    new Promise((resolve, reject) => setTimeout(() => reject(new Error('promise did not settle')), 100)),
+  ])
+  assert.equal(settled, run)
+
+  assert.throws(
+    () => launcher.cancel(run.id, 'sess'),
+    (error) => error instanceof LaunchError && error.status === 409 && error.code === 'notRunning',
+  )
+  controller.abort('external')
+  rejectRunner(new LaunchFailure('protocol', 'late failure'))
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(run.status, 'failed')
+  assert.equal(run.errorCode, 'cancelled')
+  assert.equal(run.error, 'The run was cancelled.')
+  assert.equal(run.errorDetail, '')
+
+  const extra = []
+  for (let index = 0; index < 4; index += 1) {
+    extra.push(launcher.start({ ...input, prompt: 'run ' + index }, 'C:\\work'))
+  }
+  assert.equal(launcher.activeCount(), 4)
+  assert.throws(
+    () => launcher.start({ ...input, prompt: 'overflow' }, 'C:\\work'),
+    (error) => error instanceof LaunchError && error.status === 429 && error.code === 'tooManyRuns',
+  )
+  launcher.stop()
+  assert.equal(launcher.activeCount(), 0)
+  const stopped = await Promise.race([
+    Promise.all(extra.map(item => item.promise)),
+    new Promise((resolve, reject) => setTimeout(() => reject(new Error('stop did not settle runs')), 100)),
+  ])
+  assert.equal(stopped.length, 4)
+  assert.ok(stopped.every(item => item.status === 'failed' && item.errorCode === 'cancelled'))
+})
+
+test('Launcher.cancel rejects unknown ids, other sessions and finished runs', async () => {
+  let resolveRunner = null
+  const launcher = new Launcher({
+    monitor: { sessionCwd: () => 'C:\\work' },
+    now: () => 1000,
+    runners: {
+      codex: () => new Promise((resolve) => { resolveRunner = resolve }),
+    },
+  })
+  const input = {
+    sessionId: 'sess', harness: 'codex', model: 'm', effort: 'high', permission: 'readonly', prompt: 'work',
+  }
+  const run = launcher.start(input, 'C:\\work')
+  assert.throws(
+    () => launcher.cancel('missing', 'sess'),
+    (error) => error instanceof LaunchError && error.status === 404 && error.code === 'notFound',
+  )
+  assert.throws(
+    () => launcher.cancel(run.id, 'other-session'),
+    (error) => error instanceof LaunchError && error.status === 404 && error.code === 'notFound',
+  )
+  assert.equal(run.status, 'running')
+  resolveRunner({ status: 'completed', finalText: 'ok' })
+  const settled = await run.promise
+  assert.equal(settled.status, 'done')
+  assert.equal(run.timer, null)
+  assert.equal(run.unlinkSignal, null)
+  assert.throws(
+    () => launcher.cancel(run.id, 'sess'),
+    (error) => error instanceof LaunchError && error.status === 409 && error.code === 'notRunning',
+  )
+  launcher.stop()
+})
+
+test('mergeLauncherRuns exposes launchId and cancellable only for running launcher runs', () => {
+  const snapshot = {
+    runs: [
+      {
+        key: 'codex:log-running', harness: 'codex', externalId: 'ext-run', status: 'running', title: 'Running task',
+        startedAt: 1000, updatedAt: 1000, matched: false, matchedTool: null, steps: [],
+      },
+      {
+        key: 'codex:log-done', harness: 'codex', externalId: 'ext-done', status: 'done', title: 'Done task',
+        startedAt: 900, updatedAt: 900, matched: false, matchedTool: null, steps: [],
+      },
+      {
+        key: 'antigravity:log-only', harness: 'antigravity', externalId: 'conv-only', status: 'running',
+        title: 'Native subagent task', startedAt: 1000, updatedAt: 1000, matched: false, matchedTool: null, steps: [],
+      },
+    ],
+    session: { id: 'sess', matchedCount: 0 },
+    limits: { lookbackHours: 24, maxRuns: 30 },
+    totalRecent: 3,
+  }
+  const launch = (id, harness, prompt, extra = {}) => ({
+    id, key: 'launch:' + id, sessionId: 'sess', harness, model: 'm', modelFamily: 'm', effort: 'high',
+    prompt, status: 'running', externalId: '', startedAt: 1000, updatedAt: 1000, errorCode: '', error: '', ...extra,
+  })
+  const launches = [
+    launch('l-run', 'codex', 'Running task', { externalId: 'ext-run' }),
+    launch('l-done', 'codex', 'Done task', { externalId: 'ext-done', status: 'done', finalText: 'ok' }),
+    launch('l-synth-run', 'antigravity', 'Synthesized running task', { startedAt: 1100, updatedAt: 1100 }),
+    launch('l-synth-done', 'antigravity', 'Synthesized done task', { status: 'done', finalText: 'done', updatedAt: 750 }),
+  ]
+  const merged = mergeLauncherRuns(snapshot, launches, 'sess', 2000)
+
+  const logRunning = merged.runs.find(run => run.key === 'codex:log-running')
+  assert.equal(logRunning.status, 'running')
+  assert.equal(logRunning.launchId, 'l-run')
+  assert.equal(logRunning.cancellable, true)
+  const logDone = merged.runs.find(run => run.key === 'codex:log-done')
+  assert.equal(logDone.status, 'done')
+  assert.equal(logDone.launchId, undefined)
+  assert.equal(logDone.cancellable, undefined)
+  const synthRunning = merged.runs.find(run => run.key === 'launch:l-synth-run')
+  assert.equal(synthRunning.status, 'running')
+  assert.equal(synthRunning.launchId, 'l-synth-run')
+  assert.equal(synthRunning.cancellable, true)
+  const synthDone = merged.runs.find(run => run.key === 'launch:l-synth-done')
+  assert.equal(synthDone.status, 'done')
+  assert.equal(synthDone.launchId, undefined)
+  assert.equal(synthDone.cancellable, undefined)
+  const logOnly = merged.runs.find(run => run.key === 'antigravity:log-only')
+  assert.equal(logOnly.status, 'running')
+  assert.equal(logOnly.launchId, undefined)
+  assert.equal(logOnly.cancellable, undefined)
 })

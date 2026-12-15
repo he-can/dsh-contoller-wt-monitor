@@ -3,9 +3,10 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { EventEmitter } from 'node:events'
-import { apply, STATE_PATH, OPTIONS_PATH, DEFAULTS_PATH } from '../index.js'
+import { apply, STATE_PATH, OPTIONS_PATH, DEFAULTS_PATH, CANCEL_PATH } from '../index.js'
+import { RUN_TOOL_NAME } from '../lib/ai-tools.js'
 
-function createHost({ withTools = true, config = {} } = {}) {
+function createHost({ withTools = true, config = {}, workingDirectory = null } = {}) {
   const routes = []
   const disposers = []
   const registered = []
@@ -30,6 +31,7 @@ function createHost({ withTools = true, config = {} } = {}) {
     },
   }
   if (withTools) services.tools = tools
+  if (workingDirectory) services.workingDirectory = { get: () => workingDirectory }
   const makeCtx = (available) => ({
     ...available,
     logger: { warn() {} },
@@ -72,14 +74,15 @@ function createHost({ withTools = true, config = {} } = {}) {
   }
 }
 
-test('Host registers state, options and defaults routes plus optional AI tools, without a launch route', () => {
+test('Host registers state, options, defaults and cancel routes plus optional AI tools, without a launch route', () => {
   const host = createHost()
   try {
-    assert.deepEqual(host.routes.map(route => route.path), [STATE_PATH, OPTIONS_PATH, DEFAULTS_PATH])
+    assert.deepEqual(host.routes.map(route => route.path), [STATE_PATH, OPTIONS_PATH, DEFAULTS_PATH, CANCEL_PATH])
     assert.equal(host.routes.some(route => route.path.includes('launch')), false)
     assert.ok(host.routes.every(route => route.auth === 'required' && route.kind === 'exact'))
     assert.equal(host.routes.find(route => route.path === OPTIONS_PATH).handler.length, 3)
     assert.equal(host.routes.find(route => route.path === DEFAULTS_PATH).handler.length, 3)
+    assert.equal(host.routes.find(route => route.path === CANCEL_PATH).handler.length, 3)
     assert.deepEqual(host.registered.map(definition => definition.name), ['list_external_agent_models', 'run_external_agent'])
   } finally {
     host.dispose()
@@ -91,7 +94,7 @@ test('Host registers state, options and defaults routes plus optional AI tools, 
 test('Host keeps monitoring and settings routes when the optional tools service is absent', () => {
   const host = createHost({ withTools: false })
   try {
-    assert.deepEqual(host.routes.map(route => route.path), [STATE_PATH, OPTIONS_PATH, DEFAULTS_PATH])
+    assert.deepEqual(host.routes.map(route => route.path), [STATE_PATH, OPTIONS_PATH, DEFAULTS_PATH, CANCEL_PATH])
     assert.equal(host.registered.length, 0)
   } finally {
     host.dispose()
@@ -108,7 +111,7 @@ function callRoute(route, { method, url, body, peer = { principal: { kind: 'owne
       headers: {},
       setHeader(key, value) { res.headers[key] = value },
       end(payload) {
-        resolve({ status: res.statusCode, body: payload ? JSON.parse(payload) : null })
+        resolve({ status: res.statusCode, body: payload ? JSON.parse(payload) : null, headers: res.headers })
       },
     }
     route.handler(req, res, peer)
@@ -263,5 +266,112 @@ test('Options permissions fall back to config defaultPermission and saved values
     else process.env.DSH_HOME = previousHome
     host?.dispose()
     fs.rmSync(temp, { recursive: true, force: true })
+  }
+})
+
+test('Cancel route enforces owner, method, body format and missing-run responses', async () => {
+  const host = createHost({ withTools: false })
+  try {
+    const route = host.routes.find(item => item.path === CANCEL_PATH)
+    const owner = { principal: { kind: 'owner' } }
+    const forbidden = await callRoute(route, { method: 'GET', url: CANCEL_PATH, peer: { principal: { kind: 'guest' } } })
+    assert.equal(forbidden.status, 403)
+    assert.equal(forbidden.body.error, 'forbidden')
+
+    const wrongMethod = await callRoute(route, { method: 'GET', url: CANCEL_PATH, peer: owner })
+    assert.equal(wrongMethod.status, 405)
+    assert.equal(wrongMethod.headers.allow, 'POST')
+
+    const emptyBody = await callRoute(route, { method: 'POST', url: CANCEL_PATH, peer: owner })
+    assert.equal(emptyBody.status, 400)
+    assert.equal(emptyBody.body.error, 'invalidBody')
+
+    const invalidBody = await callRoute(route, { method: 'POST', url: CANCEL_PATH, body: [], peer: owner })
+    assert.equal(invalidBody.status, 400)
+    assert.equal(invalidBody.body.error, 'invalidBody')
+
+    const invalidSession = await callRoute(route, {
+      method: 'POST', url: CANCEL_PATH, body: { sessionId: 'bad id', launchId: 'l1' }, peer: owner,
+    })
+    assert.equal(invalidSession.status, 400)
+    assert.equal(invalidSession.body.error, 'invalidSession')
+
+    const invalidLaunch = await callRoute(route, {
+      method: 'POST', url: CANCEL_PATH, body: { sessionId: 'sess', launchId: '' }, peer: owner,
+    })
+    assert.equal(invalidLaunch.status, 400)
+    assert.equal(invalidLaunch.body.error, 'invalidLaunch')
+
+    const missing = await callRoute(route, {
+      method: 'POST', url: CANCEL_PATH, body: { sessionId: 'sess', launchId: 'unknown-launch' }, peer: owner,
+    })
+    assert.equal(missing.status, 404)
+    assert.equal(missing.body.error, 'notFound')
+  } finally {
+    host.dispose()
+  }
+})
+
+test('Cancel route stops a running launcher run, releases listeners and reports notRunning afterwards', async () => {
+  const temp = fs.mkdtempSync(path.join(import.meta.dirname, '.tmp-cancel-'))
+  const previousHome = process.env.DSH_HOME
+  let host
+  try {
+    process.env.DSH_HOME = temp
+    const fakeAcp = path.join(import.meta.dirname, '..', 'test-fixtures', 'fake-hanging-acp.mjs')
+    host = createHost({
+      config: { agyCommand: fakeAcp, codexCommand: '__missing_codex_for_test__', probeTimeoutMs: 5000 },
+      workingDirectory: temp,
+    })
+    process.env.DSH_HOME = previousHome
+    const stateRoute = host.routes.find(route => route.path === STATE_PATH)
+    const cancelRoute = host.routes.find(route => route.path === CANCEL_PATH)
+    const runTool = host.registered.find(definition => definition.name === RUN_TOOL_NAME)
+    const exec = { agent: { session: { id: 'cancel-session' } }, signal: new AbortController().signal }
+    const runPromise = runTool.execute({ agent: 'antigravity', prompt: 'Hang until cancelled' }, exec)
+    runPromise.catch(() => {})
+    let running = null
+    for (let attempt = 0; attempt < 200 && !running; attempt += 1) {
+      await new Promise(resolve => setTimeout(resolve, 25))
+      const state = await callRoute(stateRoute, { method: 'GET', url: STATE_PATH + '?sessionId=cancel-session' })
+      running = state.body.runs.find(run => run.status === 'running')
+    }
+    assert.ok(running, 'running run appears in session state')
+    assert.equal(running.cancellable, true)
+    assert.ok(running.launchId)
+
+    const cancelled = await callRoute(cancelRoute, {
+      method: 'POST', url: CANCEL_PATH, body: { sessionId: 'cancel-session', launchId: running.launchId },
+    })
+    assert.equal(cancelled.status, 200)
+    assert.deepEqual(cancelled.body, { ok: true })
+
+    const again = await callRoute(cancelRoute, {
+      method: 'POST', url: CANCEL_PATH, body: { sessionId: 'cancel-session', launchId: running.launchId },
+    })
+    assert.equal(again.status, 409)
+    assert.equal(again.body.error, 'notRunning')
+
+    const snapshot = await callRoute(stateRoute, { method: 'GET', url: STATE_PATH + '?sessionId=cancel-session' })
+    const ended = snapshot.body.runs.find(run => run.key === running.key)
+    assert.equal(ended.status, 'failed')
+    assert.equal(ended.errorCode, 'cancelled')
+    assert.equal(ended.cancellable, undefined)
+    assert.equal(ended.launchId, undefined)
+
+    await assert.rejects(runPromise, /cancelled/)
+  } finally {
+    if (previousHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previousHome
+    host?.dispose()
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      try {
+        fs.rmSync(temp, { recursive: true, force: true })
+        break
+      } catch (error) {
+        if (attempt === 49) throw error
+        await new Promise(resolve => setTimeout(resolve, 100))
+      }
+    }
   }
 })
