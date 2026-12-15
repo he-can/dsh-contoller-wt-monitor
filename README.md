@@ -1,6 +1,6 @@
 # Antigravity 与 Codex 监控插件
 
-一个 DSH bundle。它在会话面板中新增 **外部运行** 分区：监控本机的 Antigravity 与 Codex 运行记录，并让用户设置这两个外部 agent 的默认模型与默认思考强度，供 AI 调用外部 agent 时使用。同一个面板也可以在右侧边栏以 **外部运行** 标签页打开。
+一个 DSH bundle。它在会话面板中新增 **外部运行** 分区：监控**当前会话发起**的 Antigravity 与 Codex 运行记录，并让用户设置这两个外部 agent 的默认模型与默认思考强度，供 AI 调用外部 agent 时使用。同一个面板也可以在右侧边栏以 **外部运行** 标签页打开。
 
 当前版本**不再提供用户手动填写任务的启动表单**，Host 也不再注册面向客户端的 `POST /antigravity-monitor/launch` 路由。派发外部 agent 任务只通过下面两个模型可见的工具完成。
 
@@ -14,7 +14,12 @@
 
 运行中的卡片默认展开；已完成（done）和失败（failed）的卡片默认收起。点卡片头可以手动展开或收起，运行中的卡片结束时会自动收起（手动切换过的状态会保留）。
 
-由当前 DSH 会话调用 `run_external_agent`（以及原有的 `subagent_antigravity` / `subagent_codex`）发起的运行会标记为 **本会话**。匹配方式是把 DSH 会话日志中记录的调用参数里的 prompt 与外部日志里的第一条用户 prompt 做比较；`run_external_agent` 按参数 `agent` 映射到 Antigravity 或 Codex。
+面板和侧边栏标签页**只显示当前会话发起的外部运行**，不显示其它会话的运行。归属来自两条路径：
+
+- AI 调用 `run_external_agent`：Launcher 在内存记录里保存调用方会话 id（`sessionId`），并优先按外部会话 id（其次按 prompt）与外部日志里的 run 去重合并，把该 run 绑定到发起会话；日志文件缺失或尚未落盘时显示内存里的运行记录。
+- DSH 自带的 `subagent_antigravity` / `subagent_codex`：读取当前 DSH 会话日志中的工具调用参数，把 prompt 与外部日志里的第一条用户 prompt 做比较；`run_external_agent` 也按参数 `agent` 映射到 Antigravity 或 Codex。
+
+其它会话的运行、匹配不上的运行，以及没有有效 `sessionId` 的请求都不显示（`runs` 为空，不回退成全局列表）。
 
 ## 侧边栏标签页
 
@@ -65,7 +70,7 @@
 
 - `~/.gemini/antigravity-cli/brain/<conversation-id>/.system_generated/logs/transcript.jsonl`
 - `~/.codex/sessions/**/*.jsonl`
-- `~/.dsh/sessions/**/session.v4.jsonl.zstd`（读取派发 prompt 以匹配当前会话，以及当前会话的 cwd）
+- `~/.dsh/sessions/**/session.v4.jsonl.zstd`（读取派发 prompt 以匹配当前会话、按工具调用归属外部运行，以及当前会话的 cwd）
 
 监控部分按字节偏移增量读取这些文件，解析出的状态只保存在内存中，不会向这些目录写入任何内容。
 
@@ -75,7 +80,7 @@
 
 | 路由 | 方法 | 用途 |
 | --- | --- | --- |
-| `/antigravity-monitor/state?sessionId=...` | GET | 运行快照（原有字段不变，包含 `modelFamily`、`effort`、`errorCode`、`launched`、`permission` 等字段） |
+| `/antigravity-monitor/state?sessionId=...` | GET | 当前会话的运行快照：先用完整全局快照与 launcher 记录合并去重（按外部 id / prompt，保留日志 run 的步骤与 token），再只保留绑定到该 `sessionId` 的运行；`sessionId` 缺省或非法时 `runs` 为空。字段包含 `matched`、`matchedTool`、`modelFamily`、`effort`、`errorCode`、`launched`、`permission` 等；`matchedCount` 与 `totalRecent` 均为当前会话绑定的运行数，`promptCount` 为会话日志里的调用次数 |
 | `/antigravity-monitor/options?sessionId=...` | GET | 两种 harness 的可选模型与思考强度（探测结果缓存），并附带解析后的 `defaults`（每个 harness 的 `{ model, effort, source }`） |
 | `/antigravity-monitor/defaults?sessionId=...` | POST | body `{ harnesses: { antigravity?: { model, effort }, codex?: { model, effort } } }`，合并保存默认值并返回 `{ ok: true, defaults, saved }`；校验失败返回 400 和 `{ error, message, harness }` |
 
@@ -89,7 +94,7 @@
   config:
     pollIntervalMs: 1000      # Host 轮询间隔，250–60000
     lookbackHours: 24         # 只列出该时间窗内更新过的运行
-    maxRuns: 30               # 返回给面板的运行条数
+    maxRuns: 30               # 返回给面板的当前会话运行条数
     staleAfterMs: 300000      # 无终止信号且长时间无更新 => 视为 done
     agyCommand: agy           # Antigravity CLI 可执行文件（作为 acp 子进程启动）
     codexCommand: codex       # Codex CLI 可执行文件（作为 app-server --stdio 启动）
@@ -101,9 +106,9 @@
 ## 限制
 
 - Antigravity 与 Codex 的日志格式、ACP 与 app-server 内部协议都属于内部实现，不是稳定 API；格式或字段一变，解析、最终回答文本提取和派单可能失效，直到本插件更新。
-- 会话归属依赖 prompt 文本的启发式匹配。prompt 被改写或包装到无法识别的运行，会在全局近期列表中不带标记显示。
+- 会话归属依赖 launcher 记录的调用方会话 id 和 prompt 文本的启发式匹配。既没有 launcher 记录、prompt 又被改写或包装到无法识别的运行不会出现在任何会话的列表里（即使仍在 lookbackHours 窗口内）。会话日志缺失时无法按 prompt 匹配，只显示有 launcher 记录绑定的运行。
 - 状态是推断出来的：Antigravity 依据显式错误，或最后一个不带工具调用的 assistant 步骤；Codex 依据 `task_complete` / 错误事件；否则运行会一直保持 running，直到 `staleAfterMs` 内都没有变化。AI 工具启动的 run 在内存中以启动流程的最终结果为准。
 - 默认模型设置是全局的（不按会话区分）。选项探测会创建一个临时 Antigravity 会话后关闭；Codex 探测只启动一次 app-server 并列出模型。
 - 选项探测失败时界面显示内置回退列表，保存不做模型列表校验，AI 工具也只校验格式；如果保存/指定的模型实际不可用，会在启动或运行时报错。
 - 只读权限下 Antigravity 对 `session/request_permission` 一律返回 `cancelled`；Codex 使用 `sandbox: "read-only"` + `approvalPolicy: "never"`。配置为 `allow` 时 Antigravity 选择第一个 `allow_once` / `allow_always`，Codex 使用 `workspace-write` + `on-request` 并自动应答审批请求；不会使用 `danger-full-access`。Codex 的最终 sandbox 仍受其自身平台与配置策略影响。
-- 该分区列出全局的近期运行，不会只过滤当前会话，也不读取 git diff。
+- 该分区和侧边栏标签页只列出当前会话发起的外部运行，不显示其它会话的近期运行，也不读取 git diff。

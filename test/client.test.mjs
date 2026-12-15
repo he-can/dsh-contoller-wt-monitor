@@ -208,3 +208,17 @@ test('client unload removes sidebar registrations and disables the section opene
   face.openInSidebar()
   assert.deepEqual(harness.openTabs, [])
 })
+
+test('client copy and header describe session-scoped runs without a session badge', () => {
+  assert.equal(source.includes('显示最近运行'), false)
+  assert.equal(source.includes('showing recent runs'), false)
+  assert.equal(source.includes('最近 {hours} 小时内没有运行记录'), false)
+  assert.equal(source.includes('No runs in the last {hours} hours'), false)
+  assert.equal(source.includes("'matched': '本会话'"), false)
+  assert.equal(source.includes("'matched': 'This session'"), false)
+  assert.equal(source.includes('agm-match'), false)
+  assert.equal(source.includes('本会话还没有外部 agent 运行'), true)
+  assert.equal(source.includes('No external agent runs in this session yet'), true)
+  assert.equal(source.includes('无法确认外部 agent 运行的归属'), true)
+  assert.equal(source.includes('run attribution'), false)
+})

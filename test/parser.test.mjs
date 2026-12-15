@@ -7,7 +7,7 @@ import {
   AntigravityParser, CodexParser, LineFramer,
   extractAntigravityPrompt, summarizeArgs,
 } from '../lib/parser.js'
-import { Monitor, extractSessionPrompts, promptsMatch } from '../lib/monitor.js'
+import { Monitor, extractSessionPrompts, promptsMatch, scopeSnapshotToSession } from '../lib/monitor.js'
 
 const fixtures = path.join(import.meta.dirname, 'fixtures')
 const lines = name => fs.readFileSync(path.join(fixtures, name), 'utf8').split('\n').filter(Boolean)
@@ -251,6 +251,10 @@ test('Monitor returns a global list when the session log is missing', () => {
     assert.equal(snapshot.runs.length, 1)
     assert.equal(snapshot.runs[0].matched, false)
     assert.equal(snapshot.runs[0].harness, 'codex')
+    const scoped = scopeSnapshotToSession(snapshot, 'missing-session')
+    assert.deepEqual(scoped.runs, [])
+    assert.equal(scoped.session.matchedCount, 0)
+    assert.equal(scoped.totalRecent, 0)
   } finally {
     fs.rmSync(temp, { recursive: true, force: true })
   }

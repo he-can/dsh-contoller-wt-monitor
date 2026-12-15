@@ -9,21 +9,21 @@ window.__ModuleLoader__.load({
     const zh = {
       'section.title': '外部运行',
       'tab.title': '外部运行',
-      'tab.description': '在右侧边栏标签页中监控本机的 Antigravity 与 Codex 运行',
+      'tab.description': '在右侧边栏标签页中监控本会话的 Antigravity 与 Codex 运行',
       'sidebar.open': '在侧边栏打开',
       'sidebar.openHint': '在右侧边栏以标签页打开「外部运行」',
       'meta.updated': '更新于 {time}',
-      'meta.count': '{count} 个运行',
+      'meta.count': '本会话 {count} 个运行',
       'meta.polling': '轮询 #{count}',
-      'meta.sessionMissing': '未找到本会话日志，显示最近运行',
-      'meta.noDispatch': '本会话还没有外部 agent 调用',
-      'meta.sessionMatched': '本会话匹配到 {matched} 个',
-      'empty.title': '最近 {hours} 小时内没有运行记录',
-      'empty.hint': 'AI 调用 run_external_agent（或 subagent_antigravity / subagent_codex）后会出现在这里。',
+      'meta.sessionMissing': '未找到本会话日志，无法确认外部 agent 运行的归属',
+      'meta.noDispatch': '本会话还没有发起外部 agent 调用',
+      'meta.sessionMatched': '本会话 {prompts} 次外部 agent 调用，匹配到 {matched} 个运行',
+      'meta.sessionBound': '本会话已绑定 {matched} 个运行',
+      'empty.title': '本会话还没有外部 agent 运行',
+      'empty.hint': 'AI 在本会话调用 run_external_agent（或 subagent_antigravity / subagent_codex）后会出现在这里。',
       'status.running': '运行中',
       'status.done': '已完成',
       'status.failed': '失败',
-      'matched': '本会话',
       'lastStep': '最后一步',
       'tokens.input': '输入 {n}',
       'tokens.cache': '缓存 {n}',
@@ -82,21 +82,21 @@ window.__ModuleLoader__.load({
     const en = {
       'section.title': 'External runs',
       'tab.title': 'External runs',
-      'tab.description': 'Monitor local Antigravity and Codex runs in a right sidebar tab',
+      'tab.description': 'Monitor this session\'s Antigravity and Codex runs in a right sidebar tab',
       'sidebar.open': 'Open in sidebar',
       'sidebar.openHint': 'Open External runs as a right sidebar tab',
       'meta.updated': 'Updated {time}',
-      'meta.count': '{count} runs',
+      'meta.count': '{count} runs in this session',
       'meta.polling': 'Poll #{count}',
-      'meta.sessionMissing': 'Session log not found; showing recent runs',
-      'meta.noDispatch': 'No external agent calls in this session yet',
-      'meta.sessionMatched': '{matched} matched to this session',
-      'empty.title': 'No runs in the last {hours} hours',
-      'empty.hint': 'Runs appear here after the AI calls run_external_agent (or subagent_antigravity / subagent_codex).',
+      'meta.sessionMissing': 'Session log not found; external agent runs cannot be attributed to this session',
+      'meta.noDispatch': 'No external agent calls from this session yet',
+      'meta.sessionMatched': '{prompts} external agent calls in this session, {matched} runs matched',
+      'meta.sessionBound': '{matched} runs bound to this session',
+      'empty.title': 'No external agent runs in this session yet',
+      'empty.hint': 'Runs appear here after the AI calls run_external_agent (or subagent_antigravity / subagent_codex) in this session.',
       'status.running': 'Running',
       'status.done': 'Done',
       'status.failed': 'Failed',
-      'matched': 'This session',
       'lastStep': 'Last step',
       'tokens.input': 'in {n}',
       'tokens.cache': 'cache {n}',
@@ -171,7 +171,6 @@ window.__ModuleLoader__.load({
 .agm-status[data-status='running'] { color: var(--dsw-alias-state-business-primary); }
 .agm-status[data-status='done'] { color: var(--dsw-alias-state-success-primary); }
 .agm-status[data-status='failed'] { color: var(--dsw-alias-state-error-primary); }
-.agm-match { padding: 0 6px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 999px; color: var(--dsw-alias-brand-primary); font-size: 10px; }
 .agm-model { color: var(--dsw-alias-label-secondary); font-size: 11px; overflow-wrap: anywhere; }
 .agm-head-summary { color: var(--dsw-alias-label-tertiary); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .agm-body { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
@@ -363,7 +362,6 @@ window.__ModuleLoader__.load({
           h('span', { className: 'agm-head-top', key: 'top' }, [
             h('span', { className: 'agm-harness' }, harnessName(run.harness)),
             h('span', { className: 'agm-id' }, run.shortId),
-            run.matched ? h('span', { className: 'agm-match' }, t('matched')) : null,
             h('span', { className: 'agm-status', 'data-status': status }, t('status.' + status)),
             h('span', { className: 'agm-caret', 'aria-hidden': 'true' }, open ? '▾' : '▸'),
           ]),
@@ -601,14 +599,19 @@ window.__ModuleLoader__.load({
           snapshot.poll ? ' · ' + t('meta.polling', { count: snapshot.poll.pollCount }) : '',
         ].join('')))
       }
+      const runs = snapshot && Array.isArray(snapshot.runs) ? snapshot.runs : []
       const session = snapshot && snapshot.session ? snapshot.session : null
       let sessionNote = null
       if (session && session.id) {
         if (!session.logFound) sessionNote = t('meta.sessionMissing')
-        else if (!session.promptCount) sessionNote = t('meta.noDispatch')
-        else sessionNote = t('meta.sessionMatched', { matched: session.matchedCount })
+        else if (!session.promptCount && !runs.length) sessionNote = t('meta.noDispatch')
+        else if (session.promptCount) {
+          sessionNote = t('meta.sessionMatched', {
+            prompts: session.promptCount,
+            matched: session.matchedCount ?? runs.length,
+          })
+        } else sessionNote = t('meta.sessionBound', { matched: session.matchedCount ?? runs.length })
       }
-      const runs = snapshot && Array.isArray(snapshot.runs) ? snapshot.runs : []
       const canOpenSidebar = typeof canOpenInSidebar === 'function' ? canOpenInSidebar() : Boolean(openInSidebar)
       return h('div', { className: 'agm-section', 'data-agm-section': '', 'data-agm-surface': surface || 'panel' }, [
         h('style', { key: 'style' }, CSS),
@@ -627,7 +630,7 @@ window.__ModuleLoader__.load({
         failure ? h('div', { className: 'agm-error', key: 'failure' }, t('error.title', { message: failure })) : null,
         !snapshot && !failure ? h('div', { className: 'agm-note', key: 'loading' }, t('refresh.loading')) : null,
         snapshot && runs.length === 0 ? h('div', { className: 'agm-empty', key: 'empty' }, [
-          h('div', { className: 'agm-empty-title', key: 'title' }, t('empty.title', { hours: snapshot.limits ? snapshot.limits.lookbackHours : '' })),
+          h('div', { className: 'agm-empty-title', key: 'title' }, t('empty.title')),
           h('div', { className: 'agm-note', key: 'hint' }, t('empty.hint')),
         ]) : null,
         runs.length ? h('ul', { key: 'runs', style: { listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: '8px' } },

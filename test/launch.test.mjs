@@ -6,7 +6,7 @@ import zlib from 'node:zlib'
 import {
   AntigravityParser, CodexParser, parseAntigravityModel,
 } from '../lib/parser.js'
-import { Monitor } from '../lib/monitor.js'
+import { Monitor, scopeSnapshotToSession } from '../lib/monitor.js'
 import { extractAcpOptions } from '../lib/acp.js'
 import { extractCodexModels } from '../lib/codex.js'
 import {
@@ -170,6 +170,149 @@ test('mergeLauncherRuns falls back to prompt matching when ids are not yet known
   const merged = mergeLauncherRuns(snapshot, launches, 'sess', 2000)
   assert.equal(merged.runs.length, 1)
   assert.equal(merged.runs[0].matched, true)
+})
+
+test('scopeSnapshotToSession keeps only the requested session after the full launcher merge', () => {
+  const snapshot = {
+    runs: [
+      {
+        key: 'antigravity:matched', harness: 'antigravity', externalId: 'conv-match', status: 'done',
+        title: 'Current task', updatedAt: 3000, matched: true, matchedTool: 'antigravity',
+        steps: [{ kind: 'assistant', text: 'done' }], tokens: { input: 1, cacheRead: 0, output: 2, total: 3 },
+      },
+      {
+        key: 'codex:unmatched', harness: 'codex', externalId: 'thread-other', status: 'done',
+        title: 'Other task', updatedAt: 2000, matched: false, matchedTool: null,
+        steps: [], tokens: { input: 0, cacheRead: 0, output: 0, total: 0 },
+      },
+      {
+        key: 'codex:bound-log', harness: 'codex', externalId: 'thread-current', status: 'running',
+        title: 'Bound task', updatedAt: 1500, matched: false, matchedTool: null,
+        steps: [{ kind: 'assistant', text: 'step' }], tokens: { input: 10, cacheRead: 0, output: 5, total: 15 },
+      },
+    ],
+    session: { id: 'sess', logFound: true, promptCount: 1, matchedCount: 1 },
+    limits: { maxRuns: 30, lookbackHours: 24 },
+    totalRecent: 3,
+  }
+  const launch = (id, sessionId, harness, prompt, extra = {}) => ({
+    id, key: 'launch:' + id, sessionId, harness, model: 'model-' + id, modelFamily: 'family-' + id,
+    effort: 'high', prompt, status: 'done', externalId: '', startedAt: 1000, updatedAt: 1000,
+    errorCode: '', error: '', ...extra,
+  })
+  const launches = [
+    launch('l1', 'sess', 'codex', 'Bound task', { externalId: 'thread-current', updatedAt: 1600 }),
+    launch('l2', 'other', 'antigravity', 'Other task', { externalId: 'conv-other', status: 'failed', errorCode: 'timeout', error: 'The run timed out.', updatedAt: 1700 }),
+    launch('l3', 'sess', 'antigravity', 'Fresh current task', { updatedAt: 1800 }),
+    launch('l4', 'other', 'antigravity', 'Fresh other task', { status: 'running', updatedAt: 1900 }),
+    launch('l5', 'other', 'codex', 'Other task', { externalId: 'thread-other', updatedAt: 1750 }),
+  ]
+  const merged = mergeLauncherRuns(snapshot, launches, 'sess', 5000)
+  assert.ok(merged.runs.some(run => run.key === 'codex:unmatched'))
+  assert.ok(merged.runs.some(run => run.key === 'launch:l4'))
+  const scoped = scopeSnapshotToSession(merged, 'sess')
+  assert.deepEqual(scoped.runs.map(run => run.key), ['antigravity:matched', 'launch:l3', 'codex:bound-log'])
+  assert.ok(scoped.runs.every(run => run.matched === true))
+  const bound = scoped.runs.find(run => run.key === 'codex:bound-log')
+  assert.equal(bound.launched, true)
+  assert.equal(bound.status, 'done')
+  assert.equal(bound.model, 'model-l1')
+  assert.equal(bound.effort, 'high')
+  assert.deepEqual(bound.steps, [{ kind: 'assistant', text: 'step' }])
+  assert.equal(bound.tokens.total, 15)
+  assert.equal(scoped.runs.some(run => run.key === 'launch:l1'), false)
+  assert.equal(scoped.runs.some(run => run.key === 'launch:l2' || run.key === 'launch:l4'), false)
+  assert.equal(scoped.session.promptCount, 1)
+  assert.equal(scoped.session.matchedCount, 3)
+  assert.equal(scoped.totalRecent, 3)
+})
+
+test('scopeSnapshotToSession returns no runs without a valid session id', () => {
+  const snapshot = {
+    runs: [
+      { key: 'a', matched: true, updatedAt: 1 },
+      { key: 'b', matched: false, updatedAt: 2 },
+    ],
+    session: { id: 'sess', logFound: true, promptCount: 1, matchedCount: 1 },
+    limits: { maxRuns: 30, lookbackHours: 24 },
+    totalRecent: 2,
+  }
+  for (const bad of [undefined, null, '', 'bad id', 'x'.repeat(129)]) {
+    const scoped = scopeSnapshotToSession(snapshot, bad)
+    assert.deepEqual(scoped.runs, [])
+    assert.equal(scoped.session.matchedCount, 0)
+    assert.equal(scoped.totalRecent, 0)
+  }
+})
+
+test('Launcher.merge hides other-session runs and returns empty without sessionId', () => {
+  const launcher = new Launcher({
+    monitor: { sessionCwd: () => 'C:\\work' },
+    now: () => 1000,
+    runners: { antigravity: () => new Promise(() => {}), codex: () => new Promise(() => {}) },
+  })
+  const record = (id, sessionId, harness) => ({
+    id, key: 'launch:' + id, sessionId, harness, model: 'model', modelFamily: 'family', effort: 'high',
+    prompt: 'task ' + id, status: 'done', externalId: '', startedAt: 900, updatedAt: 1000,
+    errorCode: '', error: '',
+  })
+  launcher.runs.set('a', record('a', 'sess-a', 'antigravity'))
+  launcher.runs.set('b', record('b', 'sess-b', 'codex'))
+  const base = {
+    runs: [],
+    session: { id: 'sess-a', logFound: false, promptCount: 0, matchedCount: 0 },
+    limits: { maxRuns: 30, lookbackHours: 24 },
+    totalRecent: 0,
+    generatedAt: 1000,
+  }
+  const mine = launcher.merge(base, 'sess-a')
+  assert.deepEqual(mine.runs.map(run => run.key), ['launch:a'])
+  assert.equal(mine.session.matchedCount, 1)
+  assert.equal(mine.totalRecent, 1)
+  assert.equal(launcher.merge(base, 'sess-b').runs.every(run => run.key === 'launch:b'), true)
+  for (const missing of [undefined, '', 'bad id']) {
+    const none = launcher.merge(base, missing)
+    assert.deepEqual(none.runs, [])
+    assert.equal(none.session.matchedCount, 0)
+    assert.equal(none.totalRecent, 0)
+  }
+  launcher.stop()
+})
+
+test('Launcher.merge does not leak session attribution between sequential calls', () => {
+  const launcher = new Launcher({
+    monitor: { sessionCwd: () => 'C:\\work' },
+    now: () => 1000,
+    runners: { antigravity: () => new Promise(() => {}), codex: () => new Promise(() => {}) },
+  })
+  launcher.runs.set('a', {
+    id: 'a', key: 'launch:a', sessionId: 'sess-a', harness: 'codex', model: 'model', modelFamily: 'family',
+    effort: 'high', prompt: 'Only reply OK', status: 'done', externalId: 'ext-1', startedAt: 900,
+    updatedAt: 1000, errorCode: '', error: '',
+  })
+  const snapshot = {
+    runs: [{
+      key: 'codex:roll-1', harness: 'codex', externalId: 'ext-1', status: 'running', model: '', modelFamily: '',
+      effort: '', title: 'Only reply OK', startedAt: 900, updatedAt: 1000, matched: false, matchedTool: null,
+      steps: [{ kind: 'assistant', text: 'kept' }], tokens: { input: 1, cacheRead: 0, output: 1, total: 2 },
+    }],
+    session: { id: 'sess-a', logFound: true, promptCount: 0, matchedCount: 0 },
+    limits: { maxRuns: 30, lookbackHours: 24 },
+    totalRecent: 1,
+    generatedAt: 1000,
+  }
+  const mine = launcher.merge(snapshot, 'sess-a')
+  assert.deepEqual(mine.runs.map(run => run.key), ['codex:roll-1'])
+  assert.equal(mine.runs[0].matched, true)
+  assert.equal(mine.runs[0].launched, true)
+  assert.equal(mine.runs[0].tokens.total, 2)
+  assert.equal(snapshot.runs[0].matched, false)
+  assert.equal(snapshot.runs[0].launched, undefined)
+  const other = launcher.merge(snapshot, 'sess-b')
+  assert.deepEqual(other.runs, [])
+  assert.equal(other.session.matchedCount, 0)
+  assert.equal(other.totalRecent, 0)
+  launcher.stop()
 })
 
 test('Launcher records runs, uses the session cwd, and merges them into snapshots', async () => {
