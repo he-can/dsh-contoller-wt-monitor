@@ -150,6 +150,11 @@ function isOwner(peer) {
   return peer?.principal?.kind === 'owner'
 }
 
+function effectiveAutoCompactThreshold(saved, config) {
+  const value = saved?.autoCompactThresholdTokens
+  return typeof value === 'number' && Number.isFinite(value) ? value : config.autoCompactThresholdTokens
+}
+
 function methodNotAllowed(res, allow) {
   res.statusCode = 405
   res.setHeader('allow', allow)
@@ -228,10 +233,14 @@ export function apply(ctx, config = {}) {
     const sessionId = url.searchParams.get('sessionId') ?? ''
     const cwd = sessionId ? monitor.sessionCwd(sessionId) : null
     launcher.getOptions({ cwd: cwd || undefined })
-      .then((options) => sendJson(res, 200, {
-        ...options,
-        defaults: resolveDefaults(options, defaultsStore.read()),
-      }))
+      .then((options) => {
+        const saved = defaultsStore.read()
+        sendJson(res, 200, {
+          ...options,
+          defaults: resolveDefaults(options, saved),
+          autoCompactThresholdTokens: effectiveAutoCompactThreshold(saved, normalizedConfig),
+        })
+      })
       .catch((error) => {
         launcher.diag('options route: ' + String(error?.message ?? error).slice(0, 200))
         sendJson(res, 500, { error: 'optionsUnavailable' })
@@ -271,7 +280,11 @@ export function apply(ctx, config = {}) {
             })
             return
           }
-          const saved = mergeDefaults(defaultsStore.read(), parsed.value.harnesses)
+          const saved = mergeDefaults(
+            defaultsStore.read(),
+            parsed.value.harnesses,
+            parsed.value.autoCompactThresholdTokens,
+          )
           try {
             defaultsStore.write(saved)
           } catch (error) {
@@ -283,6 +296,7 @@ export function apply(ctx, config = {}) {
             ok: true,
             defaults: resolveDefaults(options, saved),
             saved: saved.harnesses,
+            autoCompactThresholdTokens: effectiveAutoCompactThreshold(saved, normalizedConfig),
           })
         })
         .catch((error) => {

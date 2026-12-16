@@ -411,6 +411,7 @@ function defaultsFormHarness(fetchImpl) {
 test('DefaultsForm loads, validates and saves subagent settings and permissions', async () => {
   const optionsPayload = {
     defaultPermission: 'readonly',
+    autoCompactThresholdTokens: 320000,
     harnesses: {
       antigravity: {
         source: 'live', defaultModel: 'gemini-4-hydrogen', defaultEffort: 'low',
@@ -432,7 +433,7 @@ test('DefaultsForm loads, validates and saves subagent settings and permissions'
     if (url.startsWith('/antigravity-monitor/options')) {
       return { ok: true, status: 200, json: async () => optionsPayload }
     }
-    return { ok: true, status: 200, json: async () => ({ ok: true, defaults: optionsPayload.defaults }) }
+    return { ok: true, status: 200, json: async () => ({ ok: true, defaults: optionsPayload.defaults, autoCompactThresholdTokens: optionsPayload.autoCompactThresholdTokens }) }
   }
   const harness = defaultsFormHarness(fetchImpl)
   const flush = async () => { await new Promise(resolve => setTimeout(resolve, 0)); await new Promise(resolve => setTimeout(resolve, 0)) }
@@ -516,6 +517,7 @@ test('DefaultsForm loads, validates and saves subagent settings and permissions'
   assert.deepEqual(body.harnesses.codex, {
     model: 'deepseek-v4.1-flash', effort: 'high', permission: 'allow', allowSubagents: true, maxDepth: 2, maxConcurrent: 5,
   })
+  assert.equal(body.autoCompactThresholdTokens, 320000)
   tree = harness.render()
   assert.ok(harness.byClass(tree, 'agm-note').some(node => node.children.includes('defaults.saved')))
 })
@@ -767,5 +769,58 @@ test('MonitorSection passes the current session id to RunCard and client posts t
   for (const key of ['run.stop', 'run.stopping', 'run.stopRequested', 'cancel.error.notRunning', 'cancel.error.network']) {
     assert.equal(zh.includes("'" + key + "'"), true, key + ' zh')
     assert.equal(en.includes("'" + key + "'"), true, key + ' en')
+  }
+})
+
+test('DefaultsForm renders and saves the auto-compaction threshold and rejects invalid input', async () => {
+  const flush = async () => { await new Promise(resolve => setTimeout(resolve, 0)); await new Promise(resolve => setTimeout(resolve, 0)) }
+  const payload = {
+    defaultPermission: 'readonly',
+    autoCompactThresholdTokens: 250000,
+    harnesses: {
+      antigravity: { source: 'live', defaultModel: 'm1', defaultEffort: 'low', models: [{ id: 'm1', name: 'M1', efforts: [{ id: 'low' }], defaultEffort: 'low' }] },
+      codex: { source: 'live', defaultModel: 'n1', defaultEffort: 'low', models: [{ id: 'n1', name: 'N1', efforts: [{ id: 'low' }], defaultEffort: 'low' }] },
+    },
+    defaults: {
+      antigravity: { model: 'm1', effort: 'low', source: 'saved', permission: 'readonly', allowSubagents: true, maxDepth: 1, maxConcurrent: 4 },
+      codex: { model: 'n1', effort: 'low', source: 'saved', permission: 'readonly', allowSubagents: true, maxDepth: 1, maxConcurrent: 4 },
+    },
+  }
+  const calls = []
+  const fetchImpl = async (url, init = {}) => {
+    calls.push({ url, init })
+    if (url.startsWith('/antigravity-monitor/options')) return { ok: true, status: 200, json: async () => payload }
+    const body = JSON.parse(init.body)
+    return { ok: true, status: 200, json: async () => ({ ok: true, defaults: payload.defaults, autoCompactThresholdTokens: body.autoCompactThresholdTokens }) }
+  }
+  const harness = defaultsFormHarness(fetchImpl)
+  let tree = harness.render()
+  harness.byClass(tree, 'agm-defaults-toggle')[0].props.onClick()
+  await flush()
+  tree = harness.render()
+  const thresholdInput = (t) => harness.findAll(t, node => node.type === 'input' && node.props.className === 'agm-number agm-threshold')[0]
+  const inputs = thresholdInput(tree)
+  assert.ok(inputs)
+  assert.equal(inputs.props.value, '250000')
+  assert.ok(harness.byClass(tree, 'agm-note').some(node => node.children.includes('defaults.autoCompactNote')))
+  inputs.props.onChange({ target: { value: '0' } })
+  tree = harness.render()
+  harness.findAll(tree, node => node.type === 'form')[0].props.onSubmit({ preventDefault() {} })
+  await flush()
+  assert.equal(calls.length, 2)
+  const body = JSON.parse(calls[1].init.body)
+  assert.equal(body.autoCompactThresholdTokens, 0)
+  assert.equal(body.harnesses.antigravity.model, 'm1')
+  tree = harness.render()
+  assert.equal(thresholdInput(tree).props.value, '0')
+  assert.ok(harness.byClass(tree, 'agm-note').some(node => node.children.includes('defaults.saved')))
+  for (const bad of ['-5', '', 'abc']) {
+    thresholdInput(tree).props.onChange({ target: { value: bad } })
+    tree = harness.render()
+    harness.findAll(tree, node => node.type === 'form')[0].props.onSubmit({ preventDefault() {} })
+    await flush()
+    assert.equal(calls.length, 2, bad)
+    tree = harness.render()
+    assert.ok(harness.byClass(tree, 'agm-error').some(node => node.children.includes('defaults.error.invalidAutoCompactThreshold')), bad)
   }
 })

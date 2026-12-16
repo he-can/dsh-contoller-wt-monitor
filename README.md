@@ -85,9 +85,9 @@ Host 按 `watchdogIntervalMs`（默认 30 秒）定时巡检运行中的 run，�
 
 ## 默认模型、权限与子代理设置
 
-面板里的 **默认模型** 设置区（点击展开）有 Antigravity 和 Codex 各一行，可选择默认模型、默认思考强度、运行权限（只读 / 允许），并配置该 harness 的子代理限制后一起保存；Codex 每个模型支持的思考强度不同，切换模型时会同步更新思考强度选项。
+面板里的 **默认模型** 设置区（点击展开）有 Antigravity 和 Codex 各一行，可选择默认模型、默认思考强度、运行权限（只读 / 允许），并配置该 harness 的子代理限制后一起保存；Codex 每个模型支持的思考强度不同，切换模型时会同步更新思考强度选项。设置区还提供一个全局的「自动压缩阈值（token）」输入框（见下文「原生 auto-compaction 阈值」），与这些设置一起保存。
 
-- 存储位置：插件自己的 JSON 文件 `$DSH_HOME/subagent-monitor/defaults.json`（未设置 `DSH_HOME` 时为 `~/.dsh/subagent-monitor/defaults.json`）。不写入 `~/.dsh/antigravity-monitor/`，也不修改 profile 的 `cordis.patch.yml`。
+- 存储位置：插件自己的 JSON 文件 `$DSH_HOME/subagent-monitor/defaults.json`（未设置 `DSH_HOME` 时为 `~/.dsh/subagent-monitor/defaults.json`），结构为 `{ version, harnesses: {...}, autoCompactThresholdTokens? }`（阈值仅在面板保存后出现）。不写入 `~/.dsh/antigravity-monitor/`，也不修改 profile 的 `cordis.patch.yml`。
 - 写入方式：先写同目录临时文件再重命名（原子写入）；读取时对缺失、损坏或形状不对的文件宽容处理，回退为没有保存值。
 - 校验规则：当某个 harness 的选项探测成功（`source: live`）时，保存的 model 必须在可选模型列表中，effort 必须在该模型的可选思考强度列表中；当选项探测失败、使用内置回退列表时，允许保存格式合法的值但不做列表校验（界面会提示）。`permission` 只接受 `readonly` / `allow`，非法值返回 `invalidPermission`。保存接口返回可读错误码。
 - 默认值解析：没有保存过时使用探测结果里的默认值（current/default）；保存过就用保存的值。若之后选项探测成功但保存的模型/思考强度已不在实时列表中，则回退到探测默认值；探测失败时信任格式合法的保存值。运行权限按 harness 独立解析：已保存且合法的 `permission` 优先，否则回退插件 Config 的 `defaultPermission`（默认 `readonly`）。
@@ -122,10 +122,12 @@ Host 按 `watchdogIntervalMs`（默认 30 秒）定时巡检运行中的 run，�
 
 ## 原生 auto-compaction 阈值
 
-配置项 `autoCompactThresholdTokens`（默认 `320000`，`0` 表示禁用；正整数四舍五入后限制在 `10000–10000000`，非法/缺失回退默认）只对**插件 Launcher 启动的外部运行**生效，用于让外部 agent 自己执行原生 auto-compaction（不会新起 agent 或生成交接文档）。**该阈值目前仅对 Codex 生效（已验证）**：
+阈值有两种来源，**优先级：面板保存值（`defaults.json` 顶层 `autoCompactThresholdTokens`）> 插件 Config 的 `autoCompactThresholdTokens`**。未在面板保存时使用插件 Config 的值；插件 Config 默认 `320000`，`0` 表示禁用；合法值为 `0` 或正整数，正整数四舍五入后限制在 `10000–10000000`。该阈值只对**插件 Launcher 启动的外部运行**生效，用于让外部 agent 自己执行原生 auto-compaction（不会新起 agent 或生成交接文档）；保存后对**新启动的运行**生效，不改变运行中的 run。**该阈值目前仅对 Codex 生效（已验证）**：
 
 - Codex：启动 `codex app-server --stdio` 时在子代理配置参数后追加 `-c model_auto_compact_token_limit=<阈值>`（阈值 > 0 时）；阈值 `0` 时不传。实测 32k 与 128k 都会触发 Codex 原生压缩。
 - Antigravity：启动 `agy acp` 时仍会在本次子进程环境中传入 `AGY_CLI_AUTO_COMPACT_OVERRIDE=<阈值>`（阈值 > 0 时；阈值 `0` 时不传），但 `agy` 1.5.31 的 ACP 模式**不读取**该环境变量——它只在交互式 TUI 与 `agy --print`（stream-json）模式生效，`agy acp` 不初始化对应存储、也没有任何 ACP flag/配置项/协议选项可覆盖压缩阈值（ACP 只支持 mode/model/thought_level）。实测 Hydrogen 与 Neon 在 ACP 模式下上下文到 ~164k token 仍未触发压缩（阈值设 32k/128k 结果相同）。因此 Antigravity 运行继续使用其默认自动压缩阈值；插件**未实现** `--print` 通道，也不会自动注入 `/compact`，Antigravity 仍会显示上下文占用。保留环境变量注入仅为兼容未来 agy 版本。
+- 面板保存：默认模型设置区的「自动压缩阈值（token）」输入框初值取自 `GET /antigravity-monitor/options` 返回的生效值，保存到 `$DSH_HOME/subagent-monitor/defaults.json` 顶层 `autoCompactThresholdTokens` 字段（与 harness 条目平级；不按 harness 区分，`0` 会原样保存，未保存时该字段缺失）。写入/读取接口校验：`0` 或正整数（四舍五入后限制在 10000–10000000）；非数字、空值、负值等非法输入返回 400 与 `invalidAutoCompactThreshold` 可读提示，不会静默回退默认值；已保存的旧文件缺少该字段或值非法时不报错，回退插件 Config。只保存模型/权限/子代理时不会丢失已保存的阈值；提交未带阈值时保留已保存值。
+- 面板里该输入框附近有说明：`0` 禁用；目前仅 Codex 生效，Antigravity（`agy acp` 1.5.31）忽略该阈值、只显示上下文占用；保存后对新启动的运行生效。
 - 不修改 `~/.dsh` profile、`~/.codex`、`~/.gemini`，不影响 `probeCodex` / `probeAntigravity` 与 DSH 原生子代理；原生子代理继续使用其自身配置。
 - 启动前不会读取模型上下文窗口校验阈值，也不保证外部 CLI 一定遵守该配置；当前默认 `320000` 低于常见窗口（如 Hydrogen 1048576、Codex 380000）。
 
@@ -204,8 +206,8 @@ Host 按 `watchdogIntervalMs`（默认 30 秒）定时巡检运行中的 run，�
 | 路由 | 方法 | 用途 |
 | --- | --- | --- |
 | `/antigravity-monitor/state?sessionId=...` | GET | 当前会话的运行快照：先用完整全局快照与 launcher 记录合并去重（按外部 id / prompt，保留日志 run 的步骤与 token），再只保留绑定到该 `sessionId` 的运行；`sessionId` 缺省或非法时 `runs` 为空。字段包含 `matched`、`matchedTool`、`modelFamily`、`effort`、`errorCode`、`launched`、`permission`、`context`（有上下文数据时的 `{ used, window, percent }`，否则 `null`）等；`matchedCount` 与 `totalRecent` 均为当前会话绑定的运行数，`promptCount` 为会话日志里的调用次数 |
-| `/antigravity-monitor/options?sessionId=...` | GET | 两种 harness 的可选模型与思考强度（探测结果缓存），并附带解析后的 `defaults`（每个 harness 的 `{ model, effort, source, permission, allowSubagents, maxDepth, maxConcurrent }`）与顶层 `defaultPermission` |
-| `/antigravity-monitor/defaults?sessionId=...` | POST | body `{ harnesses: { antigravity?: { model, effort, permission?, allowSubagents?, maxDepth?, maxConcurrent? }, codex?: { model, effort, permission?, allowSubagents?, maxDepth?, maxConcurrent? } } }`，`permission` 为 `readonly` 或 `allow`；合并保存默认值并返回 `{ ok: true, defaults, saved }`；只传 `model`/`effort` 时保留已保存的权限与子代理设置；校验失败（含非法权限 `invalidPermission`）返回 400 和 `{ error, message, harness }` |
+| `/antigravity-monitor/options?sessionId=...` | GET | 两种 harness 的可选模型与思考强度（探测结果缓存），并附带解析后的 `defaults`（每个 harness 的 `{ model, effort, source, permission, allowSubagents, maxDepth, maxConcurrent }`）、顶层 `defaultPermission` 与顶层 `autoCompactThresholdTokens`（当前生效阈值：面板保存值优先，否则回退插件 Config） |
+| `/antigravity-monitor/defaults?sessionId=...` | POST | body `{ autoCompactThresholdTokens?, harnesses: { antigravity?: { model, effort, permission?, allowSubagents?, maxDepth?, maxConcurrent? }, codex?: { model, effort, permission?, allowSubagents?, maxDepth?, maxConcurrent? } } }`，`permission` 为 `readonly` 或 `allow`；`harnesses` 可省略（仅保存阈值时）或与 `autoCompactThresholdTokens` 一起提交；合并保存默认值并返回 `{ ok: true, defaults, saved, autoCompactThresholdTokens }`；只传 `model`/`effort` 时保留已保存的权限、子代理设置与阈值，未传 `autoCompactThresholdTokens` 时保留已保存阈值；`0` 会保存为禁用；校验失败（含非法权限 `invalidPermission`、非法阈值 `invalidAutoCompactThreshold`）返回 400 和 `{ error, message, harness? }` |
 | `/antigravity-monitor/cancel` | POST | body `{ sessionId, launchId }`，取消属于该 `sessionId` 且仍在运行的 Launcher 启动记录（立即结算等待中的 AI 工具调用、abort 并清理子进程与定时器），成功返回 `{ ok: true }`；非 owner 403，非法 body 400（`invalidBody` / `invalidSession` / `invalidLaunch` / `invalidJson` / `bodyTooLarge`），未知或跨 session 404 `notFound`，非 running 409 `notRunning` |
 
 原 `POST /antigravity-monitor/launch` 路由已移除。
@@ -229,7 +231,7 @@ Host 按 `watchdogIntervalMs`（默认 30 秒）定时巡检运行中的 run，�
     probeTimeoutMs: 15000     # 模型选项探测超时，1000–120000
     launchTimeoutMs: 1800000  # 单次 AI 工具派单最长运行时间，超时会终止子进程并标记失败
     defaultPermission: readonly  # 该 harness 未保存合法 permission 时的回退默认权限：readonly 或 allow（面板保存的 defaults.json 优先）
-    autoCompactThresholdTokens: 320000  # 插件启动的外部运行的原生 auto-compaction 阈值（token），0 禁用，正整数限制在 10000–10000000；默认 320000（目前仅对 Codex 生效，Antigravity 的 agy acp 忽略）
+    autoCompactThresholdTokens: 320000  # 插件启动的外部运行的原生 auto-compaction 阈值（token），0 禁用，正整数限制在 10000–10000000；默认 320000；面板 defaults.json 保存值优先（目前仅对 Codex 生效，Antigravity 的 agy acp 忽略）
 ```
 
 ## 限制

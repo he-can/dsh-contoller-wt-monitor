@@ -62,13 +62,15 @@ window.__ModuleLoader__.load({
       'defaults.loadFailed': '模型选项加载失败。',
       'defaults.retry': '重试',
       'defaults.fallbackNote': '模型探测失败，当前显示内置回退列表；保存时不做模型校验。',
-      'defaults.autoCompactNote': '原生自动压缩阈值目前仅对 Codex 生效；Antigravity（agy acp 1.5.31）忽略该环境变量，只显示上下文占用并使用默认压缩阈值。',
+      'defaults.autoCompactNote': '自动压缩阈值：0 表示禁用；目前仅对 Codex 生效，Antigravity（agy acp 1.5.31）忽略该阈值，只显示上下文占用并使用默认压缩阈值。保存后对新启动的运行生效。',
+      'defaults.autoCompactThreshold': '自动压缩阈值（token）',
       'defaults.error.invalidBody': '请求无效。',
       'defaults.error.invalidDefaults': '没有可保存的默认模型。',
       'defaults.error.invalidHarness': '外部 agent 无效。',
       'defaults.error.invalidModel': '模型无效，请重新选择。',
       'defaults.error.invalidEffort': '思考强度无效，请重新选择。',
       'defaults.error.invalidPermission': '权限取值无效。',
+      'defaults.error.invalidAutoCompactThreshold': '自动压缩阈值必须是 0 或 10000–10000000 之间的正整数。',
       'defaults.error.invalidAllowSubagents': '「允许执行子代理」的取值无效。',
       'defaults.error.invalidMaxDepth': '嵌套层数上限必须是 0–8 的整数。',
       'defaults.error.invalidMaxConcurrent': '同时运行的子代理上限必须是 1–16 的整数。',
@@ -168,13 +170,15 @@ window.__ModuleLoader__.load({
       'defaults.loadFailed': 'Could not load model choices.',
       'defaults.retry': 'Retry',
       'defaults.fallbackNote': 'Model detection failed; showing the built-in fallback list and saving without model validation.',
-      'defaults.autoCompactNote': 'The native auto-compaction threshold currently applies only to Codex; Antigravity (agy acp 1.5.31) ignores this environment variable and only displays context usage using its default compaction threshold.',
+      'defaults.autoCompactNote': 'Auto-compaction threshold: 0 disables it; it currently applies only to Codex, while Antigravity (agy acp 1.5.31) ignores this threshold and only displays context usage using its default compaction threshold. Changes take effect for newly started runs.',
+      'defaults.autoCompactThreshold': 'Auto-compaction threshold (tokens)',
       'defaults.error.invalidBody': 'Invalid request.',
       'defaults.error.invalidDefaults': 'Nothing to save.',
       'defaults.error.invalidHarness': 'Invalid external agent.',
       'defaults.error.invalidModel': 'Invalid model. Choose another.',
       'defaults.error.invalidEffort': 'Invalid effort. Choose another.',
       'defaults.error.invalidPermission': 'Invalid permission value.',
+      'defaults.error.invalidAutoCompactThreshold': 'Auto-compaction threshold must be 0 or a positive integer between 10000 and 10000000.',
       'defaults.error.invalidAllowSubagents': 'Invalid allow-subagents value.',
       'defaults.error.invalidMaxDepth': 'Subagent nesting depth must be an integer from 0 to 8.',
       'defaults.error.invalidMaxConcurrent': 'Concurrent subagent limit must be an integer from 1 to 16.',
@@ -280,6 +284,7 @@ window.__ModuleLoader__.load({
 .agm-defaults-row { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .agm-defaults-harness { color: var(--dsw-alias-label-primary); font-weight: 600; }
 .agm-defaults-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.agm-defaults-threshold { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .agm-subagent { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding-top: 6px; border-top: 1px dashed var(--dsw-alias-border-l1); }
 .agm-checkbox { display: flex; align-items: center; gap: 6px; color: var(--dsw-alias-label-secondary); cursor: pointer; }
 .agm-checkbox input { margin: 0; accent-color: var(--dsw-alias-brand-primary); }
@@ -302,7 +307,7 @@ window.__ModuleLoader__.load({
 `
     const DEFAULTS_ERROR_CODES = [
       'invalidBody', 'invalidDefaults', 'invalidHarness', 'invalidModel', 'invalidEffort', 'invalidPermission',
-      'invalidAllowSubagents', 'invalidMaxDepth', 'invalidMaxConcurrent',
+      'invalidAutoCompactThreshold', 'invalidAllowSubagents', 'invalidMaxDepth', 'invalidMaxConcurrent',
       'invalidJson', 'bodyTooLarge', 'forbidden', 'saveFailed', 'unavailable', 'network',
     ]
     const RUN_ERROR_CODES = ['spawn', 'protocol', 'timeout', 'stopped', 'turnFailed', 'options', 'cancelled', 'warningTimeout', 'unknown']
@@ -605,6 +610,7 @@ window.__ModuleLoader__.load({
       const [saving, setSaving] = React.useState(false)
       const [notice, setNotice] = React.useState('')
       const [failure, setFailure] = React.useState(null)
+      const [threshold, setThreshold] = React.useState('')
       const loadingRef = React.useRef(false)
       const requestRef = React.useRef(0)
       const harnesses = ['antigravity', 'codex']
@@ -629,6 +635,7 @@ window.__ModuleLoader__.load({
           }
           setOptions(data)
           setRows(next)
+          setThreshold(data && data.autoCompactThresholdTokens !== undefined ? String(data.autoCompactThresholdTokens) : '')
           setNotice('')
           setFailure(null)
         } catch (error) {
@@ -670,6 +677,11 @@ window.__ModuleLoader__.load({
         setNotice('')
         setFailure(null)
       }
+      const changeThreshold = (event) => {
+        setThreshold(event.target.value)
+        setNotice('')
+        setFailure(null)
+      }
       const changeSubagentToggle = (harness) => (event) => {
         setRows({ ...rows, [harness]: { ...(rows[harness] || {}), allowSubagents: Boolean(event.target.checked) } })
         setNotice('')
@@ -695,6 +707,13 @@ window.__ModuleLoader__.load({
       const submit = async (event) => {
         event.preventDefault()
         if (saving) return
+        const rawThreshold = String(threshold === null || threshold === undefined ? '' : threshold).trim()
+        const thresholdNumber = rawThreshold === '' ? NaN : Number(rawThreshold)
+        if (!Number.isFinite(thresholdNumber) || thresholdNumber < 0) {
+          setNotice('')
+          setFailure({ code: 'invalidAutoCompactThreshold', status: 0 })
+          return
+        }
         const harnessesToSave = {}
         let problem = null
         for (const name of harnesses) {
@@ -725,7 +744,6 @@ window.__ModuleLoader__.load({
           setFailure(problem)
           return
         }
-        if (!Object.keys(harnessesToSave).length) return
         setSaving(true)
         setNotice('')
         setFailure(null)
@@ -735,7 +753,7 @@ window.__ModuleLoader__.load({
             method: 'POST',
             credentials: 'same-origin',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ harnesses: harnessesToSave }),
+            body: JSON.stringify({ autoCompactThresholdTokens: thresholdNumber, harnesses: harnessesToSave }),
           })
           let data = null
           try { data = await response.json() } catch (error) { data = null }
@@ -745,6 +763,9 @@ window.__ModuleLoader__.load({
           }
           if (data && data.defaults) {
             setOptions(previous => (previous ? { ...previous, defaults: data.defaults } : previous))
+          }
+          if (data && data.autoCompactThresholdTokens !== undefined) {
+            setThreshold(String(data.autoCompactThresholdTokens))
           }
           setNotice(t('defaults.saved'))
         } catch (error) {
@@ -767,7 +788,20 @@ window.__ModuleLoader__.load({
       if (options) {
         body.push(h('div', { className: 'agm-note', key: 'hint' }, t('defaults.hint')))
         if (anyFallback) body.push(h('div', { className: 'agm-note', key: 'fallback' }, t('defaults.fallbackNote')))
-        body.push(h('div', { className: 'agm-note', key: 'auto-compact-note' }, t('defaults.autoCompactNote')))
+        body.push(h('div', { className: 'agm-defaults-threshold', key: 'threshold' }, [
+          h('label', { className: 'agm-field', key: 'field' }, [
+            h('span', { className: 'agm-field-label' }, t('defaults.autoCompactThreshold')),
+            h('input', {
+              type: 'number',
+              className: 'agm-number agm-threshold',
+              step: 'any',
+              value: threshold,
+              onChange: changeThreshold,
+              disabled: busy,
+            }),
+          ]),
+          h('div', { className: 'agm-note', key: 'auto-compact-note' }, t('defaults.autoCompactNote')),
+        ]))
         for (const name of harnesses) {
           const harnessOptions = harnessOf(options, name)
           const models = harnessOptions && Array.isArray(harnessOptions.models) ? harnessOptions.models : []

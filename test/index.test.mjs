@@ -292,6 +292,85 @@ test('Options permissions fall back to config defaultPermission and saved values
   }
 })
 
+test('Options and defaults routes expose and persist the effective auto-compaction threshold', async () => {
+  const temp = fs.mkdtempSync(path.join(import.meta.dirname, '.tmp-index-'))
+  const previousHome = process.env.DSH_HOME
+  let host
+  try {
+    process.env.DSH_HOME = temp
+    host = createHost({ config: {
+      agyCommand: '__missing_agy_for_test__',
+      codexCommand: '__missing_codex_for_test__',
+      autoCompactThresholdTokens: 250000,
+    } })
+    process.env.DSH_HOME = previousHome
+    const optionsRoute = host.routes.find(route => route.path === OPTIONS_PATH)
+    const defaultsRoute = host.routes.find(route => route.path === DEFAULTS_PATH)
+
+    const options = await callRoute(optionsRoute, { method: 'GET', url: OPTIONS_PATH })
+    assert.equal(options.status, 200)
+    assert.equal(options.body.autoCompactThresholdTokens, 250000)
+
+    const invalid = await callRoute(defaultsRoute, {
+      method: 'POST',
+      url: DEFAULTS_PATH,
+      body: { autoCompactThresholdTokens: 'abc', harnesses: { antigravity: { model: 'gemini-4-neon', effort: 'high' } } },
+    })
+    assert.equal(invalid.status, 400)
+    assert.equal(invalid.body.error, 'invalidAutoCompactThreshold')
+    assert.match(invalid.body.message, /autoCompactThresholdTokens/)
+
+    const negative = await callRoute(defaultsRoute, {
+      method: 'POST',
+      url: DEFAULTS_PATH,
+      body: { autoCompactThresholdTokens: -5, harnesses: { antigravity: { model: 'gemini-4-neon', effort: 'high' } } },
+    })
+    assert.equal(negative.status, 400)
+    assert.equal(negative.body.error, 'invalidAutoCompactThreshold')
+
+    const disabled = await callRoute(defaultsRoute, {
+      method: 'POST',
+      url: DEFAULTS_PATH,
+      body: { autoCompactThresholdTokens: 0, harnesses: { antigravity: { model: 'gemini-4-neon', effort: 'high' } } },
+    })
+    assert.equal(disabled.status, 200)
+    assert.equal(disabled.body.autoCompactThresholdTokens, 0)
+    const file = path.join(temp, 'subagent-monitor', 'defaults.json')
+    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).autoCompactThresholdTokens, 0)
+
+    const reloaded = await callRoute(optionsRoute, { method: 'GET', url: OPTIONS_PATH })
+    assert.equal(reloaded.status, 200)
+    assert.equal(reloaded.body.autoCompactThresholdTokens, 0)
+
+    const kept = await callRoute(defaultsRoute, {
+      method: 'POST',
+      url: DEFAULTS_PATH,
+      body: { harnesses: { antigravity: { model: 'gemini-4-neon', effort: 'high' } } },
+    })
+    assert.equal(kept.status, 200)
+    assert.equal(kept.body.autoCompactThresholdTokens, 0)
+    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).autoCompactThresholdTokens, 0)
+
+    const changed = await callRoute(defaultsRoute, {
+      method: 'POST',
+      url: DEFAULTS_PATH,
+      body: { autoCompactThresholdTokens: 180000 },
+    })
+    assert.equal(changed.status, 200)
+    assert.equal(changed.body.autoCompactThresholdTokens, 180000)
+    const stored = JSON.parse(fs.readFileSync(file, 'utf8'))
+    assert.equal(stored.autoCompactThresholdTokens, 180000)
+    assert.equal(stored.harnesses.antigravity.model, 'gemini-4-neon')
+    const finalOptions = await callRoute(optionsRoute, { method: 'GET', url: OPTIONS_PATH })
+    assert.equal(finalOptions.body.autoCompactThresholdTokens, 180000)
+  } finally {
+    if (previousHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previousHome
+    host?.dispose()
+    fs.rmSync(temp, { recursive: true, force: true })
+  }
+})
+
 test('watchdog notifier follows only the owning session live agent with a user-visible message', () => {
   const calls = { 'sess-a': [], 'sess-b': [] }
   const agents = {

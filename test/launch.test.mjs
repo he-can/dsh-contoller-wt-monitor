@@ -124,6 +124,42 @@ test('Launcher passes autoCompactThresholdTokens and keeps ACP context on merged
   }
 })
 
+test('Launcher prefers the saved panel auto-compaction threshold and falls back to config', async () => {
+  const seen = []
+  let stored = { version: 1, harnesses: {} }
+  const launcher = new Launcher({
+    monitor: { sessionCwd: () => 'C:\\work' },
+    config: { autoCompactThresholdTokens: 250000 },
+    defaultsStore: { read: () => stored },
+    now: () => 1000,
+    runners: {
+      antigravity: async (options) => { seen.push(options.autoCompactThresholdTokens); return { stopReason: 'end_turn', finalText: 'ok' } },
+      codex: async (options) => { seen.push(options.autoCompactThresholdTokens); return { status: 'completed', finalText: 'ok' } },
+    },
+  })
+  try {
+    const launch = (harness, prompt) => launcher.runAndWait({
+      sessionId: 's1', harness, model: 'm', effort: 'low', permission: 'readonly', prompt,
+    }, { cwd: 'C:\\work' })
+    await launch('antigravity', 'task missing threshold')
+    assert.equal(seen[0], 250000)
+
+    stored = { version: 1, harnesses: {}, autoCompactThresholdTokens: 180000 }
+    await launch('codex', 'task saved threshold')
+    assert.equal(seen[1], 180000)
+    await launch('antigravity', 'task saved threshold again')
+    assert.equal(seen[2], 180000)
+
+    stored = { version: 1, harnesses: {}, autoCompactThresholdTokens: 0 }
+    await launch('antigravity', 'task disabled threshold')
+    assert.equal(seen[3], 0)
+    await launch('codex', 'task disabled threshold again')
+    assert.equal(seen[4], 0)
+  } finally {
+    launcher.stop()
+  }
+})
+
 test('parseAntigravityModel splits family and effort suffix', () => {
   assert.deepEqual(parseAntigravityModel('gemini-4-neon-high'), {
     modelId: 'gemini-4-neon-high', modelFamily: 'gemini-4-neon', effort: 'high',

@@ -342,6 +342,68 @@ test('validateDefaultsInput accepts valid permission and rejects invalid values 
   }
 })
 
+test('defaults round-trip the optional top-level autoCompactThresholdTokens field', () => {
+  const temp = tempDir()
+  try {
+    const file = path.join(temp, 'defaults.json')
+    assert.equal('autoCompactThresholdTokens' in normalizeSavedDefaults({ harnesses: {} }), false)
+    assert.equal('autoCompactThresholdTokens' in normalizeSavedDefaults({ autoCompactThresholdTokens: 'bad', harnesses: {} }), false)
+    assert.equal(normalizeSavedDefaults({ autoCompactThresholdTokens: 0 }).autoCompactThresholdTokens, 0)
+    assert.equal(normalizeSavedDefaults({ autoCompactThresholdTokens: 250000 }).autoCompactThresholdTokens, 250000)
+    assert.equal(normalizeSavedDefaults({ autoCompactThresholdTokens: '320000' }).autoCompactThresholdTokens, 320000)
+    assert.equal(normalizeSavedDefaults({ autoCompactThresholdTokens: -1 }).autoCompactThresholdTokens, undefined)
+
+    writeDefaults(file, { autoCompactThresholdTokens: 0, harnesses: {
+      codex: { model: 'gpt-x', effort: 'high' },
+    } })
+    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).autoCompactThresholdTokens, 0)
+    assert.equal(new DefaultsStore(file).read().autoCompactThresholdTokens, 0)
+    writeDefaults(file, { harnesses: { codex: { model: 'gpt-x', effort: 'high' } } })
+    assert.equal('autoCompactThresholdTokens' in JSON.parse(fs.readFileSync(file, 'utf8')), false)
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true })
+  }
+})
+
+test('validateDefaultsInput validates optional autoCompactThresholdTokens without rejecting harness-only bodies', () => {
+  const harness = { harnesses: { codex: { model: 'gpt-x', effort: 'high' } } }
+  const omitted = validateDefaultsInput(harness)
+  assert.equal(omitted.error, undefined)
+  assert.equal('autoCompactThresholdTokens' in omitted.value, false)
+  for (const [input, expected] of [[0, 0], ['0', 0], [250000, 250000], [1, 10000], [99999999, 10000000], [123456.6, 123457]]) {
+    const result = validateDefaultsInput({ ...harness, autoCompactThresholdTokens: input })
+    assert.equal(result.error, undefined, JSON.stringify(input))
+    assert.equal(result.value.autoCompactThresholdTokens, expected, JSON.stringify(input))
+  }
+  for (const bad of [-1, '-5', '', '  ', 'abc', null, true, Number.NaN, Infinity, {}, []]) {
+    const result = validateDefaultsInput({ ...harness, autoCompactThresholdTokens: bad })
+    assert.equal(result.error, 'invalidAutoCompactThreshold', JSON.stringify(bad))
+    assert.match(result.message, /autoCompactThresholdTokens/)
+  }
+  const thresholdOnly = validateDefaultsInput({ autoCompactThresholdTokens: 0 })
+  assert.equal(thresholdOnly.error, undefined)
+  assert.deepEqual(thresholdOnly.value, { autoCompactThresholdTokens: 0, harnesses: {} })
+  assert.equal(validateDefaultsInput({ autoCompactThresholdTokens: 'bad' }).error, 'invalidAutoCompactThreshold')
+})
+
+test('mergeDefaults preserves a saved threshold when omitted and applies zero or a new value', () => {
+  const saved = { version: 1, autoCompactThresholdTokens: 250000, harnesses: {
+    codex: { model: 'gpt-x', effort: 'high' },
+  } }
+  const kept = mergeDefaults(saved, { codex: { model: 'gpt-y', effort: 'low' } })
+  assert.equal(kept.autoCompactThresholdTokens, 250000)
+  assert.equal(kept.harnesses.codex.model, 'gpt-y')
+  const changed = mergeDefaults(saved, { codex: { model: 'gpt-y', effort: 'low' } }, 180000)
+  assert.equal(changed.autoCompactThresholdTokens, 180000)
+  const disabled = mergeDefaults(saved, { codex: { model: 'gpt-y', effort: 'low' } }, 0)
+  assert.equal(disabled.autoCompactThresholdTokens, 0)
+  const fresh = mergeDefaults({ version: 1, harnesses: {} }, {}, 0)
+  assert.equal(fresh.autoCompactThresholdTokens, 0)
+  assert.deepEqual(fresh.harnesses, {})
+  const absent = mergeDefaults({ version: 1, harnesses: {} }, { codex: { model: 'gpt-x', effort: 'high' } })
+  assert.equal('autoCompactThresholdTokens' in absent, false)
+})
+
 test('mergeDefaults preserves a saved permission when omitted and applies a submitted one', () => {
   const saved = { version: 1, harnesses: { codex: {
     model: 'gpt-x', effort: 'high', permission: 'allow',
