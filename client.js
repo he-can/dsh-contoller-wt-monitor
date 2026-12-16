@@ -30,6 +30,8 @@ window.__ModuleLoader__.load({
       'tokens.cache': '缓存 {n}',
       'tokens.output': '输出 {n}',
       'tokens.total': '合计 {n}',
+      'context.known': '上下文 {used} / {window} ({percent}%)',
+      'context.noWindow': '上下文 {used}（窗口未知）',
       'step.user': '用户',
       'step.assistant': '助手',
       'step.thinking': '思考',
@@ -133,6 +135,8 @@ window.__ModuleLoader__.load({
       'tokens.cache': 'cache {n}',
       'tokens.output': 'out {n}',
       'tokens.total': 'total {n}',
+      'context.known': 'Context {used} / {window} ({percent}%)',
+      'context.noWindow': 'Context {used} (window unknown)',
       'step.user': 'User',
       'step.assistant': 'Assistant',
       'step.thinking': 'Thinking',
@@ -497,6 +501,16 @@ window.__ModuleLoader__.load({
         }
       }
       const canCancel = status === 'running' && run.cancellable === true && typeof run.launchId === 'string' && run.launchId.length > 0
+      const context = run.context
+      const contextText = context && typeof context === 'object' && Number.isFinite(context.used) && context.used >= 0
+        ? (Number.isFinite(context.window) && context.window > 0
+          ? t('context.known', {
+            used: number(context.used),
+            window: number(context.window),
+            percent: Number.isFinite(context.percent) ? context.percent : Math.round((context.used / context.window) * 100),
+          })
+          : t('context.noWindow', { used: number(context.used) }))
+        : ''
       const modelText = runModelText(t, run)
       const summary = lastStepText(t, run)
       const runSummary = typeof run.summary === 'string' ? run.summary.trim() : ''
@@ -565,6 +579,7 @@ window.__ModuleLoader__.load({
             t('tokens.total', { n: number(tokens.total) }),
             ' · ', clock(run.updatedAt, true),
           ].join('')),
+          contextText ? h('div', { className: 'agm-usage', 'data-field': 'context', key: 'context' }, contextText) : null,
           errorText ? h('div', { className: 'agm-error', key: 'error' }, errorText) : null,
           steps.length > 0 ? h('ol', { className: 'agm-steps', key: 'steps' }, [
             run.stepCount > steps.length

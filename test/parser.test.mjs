@@ -61,6 +61,70 @@ test('Antigravity parser builds done run with steps, tools, thinking and tokens'
   assert.equal(view.lastStep.kind, 'assistant')
   assert.equal(view.lastStep.text, 'SEED=ALPHA-7')
   assert.equal(view.summary, 'SEED=ALPHA-7')
+  assert.deepEqual(view.context, { used: 16629, window: null, percent: null })
+})
+
+test('Antigravity parser exposes the latest PLANNER_RESPONSE tokens as context without a window', () => {
+  const parser = new AntigravityParser()
+  assert.equal(parser.view().context, null, 'no steps means no context')
+  parser.ingest({
+    source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-12-15T03:00:00Z',
+    model: 'gemini-4-neon-low', input_tokens: 100, cache_read_tokens: 900, output_tokens: 20, content: 'first',
+  })
+  assert.deepEqual(parser.view().context, { used: 1020, window: null, percent: null })
+  parser.ingest({ source: 'MODEL', type: 'GENERIC', status: 'DONE', created_at: '2026-12-15T03:00:01Z', content: 'tool output' })
+  assert.deepEqual(parser.view().context, { used: 1020, window: null, percent: null }, 'non-planner steps do not change context')
+  parser.ingest({
+    source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-12-15T03:00:02Z',
+    model: 'gemini-4-neon-low', input_tokens: 50, cache_read_tokens: 400, output_tokens: 5, content: 'second',
+  })
+  const view = parser.view()
+  assert.deepEqual(view.context, { used: 455, window: null, percent: null })
+  assert.deepEqual(view.tokens, { input: 150, cacheRead: 1300, output: 25, total: 1475 }, 'cumulative tokens stay unchanged')
+})
+
+test('Codex parser builds context from last_token_usage and model_context_window and clears it on compaction', () => {
+  const parser = new CodexParser()
+  const tokenCount = (last, window) => ({
+    timestamp: '2026-12-15T02:50:00.000Z', type: 'event_msg',
+    payload: {
+      type: 'token_count',
+      info: {
+        total_token_usage: { input_tokens: 100, cached_input_tokens: 20, output_tokens: 10, total_tokens: 130 },
+        last_token_usage: last,
+        ...(window === undefined ? {} : { model_context_window: window }),
+      },
+    },
+  })
+  parser.ingest(tokenCount(
+    { input_tokens: 5989, cached_input_tokens: 0, cache_write_input_tokens: 0, output_tokens: 16, reasoning_output_tokens: 12, total_tokens: 6005 },
+    380000,
+  ))
+  let view = parser.view({ now: Date.parse('2026-12-15T02:51:00Z') })
+  assert.deepEqual(view.context, { used: 6005, window: 380000, percent: 2 })
+  assert.deepEqual(view.tokens, { input: 100, cacheRead: 20, output: 10, total: 130 })
+
+  parser.ingest(tokenCount({ input_tokens: 500, cached_input_tokens: 400, output_tokens: 20 }, 1000))
+  view = parser.view({ now: Date.parse('2026-12-15T02:51:00Z') })
+  assert.deepEqual(view.context, { used: 520, window: 1000, percent: 52 }, 'cached tokens are not added twice; missing total_tokens falls back to input + output')
+  assert.deepEqual(view.tokens, { input: 100, cacheRead: 20, output: 10, total: 130 }, 'cumulative tokens are overwritten by total_token_usage only')
+
+  parser.ingest({ timestamp: '2026-12-15T02:51:01.000Z', type: 'compacted', payload: { message: 'summary' } })
+  view = parser.view({ now: Date.parse('2026-12-15T02:52:00Z') })
+  assert.equal(view.context, null, 'top-level compacted event clears context')
+  assert.deepEqual(view.tokens, { input: 100, cacheRead: 20, output: 10, total: 130 })
+
+  parser.ingest(tokenCount({ total_tokens: 777 }, 380000))
+  assert.deepEqual(parser.view({ now: Date.parse('2026-12-15T02:52:00Z') }).context, { used: 777, window: 380000, percent: 0 })
+  parser.ingest({ timestamp: '2026-12-15T02:52:01.000Z', type: 'event_msg', payload: { type: 'compacted', message: 'summary' } })
+  assert.equal(parser.view({ now: Date.parse('2026-12-15T02:52:00Z') }).context, null, 'event_msg compacted payload also clears context')
+
+  parser.ingest({
+    timestamp: '2026-12-15T02:52:02.000Z', type: 'event_msg',
+    payload: { type: 'token_count', info: { total_token_usage: { input_tokens: 100, cached_input_tokens: 20, output_tokens: 10 } } },
+  })
+  assert.equal(parser.view().context, null, 'token_count without context fields overwrites context with null')
+  assert.equal(parseCodex('codex-ok.jsonl').view({ now: Date.parse('2026-12-15T02:51:00Z') }).context, null)
 })
 
 test('Antigravity parser marks a run running until a final answer and failed on error step', () => {

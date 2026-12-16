@@ -12,6 +12,7 @@
 - 总结：已完成运行的最终回答文本（Antigravity 取最后一个不带工具调用的 assistant 回答；Codex 取最后一个 assistant 消息；数据层最多 4000 字符）。展开时显示在卡片内容最上方（带「总结」标签，长文本区可滚动），收起时在卡片头下方显示总结开头（最多两行截断）；没有总结时收起态退回显示最后一步。launcher 记录中的最终回答会在日志 run 缺少总结时补上。
 - 最后一步，以及带工具名和紧凑参数的步骤列表、每步状态、耗时与增量、思考摘要，
 - token 总计（输入、缓存读取、输出）以及任何错误。
+- 上下文占用（数据源提供时）：在 token 行下方显示「上下文 used / window (percent%)」；窗口未知时显示「上下文 used（窗口未知）」；无数据时不显示。它不改变累计 token 统计，来源见下文「数据来源」。
 
 运行中的卡片在疑似卡住或疑似死循环时会在卡片头下方、操作区上方显示可见的警告标记（收起时也可见）；警告本身只做标记，但告警提醒发出后若用户超过 `warningAutoStopAfterMs`（默认 5 分钟）未回复，Host 会自动停止该运行（下文「巡检警告」「主会话提醒」）。需要立即停止时仍可使用卡片上的「停止」按钮。
 
@@ -119,6 +120,15 @@ Host 按 `watchdogIntervalMs`（默认 30 秒）定时巡检运行中的 run，�
   - `agents.max_threads` 是 `agents.max_concurrent_threads_per_session` 的旧别名，同时传入会报重复字段警告，插件只使用后者；`agents.max_depth` 对 V1 多代理后端生效，因此同时显式关闭 `features.multi_agent_v2` 以保证深度限制不被绕过。
 - **Antigravity（软约束，非硬性拦截）**：`agy acp` 的 ACP `session/new` 只有 model / thought_level / mode 选项，没有子代理开关，命令行也没有嵌套/并发参数。因此插件在发送 `session/prompt` 前，在原始 prompt 前面附加一段明确的用户级指令（说明禁止子代理或限制嵌套层数与并发数），由模型自行遵守；**这不是协议层拦截，无法保证模型 100% 遵守**。面板里该行也有对应说明。监控解析 Antigravity 日志时会剥离这段前置指令，运行标题与 prompt 归属匹配仍使用原始任务文本。
 
+## 原生 auto-compaction 阈值
+
+配置项 `autoCompactThresholdTokens`（默认 `320000`，`0` 表示禁用；正整数四舍五入后限制在 `10000–10000000`，非法/缺失回退默认）只对**插件 Launcher 启动的外部运行**生效，用于让外部 agent 自己执行原生 auto-compaction（不会新起 agent 或生成交接文档）：
+
+- Codex：启动 `codex app-server --stdio` 时在子代理配置参数后追加 `-c model_auto_compact_token_limit=<阈值>`（阈值 > 0 时）；阈值 `0` 时不传。
+- Antigravity：启动 `agy acp` 时仅在本次子进程环境中传入 `AGY_CLI_AUTO_COMPACT_OVERRIDE=<阈值>`（阈值 > 0 时）；阈值 `0` 时不传。
+- 不修改 `~/.dsh` profile、`~/.codex`、`~/.gemini`，不影响 `probeCodex` / `probeAntigravity` 与 DSH 原生子代理；原生子代理继续使用其自身配置。
+- 启动前不会读取模型上下文窗口校验阈值，也不保证外部 CLI 一定遵守该配置；当前默认 `320000` 低于常见窗口（如 Hydrogen 1048576、Codex 380000）。
+
 ## AI 工具
 
 六个工具由 Host 通过 `ctx.tools` 注册（可选依赖 tools 服务：没有 tools 服务的 profile 只少这些工具，监控、路由和设置照常工作）。工具描述使用英文，便于中英文模型理解。
@@ -182,11 +192,18 @@ Host 按 `watchdogIntervalMs`（默认 30 秒）定时巡检运行中的 run，�
 
 模型与思考强度来自日志：Antigravity 取最新 `step.model`（如 `gemini-4-neon-high`，解析为 family `gemini-4-neon` + effort `high`，同时保留完整 id）；Codex 取最新 `turn_context` 的 `model` 与 `reasoning_effort` / `effort`（缺失时参考 `thread_settings_applied`）。没有数据时不显示。
 
+上下文占用（`context: { used, window, percent }`，仅用于显示，不改变 `tokens` 语义）：
+
+- Codex 日志：取 `event_msg` 中 `token_count` 的 `info.last_token_usage` 作为已用（优先 `total_tokens`，没有则 `input_tokens + output_tokens`；`cached_input_tokens` 已包含在 `input_tokens` 内不重复相加），`info.model_context_window` 作为窗口；每次 `token_count` 覆盖旧值。遇到压缩事件（顶层 `type: "compacted"`，兼容 `event_msg` 内 `payload.type: "compacted"`）清空为 `null`，等待下一条 `token_count`。
+- Antigravity 日志回退：取最新 `PLANNER_RESPONSE` 步骤的 `input_tokens + cache_read_tokens + output_tokens` 作为已用；transcript 没有窗口字段，`window` 与 `percent` 为 `null`。不使用累计 token。
+- Antigravity 插件运行实时采集：从 ACP `session/update` 中 `update.sessionUpdate === "usage_update"` 的 `used` / `size` 得到已用与窗口，存到 Launcher 的运行记录；与日志 run 合并时优先使用实时值，ACP 尚无数据时才回退到日志已用值（窗口保持 `null`），不会用日志的 `null` 窗口覆盖 ACP 窗口。
+- `percent = window > 0 ? Math.round(used / window * 100) : null`；非法/负数已忽略。DSH 原生子代理不注入也不改配置，只保留日志解析自然得到的结果。
+
 ## 路由（均为 owner-only）
 
 | 路由 | 方法 | 用途 |
 | --- | --- | --- |
-| `/antigravity-monitor/state?sessionId=...` | GET | 当前会话的运行快照：先用完整全局快照与 launcher 记录合并去重（按外部 id / prompt，保留日志 run 的步骤与 token），再只保留绑定到该 `sessionId` 的运行；`sessionId` 缺省或非法时 `runs` 为空。字段包含 `matched`、`matchedTool`、`modelFamily`、`effort`、`errorCode`、`launched`、`permission` 等；`matchedCount` 与 `totalRecent` 均为当前会话绑定的运行数，`promptCount` 为会话日志里的调用次数 |
+| `/antigravity-monitor/state?sessionId=...` | GET | 当前会话的运行快照：先用完整全局快照与 launcher 记录合并去重（按外部 id / prompt，保留日志 run 的步骤与 token），再只保留绑定到该 `sessionId` 的运行；`sessionId` 缺省或非法时 `runs` 为空。字段包含 `matched`、`matchedTool`、`modelFamily`、`effort`、`errorCode`、`launched`、`permission`、`context`（有上下文数据时的 `{ used, window, percent }`，否则 `null`）等；`matchedCount` 与 `totalRecent` 均为当前会话绑定的运行数，`promptCount` 为会话日志里的调用次数 |
 | `/antigravity-monitor/options?sessionId=...` | GET | 两种 harness 的可选模型与思考强度（探测结果缓存），并附带解析后的 `defaults`（每个 harness 的 `{ model, effort, source, permission, allowSubagents, maxDepth, maxConcurrent }`）与顶层 `defaultPermission` |
 | `/antigravity-monitor/defaults?sessionId=...` | POST | body `{ harnesses: { antigravity?: { model, effort, permission?, allowSubagents?, maxDepth?, maxConcurrent? }, codex?: { model, effort, permission?, allowSubagents?, maxDepth?, maxConcurrent? } } }`，`permission` 为 `readonly` 或 `allow`；合并保存默认值并返回 `{ ok: true, defaults, saved }`；只传 `model`/`effort` 时保留已保存的权限与子代理设置；校验失败（含非法权限 `invalidPermission`）返回 400 和 `{ error, message, harness }` |
 | `/antigravity-monitor/cancel` | POST | body `{ sessionId, launchId }`，取消属于该 `sessionId` 且仍在运行的 Launcher 启动记录（立即结算等待中的 AI 工具调用、abort 并清理子进程与定时器），成功返回 `{ ok: true }`；非 owner 403，非法 body 400（`invalidBody` / `invalidSession` / `invalidLaunch` / `invalidJson` / `bodyTooLarge`），未知或跨 session 404 `notFound`，非 running 409 `notRunning` |
@@ -212,6 +229,7 @@ Host 按 `watchdogIntervalMs`（默认 30 秒）定时巡检运行中的 run，�
     probeTimeoutMs: 15000     # 模型选项探测超时，1000–120000
     launchTimeoutMs: 1800000  # 单次 AI 工具派单最长运行时间，超时会终止子进程并标记失败
     defaultPermission: readonly  # 该 harness 未保存合法 permission 时的回退默认权限：readonly 或 allow（面板保存的 defaults.json 优先）
+    autoCompactThresholdTokens: 320000  # 插件启动的外部运行的原生 auto-compaction 阈值（token），0 禁用，正整数限制在 10000–10000000；默认 320000
 ```
 
 ## 限制
@@ -228,3 +246,4 @@ Host 按 `watchdogIntervalMs`（默认 30 秒）定时巡检运行中的 run，�
 - 巡检警告只是启发式提示：无法判断语义上的死循环（不同参数的反复无效重试不会触发 `possibleLoop`）；`stalled` 依赖日志更新时间和步骤/token 变化，看不到日志的 launcher-only run 只能按启动/最后活动时间并以 2 倍阈值宽松判断，最后一个含工具的步骤中仍有工具在途时阈值至少放宽到 15 分钟（若该 running 状态是日志残留，会相应延迟 stalled 告警），且日志-only run 可能随 `staleAfterMs` 变成 `done` 而自动清除警告。警告本身不会立即停止运行；只有在提醒真正进入会话后用户超过 `warningAutoStopAfterMs` 未响应才会自动停止该 Launcher run（提醒失败/无 live Agent/仅入队未真正进入会话不自动停止），否则需要手动点「停止」。
 - 该分区和侧边栏标签页只列出当前会话发起的外部运行，不显示其它会话的近期运行，也不读取 git diff。
 - Windows 下通过 `.cmd` / `.bat` 启动的命令（如某些 CLI shim）显式经 `cmd.exe /d /s /c` 执行并对可执行路径与参数严格引用；参数包含 `"`、`%`、`!`、`&`、`|`、`<`、`>`、`^`、括号、换行或 NUL 时直接报错拒绝，可执行路径包含 `"`、`%`、`!`、换行或 NUL 时同样拒绝，不会静默转义。
+- 上下文占用依赖内部日志/协议字段：Codex 新会话记录 `last_token_usage`/`model_context_window`，旧日志或缺失字段时为 `null`；Antigravity transcript 不提供窗口，日志回退只有 `used`（`percent` 为 `null`），只有 ACP `usage_update` 才给窗口；压缩后 Codex 的上下文会清空直到下一条 `token_count`。自动压缩阈值不在启动前对模型窗口校验，是否生效取决于外部 CLI 是否支持并遵守 `AGY_CLI_AUTO_COMPACT_OVERRIDE` / `model_auto_compact_token_limit`。

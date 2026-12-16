@@ -6,13 +6,123 @@ import zlib from 'node:zlib'
 import {
   AntigravityParser, CodexParser, parseAntigravityModel,
 } from '../lib/parser.js'
-import { Monitor, scopeSnapshotToSession } from '../lib/monitor.js'
+import { DEFAULT_CONFIG, Monitor, normalizeConfig, scopeSnapshotToSession } from '../lib/monitor.js'
 import { extractAcpOptions } from '../lib/acp.js'
 import { extractCodexModels } from '../lib/codex.js'
 import {
   Launcher, LaunchError, MAX_PROMPT_CHARS, mergeLauncherRuns, validateCancelInput, validateLaunchInput,
 } from '../lib/launcher.js'
 import { LaunchFailure } from '../lib/failure.js'
+
+test('normalizeConfig handles autoCompactThresholdTokens with disable and bounds', () => {
+  assert.equal(DEFAULT_CONFIG.autoCompactThresholdTokens, 320000)
+  assert.equal(normalizeConfig({}).autoCompactThresholdTokens, 320000)
+  assert.equal(normalizeConfig({ autoCompactThresholdTokens: 0 }).autoCompactThresholdTokens, 0)
+  assert.equal(normalizeConfig({ autoCompactThresholdTokens: '0' }).autoCompactThresholdTokens, 0)
+  assert.equal(normalizeConfig({ autoCompactThresholdTokens: 1 }).autoCompactThresholdTokens, 10000)
+  assert.equal(normalizeConfig({ autoCompactThresholdTokens: 99999999 }).autoCompactThresholdTokens, 10000000)
+  assert.equal(normalizeConfig({ autoCompactThresholdTokens: 123456.6 }).autoCompactThresholdTokens, 123457)
+  assert.equal(normalizeConfig({ autoCompactThresholdTokens: 320000 }).autoCompactThresholdTokens, 320000)
+  for (const bad of [-5, 'nope', Number.NaN, Infinity, null, undefined, {}]) {
+    assert.equal(normalizeConfig({ autoCompactThresholdTokens: bad }).autoCompactThresholdTokens, 320000, String(bad))
+  }
+})
+
+test('mergeLauncherRuns propagates and merges context without losing ACP windows to log fallbacks', () => {
+  const context = (used, window) => ({ used, window, percent: window > 0 ? Math.round((used / window) * 100) : null })
+  const logRun = (key, externalId, extra = {}) => ({
+    key, harness: externalId.startsWith('conv-') ? 'antigravity' : 'codex', externalId, status: 'running',
+    title: 'task ' + externalId, startedAt: 900, updatedAt: 1000, matched: false, matchedTool: null, steps: [],
+    tokens: { input: 0, cacheRead: 0, output: 0, total: 0 }, ...extra,
+  })
+  const snapshot = {
+    runs: [
+      logRun('codex:log-1', 'ext-1', { context: context(1000, 380000) }),
+      logRun('antigravity:conv-1', 'conv-1', { context: context(20000, null) }),
+      logRun('antigravity:conv-2', 'conv-2', { context: null }),
+      logRun('antigravity:conv-3', 'conv-3', { context: context(21000, null) }),
+      logRun('antigravity:conv-4', 'conv-4', { context: context(22000, null) }),
+    ],
+    session: { id: 'sess', matchedCount: 0 },
+    limits: { lookbackHours: 24, maxRuns: 30 },
+    totalRecent: 5,
+    generatedAt: 1000,
+  }
+  const launch = (id, harness, externalId, prompt, extra = {}) => ({
+    id, key: 'launch:' + id, sessionId: 'sess', harness, model: 'm', modelFamily: 'm', effort: 'high',
+    prompt, status: 'running', externalId, startedAt: 1000, updatedAt: 1000, errorCode: '', error: '', ...extra,
+  })
+  const launches = [
+    launch('codex', 'codex', 'ext-1', 'task ext-1'),
+    launch('agy-live', 'antigravity', 'conv-1', 'task conv-1', { context: context(35483, 1048576) }),
+    launch('agy-live-null-log', 'antigravity', 'conv-2', 'task conv-2', { context: context(500, 1000) }),
+    launch('agy-fallback', 'antigravity', 'conv-3', 'task conv-3'),
+    launch('agy-synth', 'antigravity', '', 'synthesized', { context: context(777, null) }),
+  ]
+  const merged = mergeLauncherRuns(snapshot, launches, 'sess', 2000)
+  const byKey = key => merged.runs.find(run => run.key === key)
+  assert.deepEqual(byKey('launch:codex').context, context(1000, 380000), 'Codex launch keeps log context')
+  assert.deepEqual(byKey('launch:agy-live').context, context(35483, 1048576), 'ACP context wins over log fallback')
+  assert.deepEqual(byKey('launch:agy-live-null-log').context, context(500, 1000), 'log null context does not clear ACP context')
+  assert.deepEqual(byKey('launch:agy-fallback').context, context(21000, null), 'log fallback used while ACP has no data')
+  assert.deepEqual(byKey('launch:agy-synth').context, context(777, null), 'synthesized launch keeps its own context')
+  assert.deepEqual(byKey('antigravity:conv-4').context, context(22000, null), 'log-only run context passes through')
+  assert.deepEqual(snapshot.runs[1].context, context(20000, null), 'the source snapshot is not mutated')
+})
+
+test('Launcher passes autoCompactThresholdTokens and keeps ACP context on merged snapshots', async () => {
+  const seen = []
+  const launcher = new Launcher({
+    monitor: { sessionCwd: () => 'C:\\work' },
+    config: { autoCompactThresholdTokens: 250000 },
+    now: () => 1000,
+    runners: {
+      antigravity: async (options) => {
+        seen.push(options)
+        options.onStart('conv-live')
+        options.onContext({ used: 35483, window: 1048576, percent: 3 })
+        return { stopReason: 'end_turn', finalText: 'ok' }
+      },
+      codex: async (options) => { seen.push(options); return { status: 'completed', finalText: 'ok' } },
+    },
+  })
+  try {
+    await launcher.runAndWait({
+      sessionId: 's1', harness: 'antigravity', model: 'gemini-4-hydrogen', effort: 'low', permission: 'readonly', prompt: 'task one',
+    }, { cwd: 'C:\\work' })
+    await launcher.runAndWait({
+      sessionId: 's1', harness: 'codex', model: 'm', effort: 'low', permission: 'readonly', prompt: 'task two',
+    }, { cwd: 'C:\\work' })
+    assert.equal(seen[0].autoCompactThresholdTokens, 250000)
+    assert.equal(typeof seen[0].onContext, 'function')
+    assert.equal(seen[1].autoCompactThresholdTokens, 250000)
+    assert.equal('onContext' in seen[1], false, 'codex runner receives no ACP context callback')
+    const antigravityRun = [...launcher.runs.values()].find(run => run.harness === 'antigravity')
+    assert.deepEqual(antigravityRun.context, { used: 35483, window: 1048576, percent: 3 })
+
+    const snapshot = {
+      runs: [{
+        key: 'antigravity:conv-live', harness: 'antigravity', externalId: 'conv-live', status: 'running',
+        title: 'task one', startedAt: 900, updatedAt: 900, matched: false, matchedTool: null, steps: [],
+        tokens: { input: 0, cacheRead: 0, output: 0, total: 0 },
+        context: { used: 123, window: null, percent: null },
+      }],
+      session: { id: 's1', matchedCount: 0 },
+      limits: { lookbackHours: 24, maxRuns: 30 },
+      totalRecent: 1,
+      generatedAt: 1000,
+    }
+    const merged = launcher.merge(snapshot, 's1')
+    const mergedRun = merged.runs.find(run => run.harness === 'antigravity')
+    assert.ok(mergedRun)
+    assert.equal(mergedRun.key, 'launch:' + antigravityRun.id)
+    assert.deepEqual(mergedRun.context, { used: 35483, window: 1048576, percent: 3 })
+    assert.equal(merged.runs.find(run => run.harness === 'codex').context, null)
+    assert.deepEqual(snapshot.runs[0].context, { used: 123, window: null, percent: null })
+  } finally {
+    launcher.stop()
+  }
+})
 
 test('parseAntigravityModel splits family and effort suffix', () => {
   assert.deepEqual(parseAntigravityModel('gemini-4-neon-high'), {

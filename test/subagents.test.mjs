@@ -2,8 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
-import { codexSubagentArgs, runCodex } from '../lib/codex.js'
-import { composeAntigravityPrompt, runAntigravity } from '../lib/acp.js'
+import { codexAutoCompactArgs, codexSubagentArgs, runCodex } from '../lib/codex.js'
+import { acpContextFromNotification, composeAntigravityPrompt, runAntigravity } from '../lib/acp.js'
 import { extractAntigravityPrompt } from '../lib/parser.js'
 import { Launcher } from '../lib/launcher.js'
 import { SUBAGENT_DEFAULTS } from '../lib/defaults.js'
@@ -81,6 +81,100 @@ test('runCodex passes the subagent config overrides to the app-server process', 
   } finally {
     if (previous === undefined) delete process.env.FAKE_CODEX_ARGS_FILE
     else process.env.FAKE_CODEX_ARGS_FILE = previous
+    fs.rmSync(temp, { recursive: true, force: true })
+  }
+})
+
+test('codexAutoCompactArgs adds the native auto-compaction limit only for a positive threshold', () => {
+  assert.deepEqual(codexAutoCompactArgs(320000), ['-c', 'model_auto_compact_token_limit=320000'])
+  assert.deepEqual(codexAutoCompactArgs(123456.6), ['-c', 'model_auto_compact_token_limit=123457'])
+  assert.deepEqual(codexAutoCompactArgs(0), [])
+  assert.deepEqual(codexAutoCompactArgs(-1), [])
+  assert.deepEqual(codexAutoCompactArgs(undefined), [])
+  assert.deepEqual(codexAutoCompactArgs('nope'), [])
+})
+
+test('acpContextFromNotification maps usage_update notifications and ignores invalid values', () => {
+  assert.deepEqual(acpContextFromNotification('session/update', {
+    sessionId: 's', update: { sessionUpdate: 'usage_update', used: 35483, size: 1048576 },
+  }), { used: 35483, window: 1048576, percent: 3 })
+  assert.deepEqual(acpContextFromNotification('session/update', {
+    sessionId: 's', update: { sessionUpdate: 'usage_update', used: 0, size: 1048576 },
+  }), { used: 0, window: 1048576, percent: 0 })
+  assert.deepEqual(acpContextFromNotification('session/update', {
+    sessionId: 's', update: { sessionUpdate: 'usage_update', used: 123, size: 'bad' },
+  }), { used: 123, window: null, percent: null })
+  assert.equal(acpContextFromNotification('session/update', {
+    sessionId: 's', update: { sessionUpdate: 'usage_update', used: -1, size: -5 },
+  }), null)
+  assert.equal(acpContextFromNotification('session/update', {
+    sessionId: 's', update: { sessionUpdate: 'usage_update', used: 'x', size: Number.NaN },
+  }), null)
+  assert.equal(acpContextFromNotification('session/update', {
+    sessionId: 's', update: { sessionUpdate: 'agent_message_chunk', used: 1, size: 2 },
+  }), null)
+  assert.equal(acpContextFromNotification('other/method', { update: { sessionUpdate: 'usage_update', used: 1, size: 2 } }), null)
+})
+
+test('runCodex passes the auto-compaction threshold as app-server config overrides', async () => {
+  const temp = tempDir()
+  const argsFile = path.join(temp, 'args.json')
+  const previous = process.env.FAKE_CODEX_ARGS_FILE
+  process.env.FAKE_CODEX_ARGS_FILE = argsFile
+  try {
+    const base = {
+      command: fakeCodex, cwd: temp, model: 'm', effort: 'low', prompt: 'hi',
+      permission: 'readonly', subagents: { allowSubagents: true, maxDepth: 1, maxConcurrent: 4 }, timeoutMs: 10000,
+    }
+    await runCodex({ ...base, autoCompactThresholdTokens: 320000 })
+    let args = JSON.parse(fs.readFileSync(argsFile, 'utf8'))
+    const index = args.indexOf('model_auto_compact_token_limit=320000')
+    assert.ok(index > 0, 'auto-compaction limit is passed')
+    assert.equal(args[index - 1], '-c')
+
+    await runCodex({ ...base, autoCompactThresholdTokens: 0 })
+    args = JSON.parse(fs.readFileSync(argsFile, 'utf8'))
+    assert.equal(args.some(arg => arg.includes('model_auto_compact_token_limit')), false, '0 disables the override')
+
+    await runCodex({ ...base })
+    args = JSON.parse(fs.readFileSync(argsFile, 'utf8'))
+    assert.equal(args.some(arg => arg.includes('model_auto_compact_token_limit')), false, 'omitted threshold adds no override')
+  } finally {
+    if (previous === undefined) delete process.env.FAKE_CODEX_ARGS_FILE
+    else process.env.FAKE_CODEX_ARGS_FILE = previous
+    fs.rmSync(temp, { recursive: true, force: true })
+  }
+})
+
+test('runAntigravity collects usage_update context and sets the auto-compaction environment override', async () => {
+  const temp = tempDir()
+  const envFile = path.join(temp, 'env.json')
+  const previousEnvFile = process.env.FAKE_ACP_ENV_FILE
+  const previousOverride = process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE
+  delete process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE
+  process.env.FAKE_ACP_ENV_FILE = envFile
+  try {
+    const contexts = []
+    const base = {
+      command: fakeAcp, cwd: temp, model: 'gemini-4-hydrogen', effort: 'low', prompt: 'Reply OK',
+      permission: 'readonly', subagents: { allowSubagents: true, maxDepth: 1, maxConcurrent: 4 }, timeoutMs: 10000,
+      onContext: context => contexts.push(context),
+    }
+    const result = await runAntigravity({ ...base, autoCompactThresholdTokens: 320000 })
+    assert.equal(result.stopReason, 'end_turn')
+    assert.equal(result.finalText, 'FAKE ACP OK')
+    assert.deepEqual(contexts, [{ used: 35483, window: 1048576, percent: 3 }])
+    assert.deepEqual(JSON.parse(fs.readFileSync(envFile, 'utf8')), { autoCompactOverride: '320000' })
+
+    contexts.length = 0
+    await runAntigravity({ ...base, autoCompactThresholdTokens: 0 })
+    assert.deepEqual(contexts, [{ used: 35483, window: 1048576, percent: 3 }])
+    assert.deepEqual(JSON.parse(fs.readFileSync(envFile, 'utf8')), { autoCompactOverride: null }, '0 disables the env override')
+  } finally {
+    if (previousEnvFile === undefined) delete process.env.FAKE_ACP_ENV_FILE
+    else process.env.FAKE_ACP_ENV_FILE = previousEnvFile
+    if (previousOverride === undefined) delete process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE
+    else process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE = previousOverride
     fs.rmSync(temp, { recursive: true, force: true })
   }
 })

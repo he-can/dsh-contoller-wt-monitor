@@ -248,6 +248,71 @@ function runCardHarness(fetchImpl) {
   return { render, findAll, stateValues }
 }
 
+function clientDictionaries() {
+  const zhStart = source.indexOf('const zh = {')
+  const enStart = source.indexOf('const en = {')
+  const cssStart = source.indexOf('const CSS = `')
+  assert.ok(zhStart >= 0 && enStart > zhStart && cssStart > enStart, 'client dictionaries found')
+  const context = vm.createContext({})
+  const zh = vm.runInContext(source.slice(zhStart, enStart) + '\n;zh', context)
+  const en = vm.runInContext(source.slice(enStart, cssStart) + '\n;en', context)
+  return { zh, en }
+}
+
+function translate(dict) {
+  return (key, vars) => {
+    const template = Object.prototype.hasOwnProperty.call(dict, key) ? dict[key] : key
+    return String(template).replace(/\{(\w+)\}/g, (match, name) => (
+      vars && Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : match
+    ))
+  }
+}
+
+function nodeText(node) {
+  if (node === null || node === undefined || typeof node === 'boolean') return ''
+  if (typeof node === 'string' || typeof node === 'number') return String(node)
+  if (Array.isArray(node)) return node.map(nodeText).join('')
+  if (typeof node === 'object') return nodeText(node.children || [])
+  return ''
+}
+
+test('RunCard shows context usage with window, without window and hides it when missing in zh and en', () => {
+  const harness = runCardHarness()
+  const { zh, en } = clientDictionaries()
+  assert.equal(zh['context.known'], '上下文 {used} / {window} ({percent}%)')
+  assert.equal(zh['context.noWindow'], '上下文 {used}（窗口未知）')
+  assert.equal(en['context.known'], 'Context {used} / {window} ({percent}%)')
+  assert.equal(en['context.noWindow'], 'Context {used} (window unknown)')
+  const format = value => Number(value || 0).toLocaleString()
+  const base = { key: 'launch:l1', harness: 'antigravity', shortId: 'l1', status: 'running', title: 'Task', steps: [], tokens: {} }
+  const contextNodes = tree => harness.findAll(tree, node => node.props && node.props['data-field'] === 'context')
+
+  const withWindow = { ...base, context: { used: 6005, window: 380000, percent: 2 } }
+  let nodes = contextNodes(harness.render(withWindow, translate(zh)))
+  assert.equal(nodes.length, 1)
+  assert.equal(nodeText(nodes[0]), '上下文 ' + format(6005) + ' / ' + format(380000) + ' (2%)')
+  nodes = contextNodes(harness.render(withWindow, translate(en)))
+  assert.equal(nodes.length, 1)
+  assert.equal(nodeText(nodes[0]), 'Context ' + format(6005) + ' / ' + format(380000) + ' (2%)')
+
+  const withWindowNoPercent = { ...base, context: { used: 500, window: 1000, percent: null } }
+  nodes = contextNodes(harness.render(withWindowNoPercent, translate(en)))
+  assert.equal(nodeText(nodes[0]), 'Context ' + format(500) + ' / ' + format(1000) + ' (50%)')
+
+  const noWindow = { ...base, context: { used: 16629, window: null, percent: null } }
+  nodes = contextNodes(harness.render(noWindow, translate(zh)))
+  assert.equal(nodes.length, 1)
+  assert.equal(nodeText(nodes[0]), '上下文 ' + format(16629) + '（窗口未知）')
+  nodes = contextNodes(harness.render(noWindow, translate(en)))
+  assert.equal(nodes.length, 1)
+  assert.equal(nodeText(nodes[0]), 'Context ' + format(16629) + ' (window unknown)')
+
+  for (const context of [undefined, null, {}, { used: null, window: null, percent: null }, { used: -1, window: 10, percent: null }]) {
+    const tree = harness.render({ ...base, context }, translate(zh))
+    assert.equal(contextNodes(tree).length, 0, JSON.stringify(context))
+  }
+})
+
 test('RunCard resets stopRequested when the run stops running', async () => {
   let resolveFetch
   const fetchImpl = () => new Promise(resolve => { resolveFetch = resolve })
