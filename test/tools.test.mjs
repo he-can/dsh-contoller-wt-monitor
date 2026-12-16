@@ -137,6 +137,24 @@ function sessionExec(sessionId, extra = {}) {
   }
 }
 
+function makeObservedSteps(count) {
+  return Array.from({ length: count }, (_, index) => ({
+    index,
+    rawType: 'response_item',
+    kind: index === count - 1 ? 'tool_call' : 'assistant',
+    status: 'done',
+    at: 1000 + index,
+    durationMs: null,
+    text: 'step-' + index + '-' + 'x'.repeat(300),
+    think: 'hidden thinking',
+    tokens: { input: 1, cacheRead: 2, output: 3 },
+    error: index === count - 1 ? 'E'.repeat(300) : '',
+    tools: index === count - 1
+      ? [{ name: 'shell', args: 'a'.repeat(160), status: 'running', callId: 'call-1' }]
+      : [],
+  }))
+}
+
 test('tool schemas expose no permission parameter and require agent and prompt', () => {
   const { definitions, list, run, start, wait, listRuns, stop } = createDefinitions()
   assert.deepEqual(definitions.map(item => item.name), [
@@ -185,8 +203,12 @@ test('tool schemas expose no permission parameter and require agent and prompt',
   assert.equal(wait.parameters.properties.timeoutMs.minimum, 0)
   assert.equal(wait.parameters.properties.timeoutMs.maximum, 600000)
   assert.equal(wait.isConcurrencySafe(), true)
-  assert.deepEqual(listRuns.parameters.properties, {})
+  assert.equal(listRuns.parameters.properties.runId.type, 'string')
+  assert.equal(listRuns.parameters.properties.recentSteps.type, 'integer')
+  assert.equal(listRuns.parameters.required, undefined)
   assert.equal(listRuns.parameters.additionalProperties, false)
+  assert.match(listRuns.description, /runId/)
+  assert.match(listRuns.description, /recentSteps/)
   assert.equal(listRuns.isConcurrencySafe(), true)
   assert.deepEqual(stop.parameters.required, ['runId'])
   assert.equal(stop.parameters.properties.runId.type, 'string')
@@ -923,6 +945,148 @@ test('list_external_agent_runs lists only the current session, newest first, wit
     const others = JSON.parse(await harness.listRuns.execute({}, sessionExec('session-2')))
     assert.deepEqual(others.runs.map(item => item.runId), [other.runId])
     assert.equal(others.runs[0].status, 'running')
+  } finally {
+    harness.launcher.stop()
+  }
+})
+
+test('list_external_agent_runs with runId returns recent observed steps with limits and copies', async () => {
+  let tick = 1000
+  const controlled = createControlledRunner()
+  const harness = createAsyncHarness({
+    runners: { codex: controlled.runner },
+    now: () => { tick += 10; return tick },
+  })
+  try {
+    const started = JSON.parse(await harness.start.execute({ agent: 'codex', prompt: 'inspect steps' }, sessionExec('session-1')))
+    const run = harness.launcher.runs.get(started.runId)
+    run.observedSteps = makeObservedSteps(25)
+    const list = async (args) => JSON.parse(await harness.listRuns.execute(args, sessionExec('session-1')))
+
+    const withoutRunId = await list({ recentSteps: 5 })
+    assert.equal(withoutRunId.runs.length, 1)
+    for (const key of ['steps', 'totalSteps', 'stepsTruncated']) {
+      assert.equal(key in withoutRunId.runs[0], false)
+    }
+
+    const defaults = await list({ runId: started.runId })
+    assert.equal(defaults.runs.length, 1)
+    assert.equal(defaults.runs[0].steps.length, 10)
+    assert.equal(defaults.runs[0].totalSteps, 25)
+    assert.equal(defaults.runs[0].stepsTruncated, true)
+    assert.deepEqual(defaults.runs[0].steps.map(step => step.at), [1015, 1016, 1017, 1018, 1019, 1020, 1021, 1022, 1023, 1024])
+    for (const step of defaults.runs[0].steps) {
+      assert.deepEqual(Object.keys(step).sort(), ['at', 'error', 'kind', 'status', 'text', 'tools'])
+      for (const key of ['think', 'rawType', 'index', 'tokens', 'durationMs']) {
+        assert.equal(key in step, false)
+      }
+      assert.ok(step.text.length <= 200)
+      assert.ok(step.error.length <= 200)
+      for (const tool of step.tools) {
+        assert.deepEqual(Object.keys(tool).sort(), ['args', 'name', 'status'])
+        assert.equal('callId' in tool, false)
+      }
+    }
+    const lastStep = defaults.runs[0].steps[defaults.runs[0].steps.length - 1]
+    assert.equal(lastStep.kind, 'tool_call')
+    assert.equal(lastStep.text.length, 200)
+    assert.equal(lastStep.error.length, 200)
+    assert.deepEqual(lastStep.tools, [{ name: 'shell', args: 'a'.repeat(160), status: 'running' }])
+
+    const zero = await list({ runId: started.runId, recentSteps: 0 })
+    for (const key of ['steps', 'totalSteps', 'stepsTruncated']) {
+      assert.equal(key in zero.runs[0], false)
+    }
+    for (const value of [-1, 'abc', Number.NaN, null]) {
+      const result = await list({ runId: started.runId, recentSteps: value })
+      assert.equal('steps' in result.runs[0], false, 'invalid recentSteps ' + String(value) + ' omits steps')
+      assert.equal('totalSteps' in result.runs[0], false)
+      assert.equal('stepsTruncated' in result.runs[0], false)
+    }
+    assert.equal((await list({ runId: started.runId, recentSteps: 50 })).runs[0].steps.length, 20)
+    const fractional = await list({ runId: started.runId, recentSteps: 3.9 })
+    assert.equal(fractional.runs[0].steps.length, 3)
+    assert.deepEqual(fractional.runs[0].steps.map(step => step.at), [1022, 1023, 1024])
+
+    const before = JSON.stringify(run.observedSteps)
+    const copy = await list({ runId: started.runId, recentSteps: 2 })
+    copy.runs[0].steps[0].text = 'mutated'
+    copy.runs[0].steps[1].tools[0].name = 'mutated'
+    copy.runs[0].steps[1].tools.push({ name: 'extra', args: '', status: 'done' })
+    copy.runs[0].steps[1].status = 'failed'
+    assert.equal(JSON.stringify(run.observedSteps), before)
+
+    run.observedSteps = makeObservedSteps(3)
+    const small = await list({ runId: started.runId })
+    assert.equal(small.runs[0].steps.length, 3)
+    assert.equal(small.runs[0].totalSteps, 3)
+    assert.equal(small.runs[0].stepsTruncated, false)
+
+    controlled.pending.get('inspect steps').resolve({ status: 'completed', finalText: 'done text' })
+    await harness.launcher.waitRuns([started.runId], 'session-1', { timeoutMs: 1000 })
+    const ended = await list({ runId: started.runId, recentSteps: 1 })
+    assert.equal(ended.runs.length, 1)
+    assert.equal(ended.runs[0].status, 'done')
+    assert.equal(ended.runs[0].steps.length, 1)
+    assert.equal(ended.runs[0].totalSteps, 3)
+  } finally {
+    harness.launcher.stop()
+  }
+})
+
+test('list_external_agent_runs with runId enforces ownership and keeps steps after warningTimeout', async () => {
+  let clock = 100000
+  const controlled = createControlledRunner()
+  const harness = createAsyncHarness({
+    runners: { codex: controlled.runner },
+    now: () => clock,
+  })
+  try {
+    const mine = JSON.parse(await harness.start.execute({ agent: 'codex', prompt: 'mine' }, sessionExec('session-1')))
+    const other = JSON.parse(await harness.start.execute({ agent: 'codex', prompt: 'other' }, sessionExec('session-2')))
+
+    await assert.rejects(
+      () => harness.listRuns.execute({ runId: other.runId }, sessionExec('session-1')),
+      /not found for the current session/,
+    )
+    await assert.rejects(
+      () => harness.listRuns.execute({ runId: 'unknown-run' }, sessionExec('session-1')),
+      /not found for the current session/,
+    )
+    await assert.rejects(
+      () => harness.listRuns.execute({ runId: '' }, sessionExec('session-1')),
+      /runId must be a non-empty string/,
+    )
+    await assert.rejects(
+      () => harness.listRuns.execute({ runId: mine.runId }, { signal: new AbortController().signal }),
+      /requires a calling agent session/,
+    )
+    assert.deepEqual(JSON.parse(await harness.listRuns.execute({}, sessionExec('session-2'))).runs.map(item => item.runId), [other.runId])
+
+    const run = harness.launcher.runs.get(mine.runId)
+    run.observedSteps = makeObservedSteps(3)
+    const running = JSON.parse(await harness.listRuns.execute({ runId: mine.runId, recentSteps: 2 }, sessionExec('session-1')))
+    assert.equal(running.runs.length, 1)
+    assert.equal(running.runs[0].status, 'running')
+    assert.equal(running.runs[0].steps.length, 2)
+    assert.equal(running.runs[0].totalSteps, 3)
+    assert.equal(running.runs[0].stepsTruncated, true)
+
+    clock += 16 * 60 * 1000
+    harness.launcher.autoStopForWarningTimeout(run)
+    assert.equal(run.status, 'failed')
+    assert.equal(run.errorCode, 'warningTimeout')
+    const stopped = JSON.parse(await harness.listRuns.execute({ runId: mine.runId }, sessionExec('session-1')))
+    assert.equal(stopped.runs.length, 1)
+    assert.equal(stopped.runs[0].status, 'failed')
+    assert.equal(stopped.runs[0].errorCode, 'warningTimeout')
+    assert.equal(stopped.runs[0].steps.length, 3)
+    assert.equal(stopped.runs[0].totalSteps, 3)
+    assert.equal(stopped.runs[0].stepsTruncated, false)
+    await assert.rejects(
+      () => harness.listRuns.execute({ runId: other.runId }, sessionExec('session-1')),
+      /not found for the current session/,
+    )
   } finally {
     harness.launcher.stop()
   }

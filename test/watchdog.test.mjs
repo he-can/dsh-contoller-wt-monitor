@@ -6,6 +6,7 @@ import vm from 'node:vm'
 import { DEFAULT_CONFIG, normalizeConfig } from '../lib/monitor.js'
 import {
   Launcher, evaluateRunWarnings, mergeLauncherRuns, buildWatchdogNotice, buildCompletionNotice, COMPLETION_BATCH_MS,
+  IN_FLIGHT_STALL_WARN_MS,
 } from '../lib/launcher.js'
 import { LaunchFailure } from '../lib/failure.js'
 
@@ -303,6 +304,82 @@ test('matched log runs report stalled from log progress and clear when the log a
   } finally {
     launcher.stop()
   }
+})
+
+test('in-flight tools extend the stall threshold to 15 minutes without changing loops', () => {
+  const MINUTE = 60 * 1000
+  const runningTool = (name = 'shell', args = 'sleep') => ({
+    kind: 'tool_call',
+    tools: [{ name, args, status: 'running' }],
+  })
+  const finishedTool = (status) => ({
+    kind: 'tool_call',
+    tools: [{ name: 'shell', args: 'ls', status }],
+  })
+  const warn = (steps, now, extra = {}) => evaluateRunWarnings({
+    status: 'running', steps, now, lastProgressAt: 0, observable: true,
+    stallWarnAfterMs: 180000, loopWarnRepeats: 5, ...extra,
+  })
+  assert.equal(IN_FLIGHT_STALL_WARN_MS, 15 * MINUTE)
+
+  const inFlight = [runningTool()]
+  assert.deepEqual(warn(inFlight, 3 * MINUTE), [])
+  assert.deepEqual(warn(inFlight, 14 * MINUTE), [])
+  assert.deepEqual(warn(inFlight, IN_FLIGHT_STALL_WARN_MS), [])
+  assert.deepEqual(warn(inFlight, IN_FLIGHT_STALL_WARN_MS + 1), [
+    { code: 'stalled', inactiveMs: IN_FLIGHT_STALL_WARN_MS + 1 },
+  ])
+
+  assert.deepEqual(warn(inFlight, 29 * MINUTE, { stallWarnAfterMs: 30 * MINUTE }), [])
+  assert.deepEqual(warn(inFlight, 30 * MINUTE + 1, { stallWarnAfterMs: 30 * MINUTE }), [
+    { code: 'stalled', inactiveMs: 30 * MINUTE + 1 },
+  ])
+  assert.deepEqual(warn(inFlight, 14 * MINUTE, { stallWarnAfterMs: 30000 }), [])
+  assert.deepEqual(warn(inFlight, IN_FLIGHT_STALL_WARN_MS + 1, { stallWarnAfterMs: 30000 }), [
+    { code: 'stalled', inactiveMs: IN_FLIGHT_STALL_WARN_MS + 1 },
+  ])
+
+  for (const status of ['done', 'failed']) {
+    const steps = [finishedTool(status)]
+    assert.deepEqual(warn(steps, 3 * MINUTE), [])
+    assert.deepEqual(warn(steps, 3 * MINUTE + 1), [{ code: 'stalled', inactiveMs: 3 * MINUTE + 1 }])
+  }
+  assert.deepEqual(warn([runningTool(), finishedTool('done')], 3 * MINUTE + 1), [
+    { code: 'stalled', inactiveMs: 3 * MINUTE + 1 },
+  ])
+  const trailing = [runningTool(), { kind: 'tool_result', tools: [] }, { kind: 'assistant', tools: [] }, { kind: 'thinking', tools: [] }]
+  assert.deepEqual(warn(trailing, 14 * MINUTE), [])
+  assert.deepEqual(warn(trailing, IN_FLIGHT_STALL_WARN_MS + 1), [
+    { code: 'stalled', inactiveMs: IN_FLIGHT_STALL_WARN_MS + 1 },
+  ])
+
+  assert.deepEqual(evaluateRunWarnings({
+    status: 'running', steps: [], now: 6 * MINUTE, lastProgressAt: 0, observable: false,
+    stallWarnAfterMs: 180000, loopWarnRepeats: 5,
+  }), [])
+  assert.deepEqual(evaluateRunWarnings({
+    status: 'running', steps: [], now: 6 * MINUTE + 1, lastProgressAt: 0, observable: false,
+    stallWarnAfterMs: 180000, loopWarnRepeats: 5,
+  }), [{ code: 'stalled', inactiveMs: 6 * MINUTE + 1 }])
+
+  const repeated = Array.from({ length: 5 }, () => runningTool('shell', 'npm test'))
+  assert.deepEqual(warn(repeated, 14 * MINUTE), [
+    { code: 'possibleLoop', tool: 'shell', args: 'npm test', count: 5 },
+  ])
+  assert.deepEqual(warn(repeated, IN_FLIGHT_STALL_WARN_MS + 1), [
+    { code: 'stalled', inactiveMs: IN_FLIGHT_STALL_WARN_MS + 1 },
+    { code: 'possibleLoop', tool: 'shell', args: 'npm test', count: 5 },
+  ])
+})
+
+test('merged snapshot warnings use the same in-flight stall threshold', () => {
+  const options = { stallWarnAfterMs: 30000, loopWarnRepeats: 5 }
+  const steps = [{ kind: 'tool_call', tools: [{ name: 'shell', args: 'sleep', status: 'running' }] }]
+  const snapshot = () => baseSnapshot([logRun({ updatedAt: 1000, steps, stepCount: 1 })])
+  assert.deepEqual(mergeLauncherRuns(snapshot(), [], 'sess', 1000 + 3 * 60 * 1000 + 1, options).runs[0].warnings, [])
+  assert.deepEqual(mergeLauncherRuns(snapshot(), [], 'sess', 1000 + 14 * 60 * 1000, options).runs[0].warnings, [])
+  const late = mergeLauncherRuns(snapshot(), [], 'sess', 1000 + IN_FLIGHT_STALL_WARN_MS + 1, options)
+  assert.deepEqual(late.runs[0].warnings, [{ code: 'stalled', inactiveMs: IN_FLIGHT_STALL_WARN_MS + 1 }])
 })
 
 test('possibleLoop warns only for consecutive identical tool calls reaching the threshold', () => {
@@ -920,6 +997,82 @@ test('user response after the warning condition starts but before detection supp
     assert.equal(early.fake.pending().length, 1)
   } finally {
     early.stop()
+  }
+})
+
+test('in-flight stalled episode starts 15 minutes after progress and stays frozen', async () => {
+  const running = [{ kind: 'tool_call', tools: [{ name: 'shell', args: 'sleep 600', status: 'running' }] }]
+  const h = createAutoStopHarness({})
+  const run = await h.startRun()
+  try {
+    h.setLog(logRun({ updatedAt: 100000, startedAt: 100000, steps: running, stepCount: 1 }))
+    h.setClock(100000 + 3 * 60 * 1000 + 1)
+    h.launcher.checkWatchdog()
+    assert.deepEqual(run.warnings, [])
+    h.setClock(100000 + 14 * 60 * 1000)
+    h.launcher.checkWatchdog()
+    assert.deepEqual(run.warnings, [])
+
+    h.setClock(100000 + IN_FLIGHT_STALL_WARN_MS + 1)
+    h.launcher.checkWatchdog()
+    assert.deepEqual(run.warnings, [{ code: 'stalled', inactiveMs: IN_FLIGHT_STALL_WARN_MS + 1 }])
+    assert.equal(run.warningEpisodeSince, 100000 + IN_FLIGHT_STALL_WARN_MS)
+
+    run.observedSteps = [{ kind: 'tool_call', tools: [{ name: 'shell', args: 'ls', status: 'done' }] }]
+    h.setClock(100000 + IN_FLIGHT_STALL_WARN_MS + 2)
+    h.launcher.checkWatchdog()
+    assert.equal(run.warningEpisodeSince, 100000 + IN_FLIGHT_STALL_WARN_MS, 'episode start stays frozen')
+  } finally {
+    h.stop()
+  }
+
+  const upper = createAutoStopHarness({ config: { stallWarnAfterMs: 30 * 60 * 1000 } })
+  const upperRun = await upper.startRun()
+  try {
+    upper.setLog(logRun({ updatedAt: 100000, startedAt: 100000, steps: running, stepCount: 1 }))
+    upper.setClock(100000 + IN_FLIGHT_STALL_WARN_MS + 1)
+    upper.launcher.checkWatchdog()
+    assert.deepEqual(upperRun.warnings, [], 'configured 30 minute threshold still wins')
+    upper.setClock(100000 + 30 * 60 * 1000 + 1)
+    upper.launcher.checkWatchdog()
+    assert.deepEqual(upperRun.warnings, [{ code: 'stalled', inactiveMs: 30 * 60 * 1000 + 1 }])
+    assert.equal(upperRun.warningEpisodeSince, 100000 + 30 * 60 * 1000)
+  } finally {
+    upper.stop()
+  }
+})
+
+test('in-flight stalled warnings honor the episode start when deciding user reply races', async () => {
+  const running = [{ kind: 'tool_call', tools: [{ name: 'shell', args: 'sleep 600', status: 'running' }] }]
+  const early = createAutoStopHarness({})
+  const earlyRun = await early.startRun()
+  try {
+    early.setLog(logRun({ updatedAt: 100000, startedAt: 100000, steps: running, stepCount: 1 }))
+    early.setClock(100000 + IN_FLIGHT_STALL_WARN_MS - 1)
+    assert.equal(early.launcher.noteUserResponse('sess'), false)
+    early.setClock(100000 + IN_FLIGHT_STALL_WARN_MS + 1)
+    early.launcher.checkWatchdog()
+    assert.equal(earlyRun.warningEpisodeSince, 100000 + IN_FLIGHT_STALL_WARN_MS)
+    assert.equal(early.deliver(earlyRun), true, 'reply before the episode start does not suppress auto-stop')
+    assert.equal(early.fake.pending().length, 1)
+  } finally {
+    early.stop()
+  }
+
+  const timely = createAutoStopHarness({})
+  const timelyRun = await timely.startRun()
+  try {
+    timely.setLog(logRun({ updatedAt: 100000, startedAt: 100000, steps: running, stepCount: 1 }))
+    timely.setClock(100000 + IN_FLIGHT_STALL_WARN_MS)
+    assert.equal(timely.launcher.noteUserResponse('sess'), false)
+    timely.setClock(100000 + IN_FLIGHT_STALL_WARN_MS + 1)
+    timely.launcher.checkWatchdog()
+    assert.equal(timelyRun.warningEpisodeSince, 100000 + IN_FLIGHT_STALL_WARN_MS)
+    assert.equal(timely.deliver(timelyRun), false, 'reply at the episode start suppresses auto-stop')
+    assert.equal(timelyRun.warningAutoStopCanceled, true)
+    assert.equal(timely.fake.pending().length, 0)
+  } finally {
+    timely.stop()
   }
 })
 
