@@ -467,6 +467,7 @@ test('DefaultsForm loads, validates and saves subagent settings and permissions'
   assert.ok(harness.byClass(tree, 'agm-note').some(node => node.children.includes('defaults.subagents.antigravityNote')))
   assert.ok(harness.byClass(tree, 'agm-note').some(node => node.children.includes('defaults.subagents.codexNote')))
   assert.ok(harness.byClass(tree, 'agm-note').some(node => node.children.includes('defaults.permissionNote')))
+  assert.ok(harness.byClass(tree, 'agm-note').some(node => node.children.includes('defaults.autoCompactNote')))
 
   numbers[2].props.onChange({ target: { value: '9' } })
   tree = harness.render()

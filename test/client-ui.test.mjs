@@ -276,6 +276,16 @@ function nodeText(node) {
   return ''
 }
 
+test('client dictionaries include the auto-compaction limit note in zh and en', () => {
+  const { zh, en } = clientDictionaries()
+  assert.match(zh['defaults.autoCompactNote'], /仅对 Codex 生效/)
+  assert.match(zh['defaults.autoCompactNote'], /Antigravity/)
+  assert.match(zh['defaults.autoCompactNote'], /只显示上下文占用/)
+  assert.match(en['defaults.autoCompactNote'], /only to Codex/)
+  assert.match(en['defaults.autoCompactNote'], /Antigravity/)
+  assert.match(en['defaults.autoCompactNote'], /default compaction threshold/)
+})
+
 test('RunCard shows context usage with window, without window and hides it when missing in zh and en', () => {
   const harness = runCardHarness()
   const { zh, en } = clientDictionaries()

@@ -62,6 +62,7 @@ window.__ModuleLoader__.load({
       'defaults.loadFailed': '模型选项加载失败。',
       'defaults.retry': '重试',
       'defaults.fallbackNote': '模型探测失败，当前显示内置回退列表；保存时不做模型校验。',
+      'defaults.autoCompactNote': '原生自动压缩阈值目前仅对 Codex 生效；Antigravity（agy acp 1.5.31）忽略该环境变量，只显示上下文占用并使用默认压缩阈值。',
       'defaults.error.invalidBody': '请求无效。',
       'defaults.error.invalidDefaults': '没有可保存的默认模型。',
       'defaults.error.invalidHarness': '外部 agent 无效。',
@@ -167,6 +168,7 @@ window.__ModuleLoader__.load({
       'defaults.loadFailed': 'Could not load model choices.',
       'defaults.retry': 'Retry',
       'defaults.fallbackNote': 'Model detection failed; showing the built-in fallback list and saving without model validation.',
+      'defaults.autoCompactNote': 'The native auto-compaction threshold currently applies only to Codex; Antigravity (agy acp 1.5.31) ignores this environment variable and only displays context usage using its default compaction threshold.',
       'defaults.error.invalidBody': 'Invalid request.',
       'defaults.error.invalidDefaults': 'Nothing to save.',
       'defaults.error.invalidHarness': 'Invalid external agent.',
@@ -765,6 +767,7 @@ window.__ModuleLoader__.load({
       if (options) {
         body.push(h('div', { className: 'agm-note', key: 'hint' }, t('defaults.hint')))
         if (anyFallback) body.push(h('div', { className: 'agm-note', key: 'fallback' }, t('defaults.fallbackNote')))
+        body.push(h('div', { className: 'agm-note', key: 'auto-compact-note' }, t('defaults.autoCompactNote')))
         for (const name of harnesses) {
           const harnessOptions = harnessOf(options, name)
           const models = harnessOptions && Array.isArray(harnessOptions.models) ? harnessOptions.models : []

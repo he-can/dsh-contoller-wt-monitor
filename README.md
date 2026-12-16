@@ -122,10 +122,10 @@ Host 按 `watchdogIntervalMs`（默认 30 秒）定时巡检运行中的 run，�
 
 ## 原生 auto-compaction 阈值
 
-配置项 `autoCompactThresholdTokens`（默认 `320000`，`0` 表示禁用；正整数四舍五入后限制在 `10000–10000000`，非法/缺失回退默认）只对**插件 Launcher 启动的外部运行**生效，用于让外部 agent 自己执行原生 auto-compaction（不会新起 agent 或生成交接文档）：
+配置项 `autoCompactThresholdTokens`（默认 `320000`，`0` 表示禁用；正整数四舍五入后限制在 `10000–10000000`，非法/缺失回退默认）只对**插件 Launcher 启动的外部运行**生效，用于让外部 agent 自己执行原生 auto-compaction（不会新起 agent 或生成交接文档）。**该阈值目前仅对 Codex 生效（已验证）**：
 
-- Codex：启动 `codex app-server --stdio` 时在子代理配置参数后追加 `-c model_auto_compact_token_limit=<阈值>`（阈值 > 0 时）；阈值 `0` 时不传。
-- Antigravity：启动 `agy acp` 时仅在本次子进程环境中传入 `AGY_CLI_AUTO_COMPACT_OVERRIDE=<阈值>`（阈值 > 0 时）；阈值 `0` 时不传。
+- Codex：启动 `codex app-server --stdio` 时在子代理配置参数后追加 `-c model_auto_compact_token_limit=<阈值>`（阈值 > 0 时）；阈值 `0` 时不传。实测 32k 与 128k 都会触发 Codex 原生压缩。
+- Antigravity：启动 `agy acp` 时仍会在本次子进程环境中传入 `AGY_CLI_AUTO_COMPACT_OVERRIDE=<阈值>`（阈值 > 0 时；阈值 `0` 时不传），但 `agy` 1.5.31 的 ACP 模式**不读取**该环境变量——它只在交互式 TUI 与 `agy --print`（stream-json）模式生效，`agy acp` 不初始化对应存储、也没有任何 ACP flag/配置项/协议选项可覆盖压缩阈值（ACP 只支持 mode/model/thought_level）。实测 Hydrogen 与 Neon 在 ACP 模式下上下文到 ~164k token 仍未触发压缩（阈值设 32k/128k 结果相同）。因此 Antigravity 运行继续使用其默认自动压缩阈值；插件**未实现** `--print` 通道，也不会自动注入 `/compact`，Antigravity 仍会显示上下文占用。保留环境变量注入仅为兼容未来 agy 版本。
 - 不修改 `~/.dsh` profile、`~/.codex`、`~/.gemini`，不影响 `probeCodex` / `probeAntigravity` 与 DSH 原生子代理；原生子代理继续使用其自身配置。
 - 启动前不会读取模型上下文窗口校验阈值，也不保证外部 CLI 一定遵守该配置；当前默认 `320000` 低于常见窗口（如 Hydrogen 1048576、Codex 380000）。
 
@@ -229,7 +229,7 @@ Host 按 `watchdogIntervalMs`（默认 30 秒）定时巡检运行中的 run，�
     probeTimeoutMs: 15000     # 模型选项探测超时，1000–120000
     launchTimeoutMs: 1800000  # 单次 AI 工具派单最长运行时间，超时会终止子进程并标记失败
     defaultPermission: readonly  # 该 harness 未保存合法 permission 时的回退默认权限：readonly 或 allow（面板保存的 defaults.json 优先）
-    autoCompactThresholdTokens: 320000  # 插件启动的外部运行的原生 auto-compaction 阈值（token），0 禁用，正整数限制在 10000–10000000；默认 320000
+    autoCompactThresholdTokens: 320000  # 插件启动的外部运行的原生 auto-compaction 阈值（token），0 禁用，正整数限制在 10000–10000000；默认 320000（目前仅对 Codex 生效，Antigravity 的 agy acp 忽略）
 ```
 
 ## 限制
@@ -246,4 +246,4 @@ Host 按 `watchdogIntervalMs`（默认 30 秒）定时巡检运行中的 run，�
 - 巡检警告只是启发式提示：无法判断语义上的死循环（不同参数的反复无效重试不会触发 `possibleLoop`）；`stalled` 依赖日志更新时间和步骤/token 变化，看不到日志的 launcher-only run 只能按启动/最后活动时间并以 2 倍阈值宽松判断，最后一个含工具的步骤中仍有工具在途时阈值至少放宽到 15 分钟（若该 running 状态是日志残留，会相应延迟 stalled 告警），且日志-only run 可能随 `staleAfterMs` 变成 `done` 而自动清除警告。警告本身不会立即停止运行；只有在提醒真正进入会话后用户超过 `warningAutoStopAfterMs` 未响应才会自动停止该 Launcher run（提醒失败/无 live Agent/仅入队未真正进入会话不自动停止），否则需要手动点「停止」。
 - 该分区和侧边栏标签页只列出当前会话发起的外部运行，不显示其它会话的近期运行，也不读取 git diff。
 - Windows 下通过 `.cmd` / `.bat` 启动的命令（如某些 CLI shim）显式经 `cmd.exe /d /s /c` 执行并对可执行路径与参数严格引用；参数包含 `"`、`%`、`!`、`&`、`|`、`<`、`>`、`^`、括号、换行或 NUL 时直接报错拒绝，可执行路径包含 `"`、`%`、`!`、换行或 NUL 时同样拒绝，不会静默转义。
-- 上下文占用依赖内部日志/协议字段：Codex 新会话记录 `last_token_usage`/`model_context_window`，旧日志或缺失字段时为 `null`；Antigravity transcript 不提供窗口，日志回退只有 `used`（`percent` 为 `null`），只有 ACP `usage_update` 才给窗口；压缩后 Codex 的上下文会清空直到下一条 `token_count`。自动压缩阈值不在启动前对模型窗口校验，是否生效取决于外部 CLI 是否支持并遵守 `AGY_CLI_AUTO_COMPACT_OVERRIDE` / `model_auto_compact_token_limit`。
+- 上下文占用依赖内部日志/协议字段：Codex 新会话记录 `last_token_usage`/`model_context_window`，旧日志或缺失字段时为 `null`；Antigravity transcript 不提供窗口，日志回退只有 `used`（`percent` 为 `null`），只有 ACP `usage_update` 才给窗口；压缩后 Codex 的上下文会清空直到下一条 `token_count`。自动压缩阈值不在启动前对模型窗口校验，当前仅 Codex 的 `-c model_auto_compact_token_limit` 生效（已实测触发原生压缩）；Antigravity 的 `AGY_CLI_AUTO_COMPACT_OVERRIDE` 对 `agy` 1.5.31 的 `agy acp` 不生效（ACP 模式不读取该环境变量，也无对应参数/配置项），Antigravity 运行仍使用默认压缩阈值并只显示上下文占用。
