@@ -365,10 +365,85 @@ test('run tool rejects invalid directories without probing options or calling th
     })
     await assert.rejects(
       () => nonGit.run.execute({ agent: 'codex', prompt: 'x', directory: worktree }, createExec()),
-      /Only when the current session is inside a git repository can directory be specified; omit directory to use the session working directory\./,
+      (error) => /is not a registered git worktree root/.test(error.message)
+        && /git worktrees could not be read for the session directory/.test(error.message)
+        && /or the target directory/.test(error.message)
+        && /Omit directory to use the session working directory\./.test(error.message),
     )
     assert.equal(optionCalls, 0)
     assert.equal(runCalls, 0)
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true })
+  }
+})
+
+test('run tool accepts a registered worktree root when the session directory is not a git repository', async () => {
+  const temp = fs.mkdtempSync(path.join(import.meta.dirname, '.tmp-nongit-'))
+  try {
+    const sessionCwd = path.join(temp, 'plain-session')
+    const worktree = path.join(temp, 'repo-task')
+    const nested = path.join(worktree, 'sub')
+    const repo = path.join(temp, 'repo')
+    fs.mkdirSync(sessionCwd)
+    fs.mkdirSync(worktree)
+    fs.mkdirSync(nested)
+    const realSession = fs.realpathSync(sessionCwd)
+    const realWorktree = fs.realpathSync(worktree)
+    const realNested = fs.realpathSync(nested)
+    const key = (value) => process.platform === 'win32' ? value.toLowerCase() : value
+    const rootsByCwd = new Map([
+      [key(sessionCwd), null],
+      [key(realSession), null],
+      [key(realWorktree), [repo, realWorktree]],
+      [key(realNested), [repo, realWorktree]],
+    ])
+    const listCalls = []
+    const listWorktrees = async (cwd) => {
+      listCalls.push(cwd)
+      const roots = rootsByCwd.get(key(cwd))
+      if (!roots) throw new Error('not a git repository')
+      return roots
+    }
+    const { run, calls } = createDefinitions({ getDirectory: () => sessionCwd, listWorktrees })
+
+    const result = await run.execute({ agent: 'codex', prompt: 'Do the task', directory: worktree }, createExec())
+    assert.deepEqual(listCalls, [sessionCwd, realWorktree])
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].context.cwd, realWorktree)
+    assert.ok(result.includes(' · directory ' + realWorktree + '\n'))
+    assert.match(result, /FINAL ANSWER/)
+
+    listCalls.length = 0
+    await assert.rejects(
+      () => run.execute({ agent: 'codex', prompt: 'x', directory: nested }, createExec()),
+      (error) => /is not a registered git worktree root\./.test(error.message)
+        && !/current repository/.test(error.message)
+        && error.message.includes('Allowed worktrees:')
+        && error.message.includes(realWorktree),
+    )
+    assert.deepEqual(listCalls, [sessionCwd, realNested])
+    assert.equal(calls.length, 1)
+
+    listCalls.length = 0
+    await assert.rejects(
+      () => run.execute({ agent: 'codex', prompt: 'x', directory: sessionCwd }, createExec()),
+      (error) => /is not a registered git worktree root/.test(error.message)
+        && /git worktrees could not be read for the session directory/.test(error.message)
+        && /Omit directory to use the session working directory\./.test(error.message),
+    )
+    assert.deepEqual(listCalls, [sessionCwd, realSession])
+    assert.equal(calls.length, 1)
+
+    const gitCalls = []
+    const gitSession = createDefinitions({
+      getDirectory: () => repo,
+      listWorktrees: async (cwd) => { gitCalls.push(cwd); return [repo] },
+    })
+    await assert.rejects(
+      () => gitSession.run.execute({ agent: 'codex', prompt: 'x', directory: worktree }, createExec()),
+      /is not a registered git worktree root of the current repository/,
+    )
+    assert.deepEqual(gitCalls, [repo])
   } finally {
     fs.rmSync(temp, { recursive: true, force: true })
   }
@@ -428,6 +503,39 @@ test('listGitWorktrees and resolveWorktreeDirectory accept a real git worktree r
       () => resolveWorktreeDirectory(path.join(worktree, 'sub'), repo),
       /is not a registered git worktree root of the current repository/,
     )
+    const nonGit = path.join(temp, 'plain')
+    fs.mkdirSync(nonGit)
+    const previousCeiling = process.env.GIT_CEILING_DIRECTORIES
+    process.env.GIT_CEILING_DIRECTORIES = fs.realpathSync(temp)
+    try {
+      assert.equal(await resolveWorktreeDirectory(worktree, nonGit), realWorktree)
+      assert.equal(await resolveWorktreeDirectory(repo, nonGit), realRepo)
+      await assert.rejects(
+        () => resolveWorktreeDirectory(path.join(worktree, 'sub'), nonGit),
+        /is not a registered git worktree root\./,
+      )
+      await assert.rejects(
+        () => resolveWorktreeDirectory(nonGit, nonGit),
+        (error) => /is not a registered git worktree root/.test(error.message)
+          && /git worktrees could not be read for the session directory/.test(error.message),
+      )
+      const otherRepo = path.join(temp, 'other-repo')
+      const otherWorktree = path.join(temp, 'other-repo-task')
+      fs.mkdirSync(otherRepo)
+      git(otherRepo, ['init'])
+      fs.writeFileSync(path.join(otherRepo, 'README.md'), 'other\n')
+      git(otherRepo, ['add', 'README.md'])
+      git(otherRepo, ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', 'commit', '-m', 'init'])
+      git(otherRepo, ['worktree', 'add', otherWorktree, '-b', 'other-branch'])
+      await assert.rejects(
+        () => resolveWorktreeDirectory(otherWorktree, repo),
+        /is not a registered git worktree root of the current repository/,
+      )
+      assert.equal(await resolveWorktreeDirectory(otherWorktree, nonGit), fs.realpathSync(otherWorktree))
+    } finally {
+      if (previousCeiling === undefined) delete process.env.GIT_CEILING_DIRECTORIES
+      else process.env.GIT_CEILING_DIRECTORIES = previousCeiling
+    }
   } finally {
     fs.rmSync(temp, { recursive: true, force: true })
   }

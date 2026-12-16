@@ -146,7 +146,7 @@ Host 按 `watchdogIntervalMs`（默认 30 秒）定时巡检运行中的 run，�
 - 省略 `model` / `effort` 使用用户保存或探测得到的默认值；显式传入则覆盖。只传 `model` 时，`effort` 优先用该模型的默认思考强度。
 - 校验 model/effort：选项探测成功时必须是列表中的值，无效时返回可读错误并列出可用值，提示调用 `list_external_agent_models`；探测失败时只校验格式。prompt 不能为空，最长 20000 字符。
 - 权限使用该 harness 解析后的默认权限（已保存的 `defaults.json` 值优先，否则回退插件 Config 的 `defaultPermission`，默认 `readonly`）；**工具参数里没有 `permission` 字段，AI 不能通过参数提权**。
-- `directory` 可选，只允许当前仓库的 git worktree：必须是绝对路径，且与当前会话 cwd 所在 git 仓库的已登记 worktree 根目录（`git worktree list --porcelain`，两侧都做真实路径解析）完全相等；Windows 下比较不区分大小写。不接受相对路径、不存在的路径、非目录、worktree 子目录、其它仓库、指向仓库外的符号链接；当前会话不在 git 仓库（或无法读取 worktree 列表）时不能指定。校验失败会返回可读错误并列出允许的 worktree 路径，不会启动外部 agent。省略时使用会话工作目录。
+- `directory` 可选，只允许已登记的 git worktree 根目录：必须是绝对路径，并对目标目录做真实路径解析后与 worktree 列表（`git worktree list --porcelain`，各根目录同样做真实路径解析）中的某一项完全相等；Windows 下比较不区分大小写。会话 cwd 在 git 仓库内时，只接受与会话 cwd 同一 git 仓库的已登记 worktree 根目录，其它仓库的 worktree、worktree 子目录、指向非 worktree 的符号链接都会被拒绝；会话 cwd 不在 git 仓库内时，改为在目标目录自身所属仓库中校验它是否是已登记的 worktree 根目录（普通目录、非仓库子目录仍拒绝）。不接受相对路径、不存在的路径、非目录；会话不在 git 仓库且无法从目标目录读取 worktree 列表时同样拒绝。校验失败会返回可读错误（会话仓库不匹配时列出允许的 worktree 路径），不会启动外部 agent。省略时使用会话工作目录。
 - 校验通过的 `directory` 作为外部 agent 的 cwd 传给 Launcher（ACP `session/new` / Codex `thread/start` 的工作目录，也就是沙箱根目录），因此可以在 worktree 中运行而不被沙箱拒绝；省略时保持使用当前 DSH 会话的工作目录（优先使用 workingDirectory 记录，取不到时用会话日志里的 cwd），复用现有 Launcher 的 ACP（`agy acp --process-per-session --sandbox`）或 Codex app-server（`codex app-server --stdio`）启动流程。
 - 调用会**等待运行结束**，成功后返回状态行和外部 agent 的最终回答文本；状态行格式为 `External agent completed: <agent> · model <model> · effort <effort> · run <id> · directory <path>`，显式标出本次运行的工作目录。失败时抛出可读错误（包含错误码与原因）。最终回答文本来自 ACP 的 `session/update` 消息块和 Codex app-server 的 agentMessage 通知；上游协议未提供文本时返回状态行加“没有返回文本”的说明。
 - 同时运行的任务最多 4 个（超过返回可读错误）；单次运行超时由 `launchTimeoutMs` 控制，超时会终止子进程。
@@ -244,7 +244,7 @@ Host 按 `watchdogIntervalMs`（默认 30 秒）定时巡检运行中的 run，�
 - 选项探测失败时界面显示内置回退列表，保存不做模型列表校验，AI 工具也只校验格式；如果保存/指定的模型实际不可用，会在启动或运行时报错。
 - 运行权限按 harness 保存在面板设置（`defaults.json`）中，属于用户级设置，未保存或值非法时回退插件 Config 的 `defaultPermission`（默认 `readonly`）；AI 工具参数不能更改。只读权限下 Antigravity 对 `session/request_permission` 一律返回 `cancelled`；Codex 使用 `sandbox: "read-only"` + `approvalPolicy: "never"`。配置为 `allow` 时 Antigravity 选择第一个 `allow_once` / `allow_always`，Codex 使用 `workspace-write` + `on-request` 并自动应答审批请求；不会使用 `danger-full-access`。Codex 的最终 sandbox 仍受其自身平台与配置策略影响。
 - 只能停止本插件 Launcher 启动且仍为 running 的运行（面板上带 `cancellable: true` 的卡片）。插件重载后内存记录丢失，或 DSH 原生 `subagent_antigravity` / `subagent_codex` 产生的纯日志运行没有进程句柄，无法通过 `/cancel` 取消；已结束的运行返回 409 `notRunning`。
-- `directory` 只允许当前会话所在 git 仓库已登记的 worktree 根目录：不检查 worktree 是否干净或有未提交改动，也不检查分支，派单前请自行保证每个写任务独占独立 worktree；非 git 会话不能指定 `directory`，只能省略并使用会话工作目录。
+- `directory` 只允许已登记的 git worktree 根目录（会话在 git 仓库内时须与当前会话同一仓库，会话不在 git 仓库内时须是目标目录自身仓库已登记的 worktree 根目录）：不检查 worktree 是否干净或有未提交改动，也不检查分支，派单前请自行保证每个写任务独占独立 worktree；非 git 会话仍可传合法的已登记 git worktree 根目录，否则省略并使用会话工作目录。
 - 巡检警告只是启发式提示：无法判断语义上的死循环（不同参数的反复无效重试不会触发 `possibleLoop`）；`stalled` 依赖日志更新时间和步骤/token 变化，看不到日志的 launcher-only run 只能按启动/最后活动时间并以 2 倍阈值宽松判断，最后一个含工具的步骤中仍有工具在途时阈值至少放宽到 15 分钟（若该 running 状态是日志残留，会相应延迟 stalled 告警），且日志-only run 可能随 `staleAfterMs` 变成 `done` 而自动清除警告。警告本身不会立即停止运行；只有在提醒真正进入会话后用户超过 `warningAutoStopAfterMs` 未响应才会自动停止该 Launcher run（提醒失败/无 live Agent/仅入队未真正进入会话不自动停止），否则需要手动点「停止」。
 - 该分区和侧边栏标签页只列出当前会话发起的外部运行，不显示其它会话的近期运行，也不读取 git diff。
 - Windows 下通过 `.cmd` / `.bat` 启动的命令（如某些 CLI shim）显式经 `cmd.exe /d /s /c` 执行并对可执行路径与参数严格引用；参数包含 `"`、`%`、`!`、`&`、`|`、`<`、`>`、`^`、括号、换行或 NUL 时直接报错拒绝，可执行路径包含 `"`、`%`、`!`、换行或 NUL 时同样拒绝，不会静默转义。
