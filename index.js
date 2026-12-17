@@ -364,19 +364,19 @@ export function apply(ctx, config = {}) {
     const url = new URL(req.url ?? OPTIONS_PATH, 'http://localhost')
     const sessionId = url.searchParams.get('sessionId') ?? ''
     const cwd = sessionId ? monitor.sessionCwd(sessionId) : null
-    launcher.getOptions({ cwd: cwd || undefined })
-      .then((options) => {
-        const saved = defaultsStore.read()
-        sendJson(res, 200, {
-          ...options,
-          defaults: resolveDefaults(options, saved),
-          autoCompactThresholdTokens: effectiveAutoCompactThreshold(saved, normalizedConfig),
-        })
+    try {
+      const { options, pending } = launcher.getOptionsSnapshot({ cwd: cwd || undefined })
+      const saved = defaultsStore.read()
+      sendJson(res, 200, {
+        ...options,
+        pending: Boolean(pending),
+        defaults: resolveDefaults(options, saved),
+        autoCompactThresholdTokens: effectiveAutoCompactThreshold(saved, normalizedConfig),
       })
-      .catch((error) => {
-        launcher.diag('options route: ' + String(error?.message ?? error).slice(0, 200))
-        sendJson(res, 500, { error: 'optionsUnavailable' })
-      })
+    } catch (error) {
+      launcher.diag('options route: ' + String(error?.message ?? error).slice(0, 200))
+      sendJson(res, 500, { error: 'optionsUnavailable' })
+    }
   }, 'antigravity-monitor: options route')
 
   register(DEFAULTS_PATH, (req, res, peer) => {
@@ -401,40 +401,40 @@ export function apply(ctx, config = {}) {
         })
         return
       }
-      launcher.getOptions({ cwd: cwd || undefined })
-        .then((options) => {
-          const failure = validateSelections(parsed.value.harnesses, options)
-          if (failure) {
-            sendJson(res, 400, {
-              error: failure.error,
-              message: failure.message,
-              harness: failure.harness,
-            })
-            return
-          }
-          const saved = mergeDefaults(
-            defaultsStore.read(),
-            parsed.value.harnesses,
-            parsed.value.autoCompactThresholdTokens,
-          )
-          try {
-            defaultsStore.write(saved)
-          } catch (error) {
-            launcher.diag('defaults write: ' + String(error?.message ?? error).slice(0, 200))
-            sendJson(res, 500, { error: 'saveFailed' })
-            return
-          }
-          sendJson(res, 200, {
-            ok: true,
-            defaults: resolveDefaults(options, saved),
-            saved: saved.harnesses,
-            autoCompactThresholdTokens: effectiveAutoCompactThreshold(saved, normalizedConfig),
+      try {
+        const { options, pending } = launcher.getOptionsSnapshot({ cwd: cwd || undefined })
+        const failure = validateSelections(parsed.value.harnesses, options)
+        if (failure) {
+          sendJson(res, 400, {
+            error: failure.error,
+            message: failure.message,
+            harness: failure.harness,
           })
-        })
-        .catch((error) => {
-          launcher.diag('defaults route: ' + String(error?.message ?? error).slice(0, 200))
+          return
+        }
+        const saved = mergeDefaults(
+          defaultsStore.read(),
+          parsed.value.harnesses,
+          parsed.value.autoCompactThresholdTokens,
+        )
+        try {
+          defaultsStore.write(saved)
+        } catch (error) {
+          launcher.diag('defaults write: ' + String(error?.message ?? error).slice(0, 200))
           sendJson(res, 500, { error: 'saveFailed' })
+          return
+        }
+        sendJson(res, 200, {
+          ok: true,
+          pending: Boolean(pending),
+          defaults: resolveDefaults(options, saved),
+          saved: saved.harnesses,
+          autoCompactThresholdTokens: effectiveAutoCompactThreshold(saved, normalizedConfig),
         })
+      } catch (error) {
+        launcher.diag('defaults route: ' + String(error?.message ?? error).slice(0, 200))
+        sendJson(res, 500, { error: 'saveFailed' })
+      }
     }).catch((error) => {
       const code = error?.code === 'bodyTooLarge' ? 'bodyTooLarge' : 'invalidJson'
       sendJson(res, 400, { error: code })

@@ -1089,7 +1089,7 @@ html, body { margin: 0; padding: 0; }
                     <div class="agm-section" id="sidebar-section" data-agm-section="" data-agm-surface="sidebar">
                       <style>${pluginCss}</style>
                       <div class="agm-topbar"><div class="agm-meta"><span class="agm-meta-count">本会话 0 个运行</span><span class="agm-meta-sep">·</span><span class="agm-meta-time">更新于 17:18:28</span></div></div>
-                      <div class="agm-defaults">
+                      <div class="agm-defaults" data-expanded="true">
                         <button type="button" class="agm-defaults-toggle" aria-expanded="true"><span class="agm-defaults-toggle-title">默认模型</span></button>
                         <form class="agm-defaults-form" id="agm-defaults-form">
                           <div class="agm-note" data-kind="muted">AI 调用 <code class="agm-inline-code">run_external_agent</code> 时默认使用这里的模型、思考强度、权限与子代理限制；权限和子代理限制是用户级设置，AI 不能通过工具参数更改；对话中也可以让 AI 指定其他模型。</div>
@@ -1127,6 +1127,7 @@ html, body { margin: 0; padding: 0; }
   var tabBody = document.getElementById('host-tab-body')
   var section = document.getElementById('sidebar-section')
   var defaults = section.querySelector('.agm-defaults')
+  var toggle = section.querySelector('.agm-defaults-toggle')
   var form = document.getElementById('agm-defaults-form')
   var save = section.querySelector('.agm-defaults-save')
   var empty = section.querySelector('.agm-empty')
@@ -1138,16 +1139,76 @@ html, body { margin: 0; padding: 0; }
     panel.style.width = width + 'px'
     section.scrollTop = 0
     hostBody.scrollTop = 0
+    form.scrollTop = 0
     var sectionRect = rect(section)
     var style = getComputedStyle(section)
+    var defaultsStyle = getComputedStyle(defaults)
+    var formStyle = getComputedStyle(form)
     var children = Array.prototype.slice.call(section.children).filter(function (el) { return el.tagName !== 'STYLE' }).map(function (el) {
       return { className: el.className, flexShrink: getComputedStyle(el).flexShrink, overflowY: getComputedStyle(el).overflowY, rect: rect(el), clientHeight: el.clientHeight, scrollHeight: el.scrollHeight }
     })
-    var before = { save: rect(save), empty: rect(empty), defaults: rect(defaults) }
-    section.scrollTop = section.scrollHeight
-    var innerScrollMax = section.scrollTop
-    var outerAfterInnerScroll = hostBody.scrollTop
-    var after = { section: rect(section), save: rect(save), empty: rect(empty) }
+    var before = {
+      section: sectionRect, root: sectionRect,
+      defaults: rect(defaults), toggle: rect(toggle), form: rect(form), save: rect(save), empty: rect(empty),
+      sectionScrollTop: section.scrollTop, formScrollTop: form.scrollTop, hostScrollTop: hostBody.scrollTop,
+    }
+    var formMetrics = {
+      overflowY: formStyle.overflowY, overflowX: formStyle.overflowX,
+      overscrollBehaviorY: formStyle.overscrollBehaviorY, overscrollBehavior: formStyle.overscrollBehavior,
+      scrollbarGutter: formStyle.scrollbarGutter, scrollbarWidth: formStyle.scrollbarWidth,
+      webkitScrollbarWidth: getComputedStyle(form, '::-webkit-scrollbar').width,
+      thumb: getComputedStyle(form, '::-webkit-scrollbar-thumb').backgroundColor,
+      clientHeight: form.clientHeight, scrollHeight: form.scrollHeight, scrollTop: form.scrollTop,
+      clientWidth: form.clientWidth, scrollWidth: form.scrollWidth,
+    }
+    form.scrollTop = form.scrollHeight
+    var formScrollMax = form.scrollTop
+    var afterInner = {
+      formScrollTop: form.scrollTop, save: rect(save), form: rect(form), toggle: rect(toggle), defaults: rect(defaults),
+      sectionScrollTop: section.scrollTop, hostScrollTop: hostBody.scrollTop,
+    }
+    form.scrollTop = 0
+    var states = []
+    if (form.style.display !== 'none') {
+      var originalChildren = Array.prototype.slice.call(form.children)
+      var savedDisplays = originalChildren.map(function (el) { return el.style.display })
+      function captureState(name, node) {
+        states.push({
+          name: name, card: rect(defaults), toggle: rect(toggle), form: rect(form),
+          sectionHeight: section.clientHeight, sectionScrollHeight: section.scrollHeight,
+          formScrollHeight: form.scrollHeight, sectionScrollTop: section.scrollTop, formScrollTop: form.scrollTop,
+        })
+        if (node && node.parentNode) node.parentNode.removeChild(node)
+      }
+      captureState('live', null)
+      originalChildren.forEach(function (el) { el.style.display = 'none' })
+      var skeleton = document.createElement('div')
+      skeleton.className = 'agm-defaults-loading'
+      skeleton.setAttribute('role', 'status')
+      skeleton.innerHTML = '<div class="agm-loading-row"><span class="agm-spinner"></span><span class="agm-note">正在探测模型选项…</span></div><div class="agm-skeleton-group"><div class="agm-skeleton-bar"></div><div class="agm-skeleton-input"></div></div>'
+      form.insertBefore(skeleton, originalChildren[0])
+      captureState('skeleton', skeleton)
+      originalChildren.forEach(function (el, index) { el.style.display = savedDisplays[index] })
+      var probing = document.createElement('div')
+      probing.className = 'agm-defaults-probing'
+      probing.textContent = '正在后台探测可用模型…'
+      form.insertBefore(probing, originalChildren[0])
+      captureState('pending', probing)
+      var fallback = document.createElement('div')
+      fallback.className = 'agm-note'
+      fallback.setAttribute('data-kind', 'warn')
+      fallback.textContent = '模型探测失败，当前显示内置回退列表；保存时不做模型校验。'
+      form.insertBefore(fallback, originalChildren[0])
+      captureState('fallback', fallback)
+      var actions = form.querySelector('.agm-defaults-actions')
+      var saved = document.createElement('div')
+      saved.className = 'agm-note'
+      saved.setAttribute('data-kind', 'saved')
+      saved.textContent = '默认模型已保存'
+      actions.appendChild(saved)
+      captureState('saved', saved)
+    }
+    var outerAfterInnerScroll = afterInner.hostScrollTop
     hostBody.scrollTop = hostBody.scrollHeight
     var outerScrollMax = hostBody.scrollTop
     var outerOverflow = hostBody.scrollHeight - hostBody.clientHeight
@@ -1155,16 +1216,17 @@ html, body { margin: 0; padding: 0; }
     var result = {
       height: height, width: width,
       section: { rect: sectionRect, clientHeight: section.clientHeight, scrollHeight: section.scrollHeight, clientWidth: section.clientWidth, scrollWidth: section.scrollWidth, overflowY: style.overflowY, overflowX: style.overflowX, scrollbarWidth: style.scrollbarWidth },
-      defaults: { rect: before.defaults, clientHeight: defaults.clientHeight, scrollHeight: defaults.scrollHeight, overflowY: getComputedStyle(defaults).overflowY },
-      children: children,
-      before: before, after: after,
-      innerScrollMax: innerScrollMax, innerOverflow: section.scrollHeight - section.clientHeight,
+      defaults: { rect: before.defaults, clientHeight: defaults.clientHeight, scrollHeight: defaults.scrollHeight, overflowY: defaultsStyle.overflowY, dataExpanded: defaults.getAttribute('data-expanded') },
+      toggle: before.toggle, form: formMetrics, children: children, before: before, afterInner: afterInner, states: states,
+      rootOverflow: section.scrollHeight - section.clientHeight, formScrollMax: formScrollMax,
+      innerOverflow: formMetrics.scrollHeight - formMetrics.clientHeight,
       outerAfterInnerScroll: outerAfterInnerScroll, outerScrollMax: outerScrollMax, outerOverflow: outerOverflow,
       tabBodyOverflow: tabBodyOverflow,
       hostBodyClientHeight: hostBody.clientHeight, tabBodyClientHeight: tabBody.clientHeight,
       thumb: getComputedStyle(section, '::-webkit-scrollbar-thumb').backgroundColor,
       webkitScrollbarWidth: getComputedStyle(section, '::-webkit-scrollbar').width,
     }
+    form.scrollTop = 0
     section.scrollTop = 0
     hostBody.scrollTop = 0
     return result
@@ -1176,11 +1238,16 @@ html, body { margin: 0; padding: 0; }
     for (var w = 0; w < widths.length; w++) results.push(measure(heights[h], widths[w]))
   }
   app.style.setProperty('--dsw-alias-border-l2', '#3a4150')
-  var darkThumb = getComputedStyle(section, '::-webkit-scrollbar-thumb').backgroundColor
+  var darkThumb = {
+    section: getComputedStyle(section, '::-webkit-scrollbar-thumb').backgroundColor,
+    form: getComputedStyle(form, '::-webkit-scrollbar-thumb').backgroundColor,
+  }
   app.style.removeProperty('--dsw-alias-border-l2')
   form.style.display = 'none'
+  defaults.setAttribute('data-expanded', 'false')
   var shortContent = measure(620, 313)
   form.style.display = ''
+  defaults.setAttribute('data-expanded', 'true')
   var probeStyle = getComputedStyle(probe)
   var panelSurface = {
     overflowY: probeStyle.overflowY, overflowX: probeStyle.overflowX,
@@ -1192,7 +1259,7 @@ html, body { margin: 0; padding: 0; }
 </script></body></html>`
 }
 
-test('sidebar surface scrolls the long defaults form inside the DSH right-sidebar host without clipping or double scrollbars', (t) => {
+test('expanded defaults is a fixed-height window whose form alone scrolls inside the DSH right-sidebar host', (t) => {
   const browser = findChromiumBrowser()
   if (!browser) {
     t.skip('No local Chromium browser found for the layout regression; set AGM_TEST_BROWSER to run it')
@@ -1225,35 +1292,77 @@ test('sidebar surface scrolls the long defaults form inside the DSH right-sideba
       assert.equal(item.webkitScrollbarWidth, '6px', label + ': sidebar scrollbar participates in the themed thin-bar rules')
       assert.notEqual(item.thumb, 'rgba(0, 0, 0, 0)', label + ': scrollbar thumb has a visible themed color')
       assert.equal(item.section.scrollWidth <= item.section.clientWidth, true, label + ': no horizontal overflow inside the sidebar')
-      assert.ok(item.innerOverflow > 100, label + ': the expanded long form produces real inner overflow, got ' + item.innerOverflow)
-      assert.equal(item.innerScrollMax > 100, true, label + ': the sidebar root can scroll through the form')
+      assert.equal(item.defaults.dataExpanded, 'true', label + ': defaults card carries its expanded state')
+      assert.equal(item.defaults.overflowY, 'hidden', label + ': defaults window still clips its rounded corners')
+      assert.equal(item.before.defaults.height, 360, label + ': expanded defaults window keeps its fixed 360px height')
+      assert.ok(Math.abs(item.before.toggle.top - (item.before.defaults.top + 1)) <= 0.5, label + ': title bar stays at the top of the window')
+      assert.ok(Math.abs(item.before.form.top - item.before.toggle.bottom) <= 0.5, label + ': scrolling viewport starts below the title bar')
+      assert.ok(Math.abs(item.before.form.bottom - (item.before.defaults.bottom - 1)) <= 0.5, label + ': scrolling viewport reaches the bottom border of the window')
+      assert.ok(item.before.toggle.height > 0 && item.before.form.height > 0 && item.before.form.height < 360, label + ': title bar and scrolling body split the fixed window')
+      assert.equal(item.before.formScrollTop, 0, label + ': form starts at its top')
+      assert.equal(item.before.sectionScrollTop, 0, label + ': sidebar root starts at its top')
+      assert.ok(item.before.save.top > item.before.form.bottom, label + ': save button starts below the visible form viewport')
 
-      assert.equal(item.defaults.overflowY, 'hidden', label + ': host form card still clips its rounded corners')
-      assert.ok(item.defaults.clientHeight >= item.defaults.scrollHeight - 1, label + ': defaults card is not squeezed below its own content: ' + item.defaults.clientHeight + ' < ' + item.defaults.scrollHeight)
+      const form = item.form
+      assert.equal(form.overflowY, 'auto', label + ': only the form viewport owns internal vertical scrolling')
+      assert.equal(form.overflowX, 'hidden', label + ': form viewport hides horizontal overflow')
+      assert.equal(form.overscrollBehaviorY, 'contain', label + ': wheel/touch overscroll at form edges is contained inside the window')
+      assert.equal(form.scrollbarWidth, 'thin', label + ': form viewport requests the themed thin scrollbar')
+      assert.equal(form.webkitScrollbarWidth, '6px', label + ': form viewport uses the 6px themed scrollbar')
+      assert.notEqual(form.thumb, 'rgba(0, 0, 0, 0)', label + ': form scrollbar thumb is visible')
+      assert.ok(form.clientHeight > 200 && form.clientHeight < 360, label + ': form viewport leaves the fixed title bar visible')
+      assert.ok(form.scrollHeight > form.clientHeight + 100, label + ': full options overflow inside the fixed form viewport')
+      assert.equal(form.scrollWidth <= form.clientWidth, true, label + ': form content has no horizontal overflow')
+      assert.ok(item.formScrollMax > 100 && Math.abs(item.formScrollMax - item.innerOverflow) <= 1, label + ': form viewport scrolls through its full overflow range')
+      assert.equal(item.afterInner.formScrollTop, item.formScrollMax, label + ': form scrolls to its bottom')
+
       const topbar = item.children.find(child => child.className === 'agm-topbar')
       const formCard = item.children.find(child => child.className === 'agm-defaults')
       const emptyState = item.children.find(child => child.className === 'agm-empty')
       assert.ok(topbar && formCard && emptyState, label + ': expected sidebar section children rendered')
-      for (const child of [topbar, formCard, emptyState]) assert.equal(child.flexShrink, '0', label + ': ' + child.className + ' keeps its natural height')
-      assert.ok(formCard.clientHeight >= formCard.scrollHeight - 1, label + ': form card client height matches its content')
-      assert.ok(item.before.save.top >= item.section.rect.bottom - 1, label + ': save button starts below the fold before scrolling')
-      assert.ok(item.before.empty.top >= item.before.defaults.bottom - 1, label + ': empty state flows after the full form card, not over it')
+      for (const child of [topbar, formCard, emptyState]) assert.equal(child.flexShrink, '0', label + ': ' + child.className + ' keeps its natural size')
+      assert.ok(item.before.empty.top >= item.before.defaults.bottom - 1, label + ': empty state flows after the fixed defaults window, not over it')
 
       assert.equal(item.outerOverflow <= 1, true, label + ': host pane body does not overflow or draw a second scrollbar, got ' + item.outerOverflow)
-      assert.equal(item.outerAfterInnerScroll, 0, label + ': scrolling the section does not scroll the host pane body')
+      assert.equal(item.outerAfterInnerScroll, 0, label + ': scrolling inside the window does not scroll the host pane body')
       assert.equal(item.outerScrollMax, 0, label + ': host pane body is not scrollable')
       assert.equal(item.tabBodyOverflow <= 1, true, label + ': host tab body fits its bounds')
       assert.ok(item.hostBodyClientHeight === item.section.clientHeight, label + ': section fills the host pane body height')
       assert.ok(item.tabBodyClientHeight === item.section.clientHeight, label + ': host tab body height resolves to the pane body height')
 
-      assert.ok(item.after.save.top >= item.after.section.top - 0.5 && item.after.save.bottom <= item.after.section.bottom + 0.5, label + ': save button is fully visible inside the sidebar after scrolling to the bottom: ' + JSON.stringify(item.after))
-      assert.ok(item.after.empty.top >= item.after.section.top - 0.5 && item.after.empty.bottom <= item.after.section.bottom + 0.5, label + ': empty state is fully visible inside the sidebar after scrolling to the bottom: ' + JSON.stringify(item.after))
-      assert.ok(item.after.save.bottom <= item.after.empty.top + 0.5, label + ': save button stays above the empty state at the bottom')
+      assert.deepEqual(item.afterInner.toggle, item.before.toggle, label + ': title bar does not move when the form scrolls')
+      assert.deepEqual(item.afterInner.defaults, item.before.defaults, label + ': window outer rect does not move when the form scrolls')
+      assert.deepEqual(item.afterInner.form, item.before.form, label + ': form viewport rect stays fixed while its contents scroll')
+      assert.equal(item.afterInner.sectionScrollTop, 0, label + ': scrolling the form leaves the sidebar root at the top')
+      assert.equal(item.afterInner.hostScrollTop, 0, label + ': scrolling the form leaves the host pane body at the top')
+      assert.ok(item.afterInner.save.top >= item.afterInner.form.top - 0.5 && item.afterInner.save.bottom <= item.afterInner.form.bottom + 0.5, label + ': save button is fully visible inside the fixed window after scrolling its form: ' + JSON.stringify(item.afterInner))
+
+      assert.deepEqual(item.states.map(state => state.name), ['live', 'skeleton', 'pending', 'fallback', 'saved'], label + ': measured form lifecycle states')
+      for (const state of item.states) {
+        assert.equal(state.card.height, item.before.defaults.height, label + '/' + state.name + ': outer window height stays fixed across content states')
+        assert.deepEqual(state.card, item.before.defaults, label + '/' + state.name + ': window rect stays stable across content states')
+        assert.deepEqual(state.toggle, item.before.toggle, label + '/' + state.name + ': title bar stays fixed across content states')
+        assert.deepEqual(state.form, item.before.form, label + '/' + state.name + ': form viewport stays fixed across content states')
+        assert.equal(state.sectionHeight, item.section.clientHeight, label + '/' + state.name + ': sidebar root height stays stable across content states')
+        assert.equal(state.sectionScrollHeight, item.section.scrollHeight, label + '/' + state.name + ': sidebar root scroll extent stays stable across content states')
+        assert.equal(state.sectionScrollTop, 0, label + '/' + state.name + ': state changes do not scroll the root')
+        assert.equal(state.formScrollTop, 0, label + '/' + state.name + ': state changes do not change form scroll position')
+      }
+      const shortState = item.states.find(state => state.name === 'skeleton')
+      const liveState = item.states.find(state => state.name === 'live')
+      assert.ok(shortState.formScrollHeight <= item.form.clientHeight + 1, label + ': initial skeleton fits inside the form viewport')
+      assert.ok(liveState.formScrollHeight > shortState.formScrollHeight + 100, label + ': live/final content is much taller than the skeleton inside the same window')
+      assert.ok(item.states.find(state => state.name === 'pending').formScrollHeight > liveState.formScrollHeight, label + ': background-probing status grows only the inner scroll extent')
+      assert.ok(item.states.find(state => state.name === 'fallback').formScrollHeight > liveState.formScrollHeight, label + ': final fallback warning grows only the inner scroll extent')
+      assert.ok(item.states.find(state => state.name === 'saved').formScrollHeight > liveState.formScrollHeight, label + ': saved notice grows only the inner scroll extent')
     }
 
-    assert.equal(layout.darkThumb, 'rgb(58, 65, 80)', 'scrollbar thumb follows the host border token in dark theme')
-    assert.ok(layout.shortContent.innerOverflow <= 1, 'short content does not overflow the sidebar: ' + layout.shortContent.innerOverflow)
-    assert.equal(layout.shortContent.outerOverflow <= 1, true, 'short content keeps the host pane body non-scrollable')
+    assert.deepEqual(layout.darkThumb, { section: 'rgb(58, 65, 80)', form: 'rgb(58, 65, 80)' }, 'root and form scrollbar thumbs follow the host border token in dark theme')
+    assert.equal(layout.shortContent.defaults.dataExpanded, 'false', 'collapsed defaults card drops its fixed-height expanded state')
+    assert.ok(layout.shortContent.defaults.rect.height > 0 && layout.shortContent.defaults.rect.height < 60, 'collapsed defaults card is only the title bar: ' + layout.shortContent.defaults.rect.height)
+    assert.equal(layout.shortContent.before.form.height, 0, 'collapsed defaults card unmounts the form viewport')
+    assert.ok(layout.shortContent.rootOverflow <= 1, 'collapsed short content does not overflow the sidebar root: ' + layout.shortContent.rootOverflow)
+    assert.equal(layout.shortContent.outerOverflow <= 1, true, 'collapsed short content keeps the host pane body non-scrollable')
     assert.equal(layout.panelSurface.overflowY, 'visible', 'non-sidebar panel surface keeps normal block overflow')
     assert.equal(layout.panelSurface.childFlexShrink, '1', 'non-sidebar panel surface children keep the default flex behavior')
     assert.ok(layout.panelSurface.height >= layout.panelSurface.scrollHeight, 'non-sidebar panel surface grows to its content height')
@@ -1313,7 +1422,7 @@ html, body { margin: 0; padding: 0; }
           <div class="agm-section" id="visible-panel" data-agm-section="" data-agm-surface="panel">
             <style>${clientCssText()}</style>
             <div class="agm-topbar"><div class="agm-meta"><span class="agm-meta-count">本会话 0 个运行</span><span class="agm-meta-sep">·</span><span class="agm-meta-time">更新于 17:18:28</span></div><div class="agm-section-actions"><button type="button" class="agm-sidebar-open">在侧边栏打开</button></div></div>
-            <div class="agm-defaults">
+            <div class="agm-defaults" data-expanded="true">
               <button type="button" class="agm-defaults-toggle" aria-expanded="true"><span class="agm-defaults-toggle-title">默认模型</span></button>
               <form class="agm-defaults-form" id="agm-defaults-form">
                 <div class="agm-note" data-kind="muted">AI 调用 <code class="agm-inline-code">run_external_agent</code> 时默认使用这里的模型、思考强度、权限与子代理限制；权限和子代理限制是用户级设置，AI 不能通过工具参数更改；对话中也可以让 AI 指定其他模型。</div>
@@ -1346,6 +1455,7 @@ html, body { margin: 0; padding: 0; }
   var root = document.getElementById('visible-panel')
   var form = document.getElementById('agm-defaults-form')
   var defaults = root.querySelector('.agm-defaults')
+  var toggle = root.querySelector('.agm-defaults-toggle')
   var save = root.querySelector('.agm-defaults-save')
   var empty = root.querySelector('.agm-empty')
   function round(n) { return Math.round(n * 100) / 100 }
@@ -1357,8 +1467,10 @@ html, body { margin: 0; padding: 0; }
     root.style.maxHeight = ''
     root.scrollTop = 0
     aside.scrollTop = 0
+    form.scrollTop = 0
     var cssStyle = getComputedStyle(root)
-    var cssRect = rect(root)
+    var formStyle = getComputedStyle(form)
+    var defaultsStyle = getComputedStyle(defaults)
     var cssCap = Math.max(0, innerHeight - 300)
     var cssState = {
       computedMaxHeight: cssStyle.maxHeight, cap: cssCap,
@@ -1367,7 +1479,10 @@ html, body { margin: 0; padding: 0; }
       scrollbarWidth: cssStyle.scrollbarWidth, webkitScrollbarWidth: getComputedStyle(root, '::-webkit-scrollbar').width,
       thumb: getComputedStyle(root, '::-webkit-scrollbar-thumb').backgroundColor,
       aside: rect(aside), asideClientHeight: aside.clientHeight,
-      defaultsHeight: defaults.clientHeight, defaultsScrollHeight: defaults.scrollHeight,
+      defaults: rect(defaults), defaultsHeight: defaults.clientHeight, defaultsScrollHeight: defaults.scrollHeight, defaultsOverflowY: defaultsStyle.overflowY,
+      form: rect(form), formOverflowY: formStyle.overflowY, formOverscrollBehaviorY: formStyle.overscrollBehaviorY,
+      formScrollbarWidth: formStyle.scrollbarWidth, formWebkitScrollbarWidth: getComputedStyle(form, '::-webkit-scrollbar').width,
+      formThumb: getComputedStyle(form, '::-webkit-scrollbar-thumb').backgroundColor,
       save: rect(save), empty: rect(empty),
     }
     var available = Math.floor(aside.clientHeight - 8)
@@ -1384,26 +1499,46 @@ html, body { margin: 0; padding: 0; }
     var maxScroll = Math.max(0, aside.scrollHeight - aside.clientHeight)
     aside.scrollTop = Math.max(0, Math.min(maxScroll, aside.scrollTop + delta))
     var afterReveal = { root: rect(root), aside: rect(aside), asideScrollTop: aside.scrollTop, asideScrollMax: maxScroll, delta: delta, viewTop: viewTop, viewBottom: viewBottom }
-    root.scrollTop = root.scrollHeight
-    var innerScrollMax = root.scrollTop
-    var afterInner = { root: rect(root), save: rect(save), empty: rect(empty), innerScrollMax: innerScrollMax, innerOverflow: root.scrollHeight - root.clientHeight, asideScrollTop: aside.scrollTop }
+    var beforeInner = {
+      root: rect(root), rootScrollTop: root.scrollTop, asideScrollTop: aside.scrollTop,
+      defaults: rect(defaults), toggle: rect(toggle), form: rect(form), empty: rect(empty), save: rect(save),
+    }
+    form.scrollTop = form.scrollHeight
+    var innerScrollMax = form.scrollTop
+    var afterInner = {
+      root: rect(root), rootScrollTop: root.scrollTop, asideScrollTop: aside.scrollTop,
+      defaults: rect(defaults), toggle: rect(toggle), form: rect(form), save: rect(save), empty: rect(empty),
+      innerScrollMax: innerScrollMax, innerOverflow: form.scrollHeight - form.clientHeight,
+      formClientHeight: form.clientHeight, formScrollHeight: form.scrollHeight,
+    }
+    form.scrollTop = 0
     root.scrollTop = 0
     aside.scrollTop = 0
-    return { input: { asideH: asideH, fillerH: fillerH, width: width }, css: cssState, beforeReveal: beforeReveal, afterReveal: afterReveal, afterInner: afterInner, available: available, inlineMaxHeight: root.style.maxHeight }
+    return { input: { asideH: asideH, fillerH: fillerH, width: width }, css: cssState, beforeReveal: beforeReveal, afterReveal: afterReveal, beforeInner: beforeInner, afterInner: afterInner, available: available, inlineMaxHeight: root.style.maxHeight }
   }
   var cases = []
   var inputs = [[626, 385, 313], [626, 150, 300], [826, 420, 380], [480, 385, 313]]
   for (var i = 0; i < inputs.length; i++) cases.push(measure(inputs[i][0], inputs[i][1], inputs[i][2]))
   host.style.setProperty('--dsw-alias-border-l2', '#3a4150')
-  var darkThumb = cases.length ? (function () { measure(626, 385, 313); return getComputedStyle(root, '::-webkit-scrollbar-thumb').backgroundColor })() : ''
+  var darkThumb = {
+    root: getComputedStyle(root, '::-webkit-scrollbar-thumb').backgroundColor,
+    form: getComputedStyle(form, '::-webkit-scrollbar-thumb').backgroundColor,
+  }
   host.style.removeProperty('--dsw-alias-border-l2')
   form.style.display = 'none'
+  defaults.setAttribute('data-expanded', 'false')
   root.style.maxHeight = ''
   aside.style.height = '626px'
+  aside.style.width = '313px'
+  filler.style.height = '385px'
   root.scrollTop = 0
   aside.scrollTop = 0
-  var shortContent = { clientHeight: root.clientHeight, scrollHeight: root.scrollHeight, asideOverflow: aside.scrollHeight - aside.clientHeight }
+  var shortContent = {
+    clientHeight: root.clientHeight, scrollHeight: root.scrollHeight, asideOverflow: aside.scrollHeight - aside.clientHeight,
+    defaults: rect(defaults), toggle: rect(toggle), dataExpanded: defaults.getAttribute('data-expanded'),
+  }
   form.style.display = ''
+  defaults.setAttribute('data-expanded', 'true')
   document.getElementById('agm-panel-layout-result').textContent = JSON.stringify({ viewportHeight: innerHeight, cases: cases, darkThumb: darkThumb, shortContent: shortContent })
 })()
 </script></body></html>`
@@ -1435,31 +1570,193 @@ test('aside-hosted panel surface bounds the form to the host scrollport and can 
     for (const item of layout.cases) {
       const label = item.input.asideH + '/' + item.input.fillerH + '/' + item.input.width
       const css = item.css
-      assert.equal(css.overflowY, 'auto', label + ': panel root is the vertical scroll container')
+      assert.equal(css.overflowY, 'auto', label + ': panel root keeps its vertical overflow contract')
       assert.equal(css.overflowX, 'hidden', label + ': panel root hides horizontal overflow')
-      assert.equal(css.overscrollBehavior, 'contain', label + ': expanded form contains wheel overscroll')
+      assert.equal(css.overscrollBehavior, 'contain', label + ': expanded form contains wheel overscroll at the host boundary')
       assert.equal(css.scrollbarWidth, 'thin', label + ': panel root opts into a visible scrollbar')
-      assert.equal(css.webkitScrollbarWidth, '6px', label + ': panel reuses the themed 6px scrollbar')
-      assert.notEqual(css.thumb, 'rgba(0, 0, 0, 0)', label + ': scrollbar thumb has a visible themed color')
+      assert.equal(css.webkitScrollbarWidth, '6px', label + ': panel root reuses the themed 6px scrollbar')
+      assert.notEqual(css.thumb, 'rgba(0, 0, 0, 0)', label + ': panel scrollbar thumb has a visible themed color')
       assert.equal(css.computedMaxHeight, css.cap + 'px', label + ': CSS max-height follows the dynamic viewport with the aside reserve')
       assert.ok(css.clientHeight <= css.cap + 1, label + ': panel height is capped even before layout script refines it: ' + css.clientHeight)
-      assert.ok(css.scrollHeight > css.clientHeight + 100, label + ': the long expanded form overflows inside the panel')
       assert.equal(css.scrollWidth <= css.clientWidth, true, label + ': no horizontal overflow in the panel')
-      assert.ok(css.defaultsHeight >= css.defaultsScrollHeight - 1, label + ': defaults card keeps its natural content height: ' + css.defaultsHeight + ' < ' + css.defaultsScrollHeight)
-      assert.ok(css.empty.bottom > css.root.bottom - 1, label + ': empty state lies below the fold inside the scrollable content')
+      assert.equal(css.defaults.height, 360, label + ': expanded defaults window is fixed at 360px even under the CSS-only aside cap')
+      assert.equal(css.defaultsOverflowY, 'hidden', label + ': fixed window still clips its rounded corners')
+      assert.ok(css.defaults.top >= css.root.top - 0.5 && css.defaults.bottom <= css.root.bottom + 0.5, label + ': fixed card sits inside the panel root viewport')
+      assert.ok(css.form.top >= css.defaults.top + 30 && css.form.bottom <= css.defaults.bottom - 0.5, label + ': form viewport occupies the body below the fixed title bar')
+      assert.equal(css.formOverflowY, 'auto', label + ': form viewport owns the configuration scrolling')
+      assert.equal(css.formOverscrollBehaviorY, 'contain', label + ': form overscroll is contained inside the fixed window')
+      assert.equal(css.formScrollbarWidth, 'thin', label + ': form viewport requests a thin themed scrollbar')
+      assert.equal(css.formWebkitScrollbarWidth, '6px', label + ': form viewport uses the 6px themed scrollbar')
+      assert.equal(css.formThumb, 'rgb(207, 212, 220)', label + ': form scrollbar thumb has the light-theme border color')
+      assert.ok(css.empty.top >= css.defaults.bottom - 0.5, label + ': empty state flows after the fixed defaults window')
 
       assert.ok(item.inlineMaxHeight === item.available + 'px', label + ': measured aside height tightens the panel cap: ' + item.inlineMaxHeight)
       assert.ok(item.beforeReveal.root.height <= item.beforeReveal.asideClientHeight - 8 + 1, label + ': constrained root fits within the aside viewport')
       assert.ok(item.beforeReveal.root.bottom > item.beforeReveal.viewBottom - 0.5, label + ': the expanded root starts clipped at the host viewport bottom')
       assert.ok(item.afterReveal.root.top >= item.afterReveal.viewTop - 0.5 && item.afterReveal.root.bottom <= item.afterReveal.viewBottom + 0.5, label + ': programmatic host scroll reveals the full root: ' + JSON.stringify(item.afterReveal))
       assert.ok(item.afterReveal.asideScrollTop > 0 && item.afterReveal.asideScrollTop <= item.afterReveal.asideScrollMax + 0.5, label + ': host scroll stays within its real scroll range')
-      assert.ok(item.afterInner.innerScrollMax > 100, label + ': inner root can scroll to the bottom of the form')
-      assert.equal(item.afterInner.asideScrollTop, item.afterReveal.asideScrollTop, label + ': scrolling the panel does not move the host aside')
-      assert.ok(item.afterInner.save.top >= item.afterInner.root.top - 0.5 && item.afterInner.save.bottom <= item.afterInner.root.bottom + 0.5, label + ': save button is fully visible inside the panel at the bottom: ' + JSON.stringify(item.afterInner))
-      assert.ok(item.afterInner.empty.top >= item.afterInner.root.top - 0.5 && item.afterInner.empty.bottom <= item.afterInner.root.bottom + 0.5, label + ': empty state is fully visible inside the panel at the bottom')
+      assert.ok(item.afterInner.innerScrollMax > 100, label + ': form viewport can scroll to the save button inside the fixed window')
+      assert.ok(item.afterInner.innerOverflow > 100, label + ': long form overflows the inner viewport by its own scroll extent')
+      assert.equal(item.afterInner.asideScrollTop, item.afterReveal.asideScrollTop, label + ': scrolling the form does not move the host aside')
+      assert.equal(item.afterInner.rootScrollTop, 0, label + ': scrolling the form does not move the outer panel root')
+      assert.ok(item.afterInner.root.top >= item.afterReveal.viewTop - 0.5 && item.afterInner.root.bottom <= item.afterReveal.viewBottom + 0.5, label + ': root stays visible in the host after inner scrolling')
+      assert.deepEqual(item.afterInner.defaults, item.beforeInner.defaults, label + ': fixed window rect stays stable while the form scrolls')
+      assert.deepEqual(item.afterInner.toggle, item.beforeInner.toggle, label + ': title bar stays pinned at the top of the fixed window')
+      assert.deepEqual(item.afterInner.form, item.beforeInner.form, label + ': form viewport rect stays stable while its contents scroll')
+      assert.equal(item.afterInner.defaults.height, 360, label + ': window keeps its fixed height after scrolling')
+      assert.ok(item.afterInner.save.top >= item.afterInner.form.top - 0.5 && item.afterInner.save.bottom <= item.afterInner.form.bottom + 0.5, label + ': save button is fully visible inside the form viewport at the bottom: ' + JSON.stringify(item.afterInner))
+      if (item.available >= 600) {
+        assert.ok(item.afterInner.empty.top >= item.afterInner.root.top - 0.5 && item.afterInner.empty.bottom <= item.afterInner.root.bottom + 0.5, label + ': root, fixed window and empty state are all visible together in a normal-aside viewport')
+      } else {
+        assert.ok(item.afterInner.root.height <= item.available + 1, label + ': short aside still caps the root to its available height')
+        assert.ok(item.afterInner.empty.bottom >= item.afterInner.root.bottom - 1, label + ': very short aside leaves the empty state to the outer root scroller rather than shrinking the fixed window')
+      }
     }
-    assert.equal(layout.darkThumb, 'rgb(58, 65, 80)', 'panel scrollbar thumb follows the host border token in dark theme')
+    assert.deepEqual(layout.darkThumb, { root: 'rgb(58, 65, 80)', form: 'rgb(58, 65, 80)' }, 'root and form scrollbar thumbs follow the host border token in dark theme')
+    assert.equal(layout.shortContent.dataExpanded, 'false', 'collapsed card drops the expanded window state')
+    assert.ok(layout.shortContent.defaults.height > 0 && layout.shortContent.defaults.height < 60, 'collapsed card shows only its title bar: ' + layout.shortContent.defaults.height)
     assert.ok(layout.shortContent.scrollHeight <= layout.shortContent.clientHeight + 1, 'collapsed short content does not overflow inside the panel')
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  }
+})
+
+function permissionFieldLayoutFixture() {
+  return `<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>AGM permission field layout regression</title>
+<style>
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+:root {
+  --dsw-radius-sm: 6px; --dsw-radius-md: 8px;
+  --dsw-alias-state-business-primary: #1a6dff; --dsw-alias-state-purple-primary: #9858e8;
+  --dsw-alias-label-primary: #17191c; --dsw-alias-label-secondary: #4b525c; --dsw-alias-label-tertiary: #737b87;
+  --dsw-alias-border-l1: #e3e6eb; --dsw-alias-border-l2: #cfd4dc;
+  --dsw-alias-bg-layer-1: #ffffff; --dsw-alias-bg-layer-2: #f5f6f8; --dsw-alias-bg-layer-3: #eceef2;
+  --dsw-font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+}
+</style>
+<style>${clientCssText()}</style></head><body>
+<div id="host" style="width: 313px;">
+  <div class="agm-section" data-agm-surface="sidebar">
+    <div class="agm-defaults" data-expanded="true">
+      <form class="agm-defaults-form">
+        <div class="agm-defaults-row" data-harness="antigravity">
+          <div class="agm-defaults-harness">Antigravity</div>
+          <div class="agm-defaults-grid" data-layout="harness" data-probe="harness">
+            <label class="agm-field" data-probe="model"><span class="agm-field-label">默认模型</span><span class="agm-select-wrap"><select class="agm-select"><option>Gemini 4 Neon</option></select><span class="agm-select-chevron"></span></span></label>
+            <label class="agm-field" data-probe="effort"><span class="agm-field-label">默认思考强度</span><span class="agm-select-wrap"><select class="agm-select"><option>Medium</option></select><span class="agm-select-chevron"></span></span></label>
+            <label class="agm-field agm-field-inline" data-probe="permission"><span class="agm-field-label">权限</span><span class="agm-select-wrap"><select class="agm-select"><option value="readonly">只读</option><option value="allow">允许</option></select><span class="agm-select-chevron"></span></span></label>
+          </div>
+          <div class="agm-note" data-kind="muted">「允许」允许外部 agent 修改文件、执行命令；这是用户级设置，AI 不能通过工具参数更改。</div>
+          <div class="agm-subagent">
+            <label class="agm-checkbox"><input type="checkbox" checked><span>允许执行子代理</span></label>
+            <div class="agm-defaults-grid" data-probe="limits">
+              <label class="agm-field"><span class="agm-field-label">嵌套层数上限（0–8）</span><input type="number" class="agm-number" value="1"></label>
+              <label class="agm-field"><span class="agm-field-label">同时运行上限（1–16）</span><input type="number" class="agm-number" value="2"></label>
+            </div>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+<pre id="agm-permission-layout-result"></pre>
+<script>
+(function () {
+  var host = document.getElementById('host')
+  var permission = document.querySelector('[data-probe="permission"]')
+  var label = permission.querySelector('.agm-field-label')
+  var wrap = permission.querySelector('.agm-select-wrap')
+  var select = wrap.querySelector('.agm-select')
+  var form = document.querySelector('.agm-defaults-form')
+  var row = document.querySelector('.agm-defaults-row')
+  var grid = document.querySelector('[data-probe="harness"]')
+  function round(n) { return Math.round(n * 100) / 100 }
+  function rect(el) { var r = el.getBoundingClientRect(); return { top: round(r.top), bottom: round(r.bottom), left: round(r.left), right: round(r.right), width: round(r.width), height: round(r.height) } }
+  function overflow(el) { return { clientWidth: el.clientWidth, scrollWidth: el.scrollWidth } }
+  function measure(width) {
+    host.style.width = width + 'px'
+    var ps = getComputedStyle(permission)
+    var ws = getComputedStyle(wrap)
+    var limits = getComputedStyle(document.querySelector('[data-probe="limits"]'))
+    return {
+      width: width,
+      permission: { display: ps.display, flexDirection: ps.flexDirection, alignItems: ps.alignItems, justifyContent: ps.justifyContent, columnGap: ps.columnGap, rowGap: ps.rowGap, rect: rect(permission), overflow: overflow(permission) },
+      label: { rect: rect(label) },
+      wrap: { width: ws.width, flexShrink: ws.flexShrink, rect: rect(wrap) },
+      select: { rect: rect(select) },
+      modelDirection: getComputedStyle(document.querySelector('[data-probe="model"]')).flexDirection,
+      effortDirection: getComputedStyle(document.querySelector('[data-probe="effort"]')).flexDirection,
+      limitsColumns: limits.gridTemplateColumns.split(' ').filter(Boolean).length,
+      permissionNotes: row.querySelectorAll(':scope > .agm-note').length,
+      overflow: { form: overflow(form), row: overflow(row), grid: overflow(grid) },
+    }
+  }
+  var widths = [180, 190, 200, 220, 240, 300, 313, 380]
+  document.getElementById('agm-permission-layout-result').textContent = JSON.stringify({ cases: widths.map(measure) })
+})()
+</script></body></html>`
+}
+
+test('permission field keeps its label and unshrunk 112px select on one space-between row after the generic .agm-field rule', (t) => {
+  const browser = findChromiumBrowser()
+  if (!browser) {
+    t.skip('No local Chromium browser found for the permission layout regression; set AGM_TEST_BROWSER to run it')
+    return
+  }
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agm-permission-layout-'))
+  try {
+    const htmlFile = path.join(tmp, 'permission.html')
+    fs.writeFileSync(htmlFile, permissionFieldLayoutFixture(), 'utf8')
+    const run = spawnSync(browser, [
+      '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--disable-extensions',
+      '--user-data-dir=' + path.join(tmp, 'profile'),
+      '--window-size=1000,900', '--virtual-time-budget=1500', '--dump-dom',
+      'file:///' + htmlFile.replace(/\\/g, '/'),
+    ], { encoding: 'utf8', timeout: 45000, maxBuffer: 8 * 1024 * 1024, windowsHide: true })
+    assert.equal(run.error, undefined, 'headless browser launched: ' + (run.error && run.error.message))
+    assert.equal(run.status, 0, 'headless browser exit status; stderr: ' + String(run.stderr || '').slice(0, 800))
+    const match = /<pre id="agm-permission-layout-result">([\s\S]*?)<\/pre>/.exec(run.stdout)
+    assert.ok(match, 'permission layout measurements serialized into the DOM')
+    const decoded = match[1].replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&')
+    const layout = JSON.parse(decoded)
+    assert.deepEqual(layout.cases.map(item => item.width), [180, 190, 200, 220, 240, 300, 313, 380])
+    for (const item of layout.cases) {
+      const at = 'sidebar width ' + item.width + 'px: '
+      const field = item.permission
+      const label = item.label.rect
+      const wrap = item.wrap.rect
+      assert.equal(field.display, 'flex', at + 'permission keeps its flex container')
+      assert.equal(field.flexDirection, 'row', at + 'cascaded permission field must be a row, not the generic column')
+      assert.equal(field.columnGap, '10px', at + 'the inline column gap wins over the generic field gap')
+      assert.equal(item.wrap.width, '112px', at + 'permission .agm-select-wrap keeps its 112px computed width')
+      assert.equal(item.wrap.flexShrink, '0', at + 'permission .agm-select-wrap must not shrink')
+      assert.ok(Math.abs(wrap.width - 112) <= 0.5, at + 'rendered permission select wrap is 112px wide, got ' + wrap.width)
+      assert.ok(Math.abs(item.select.rect.width - 112) <= 0.5, at + 'rendered permission select fills the 112px wrap, got ' + item.select.rect.width)
+      assert.ok(Math.abs(label.left - field.rect.left) <= 0.5, at + 'permission label is left-aligned, label=' + JSON.stringify(label) + ' field=' + JSON.stringify(field.rect))
+      assert.ok(Math.abs(wrap.right - field.rect.right) <= 0.5, at + 'permission select wrap is right-aligned, wrap=' + JSON.stringify(wrap) + ' field=' + JSON.stringify(field.rect))
+      assert.equal(item.modelDirection, 'column', at + 'the model field keeps the generic column layout')
+      assert.equal(item.effortDirection, 'column', at + 'the effort field keeps the generic column layout')
+      assert.equal(item.limitsColumns, 2, at + 'the subagent number grid keeps its two columns')
+      assert.equal(item.permissionNotes, 1, at + 'the permission note stays present below the grid')
+      for (const [name, box] of Object.entries(item.overflow)) {
+        assert.ok(box.scrollWidth <= box.clientWidth + 1, at + name + ' has no horizontal overflow: ' + JSON.stringify(box))
+      }
+      assert.ok(field.rect.left >= -0.5 && wrap.left >= label.left && wrap.right <= field.rect.right + 0.5, at + 'permission layout stays inside its field')
+      if (item.width >= 220) {
+        assert.equal(field.justifyContent, 'space-between', at + 'permission label and select are pushed to opposite ends')
+        assert.equal(field.alignItems, 'center', at + 'permission label and select are vertically centered')
+        assert.ok(label.right <= wrap.left + 0.5, at + 'permission label sits to the left of the select on the same row without overlap')
+        const labelCenter = (label.top + label.bottom) / 2
+        const wrapCenter = (wrap.top + wrap.bottom) / 2
+        assert.ok(Math.abs(labelCenter - wrapCenter) <= 0.5, at + 'permission label and select share a vertical center, label=' + JSON.stringify(label) + ' wrap=' + JSON.stringify(wrap))
+      } else {
+        assert.equal(field.rowGap, '4px', at + 'ultra-narrow fallback uses the compact row gap')
+        assert.ok(label.bottom + 3.5 <= wrap.top, at + 'ultra-narrow fallback wraps below the natural-width label instead of overflowing, label=' + JSON.stringify(label) + ' wrap=' + JSON.stringify(wrap))
+        assert.ok(Math.abs(wrap.top - label.bottom - 4) <= 0.5, at + 'ultra-narrow fallback separates the two flex lines by 4px')
+      }
+    }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }

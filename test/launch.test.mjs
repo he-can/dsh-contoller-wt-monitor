@@ -1006,3 +1006,99 @@ test('Launcher.getOptions caches live probes for 5 minutes and fallback probes f
     launcher.stop()
   }
 })
+
+test('Launcher.getOptionsSnapshot returns immediately, shares one background probe, and reports pending:false once final options are cached', async () => {
+  let clock = 1000000
+  let agyCalls = 0
+  let codexCalls = 0
+  let resolveAgy
+  let resolveCodex
+  const agyDeferred = new Promise(resolve => { resolveAgy = resolve })
+  const codexDeferred = new Promise(resolve => { resolveCodex = resolve })
+  const liveModels = (name) => ({
+    models: [{ id: name + '-model', name: name + '-model', efforts: [{ id: 'low', name: 'Low' }], defaultEffort: 'low' }],
+    defaultModel: name + '-model',
+    defaultEffort: 'low',
+  })
+  const launcher = new Launcher({
+    monitor: {},
+    now: () => clock,
+    probe: {
+      antigravity: async () => {
+        agyCalls += 1
+        return agyDeferred
+      },
+      codex: async () => {
+        codexCalls += 1
+        return codexDeferred
+      },
+    },
+  })
+  try {
+    const first = launcher.getOptionsSnapshot()
+    assert.equal(first.pending, true, 'cold snapshot answers immediately without awaiting probes')
+    assert.equal(first.options.generatedAt, clock)
+    assert.equal(first.options.harnesses.antigravity.source, 'pending')
+    assert.equal(first.options.harnesses.codex.source, 'pending')
+    assert.equal(first.options.harnesses.antigravity.defaultModel, 'gemini-4-neon')
+    assert.equal(first.options.harnesses.codex.defaultModel, 'deepseek-v4.1-flash')
+    assert.equal(first.options.defaultPermission, 'readonly')
+    assert.equal(agyCalls, 1)
+    assert.equal(codexCalls, 1)
+
+    const blocking = launcher.getOptions()
+    const second = launcher.getOptionsSnapshot()
+    assert.equal(second.pending, true)
+    assert.equal(second.options.harnesses.antigravity.source, 'pending')
+    assert.equal(second.options.harnesses.codex.source, 'pending')
+    assert.equal(agyCalls, 1, 'repeated snapshots and a blocking getOptions share the single in-flight probe')
+    assert.equal(codexCalls, 1)
+
+    resolveAgy(liveModels('agy-live'))
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(launcher.getOptionsSnapshot().pending, true, 'one slow harness keeps the snapshot pending')
+    assert.equal(agyCalls, 1)
+    assert.equal(codexCalls, 1)
+
+    resolveCodex(liveModels('codex-live'))
+    const live = await blocking
+    assert.equal(live.harnesses.antigravity.source, 'live')
+    assert.equal(live.harnesses.codex.source, 'live')
+    assert.deepEqual(live.harnesses.antigravity.models.map(model => model.id), ['agy-live-model'])
+    assert.deepEqual(live.harnesses.codex.models.map(model => model.id), ['codex-live-model'])
+    const cached = launcher.getOptionsSnapshot()
+    assert.equal(cached.pending, false)
+    assert.equal(cached.options, live, 'completed probe is cached and later snapshots report pending:false')
+    assert.equal(agyCalls, 1)
+    assert.equal(codexCalls, 1)
+    assert.equal(await launcher.getOptions(), live, 'blocking API still resolves the cached final value')
+  } finally {
+    launcher.stop()
+  }
+
+  let failAgy = 0
+  let failCodex = 0
+  const failing = new Launcher({
+    monitor: {},
+    now: () => clock,
+    probe: {
+      antigravity: async () => { failAgy += 1; throw new Error('agy offline') },
+      codex: async () => { failCodex += 1; throw new Error('codex offline') },
+    },
+  })
+  try {
+    const pending = failing.getOptionsSnapshot()
+    assert.equal(pending.pending, true)
+    assert.equal(pending.options.harnesses.antigravity.source, 'pending')
+    const settled = await failing.getOptions()
+    assert.equal(settled.harnesses.antigravity.source, 'fallback')
+    assert.equal(settled.harnesses.codex.source, 'fallback')
+    const final = failing.getOptionsSnapshot()
+    assert.equal(final.pending, false, 'genuine probe failures settle as completed fallback options')
+    assert.equal(final.options, settled)
+    assert.equal(failAgy, 1)
+    assert.equal(failCodex, 1)
+  } finally {
+    failing.stop()
+  }
+})

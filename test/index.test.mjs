@@ -396,6 +396,173 @@ test('Options and defaults routes expose and persist the effective auto-compacti
   }
 })
 
+function withinDeadline(promise, ms, message) {
+  let timer
+  return Promise.race([
+    promise,
+    new Promise((resolve, reject) => { timer = setTimeout(() => reject(new Error(message)), ms) }),
+  ]).finally(() => clearTimeout(timer))
+}
+
+test('Options and defaults routes return prompt pending snapshots and save without waiting for background probes', async () => {
+  const temp = fs.mkdtempSync(path.join(import.meta.dirname, '.tmp-index-'))
+  const previousHome = process.env.DSH_HOME
+  const pending = {}
+  pending.antigravity = new Promise(resolve => { pending.resolveAntigravity = resolve })
+  pending.codex = new Promise(resolve => { pending.resolveCodex = resolve })
+  let host
+  try {
+    process.env.DSH_HOME = temp
+    host = createHost({ config: { agyCommand: 'agy', codexCommand: 'codex' } })
+    process.env.DSH_HOME = previousHome
+    let agyCalls = 0
+    let codexCalls = 0
+    host.launcher.probeActions = {
+      antigravity: async () => { agyCalls += 1; return pending.antigravity },
+      codex: async () => { codexCalls += 1; return pending.codex },
+    }
+    const optionsRoute = host.routes.find(route => route.path === OPTIONS_PATH)
+    const defaultsRoute = host.routes.find(route => route.path === DEFAULTS_PATH)
+
+    const first = await withinDeadline(callRoute(optionsRoute, { method: 'GET', url: OPTIONS_PATH }), 300, 'options snapshot waited for the slow probes')
+    assert.equal(first.status, 200)
+    assert.equal(first.body.pending, true)
+    assert.equal(first.body.harnesses.antigravity.source, 'pending')
+    assert.equal(first.body.harnesses.codex.source, 'pending')
+    assert.equal(first.body.harnesses.antigravity.defaultModel, 'gemini-4-neon')
+    assert.equal(first.body.harnesses.codex.defaultModel, 'deepseek-v4.1-flash')
+    assert.equal(first.body.defaults.antigravity.model, 'gemini-4-neon')
+    assert.equal(first.body.defaults.codex.model, 'deepseek-v4.1-flash')
+    assert.equal(agyCalls, 1)
+    assert.equal(codexCalls, 1)
+
+    const second = await withinDeadline(callRoute(optionsRoute, { method: 'GET', url: OPTIONS_PATH }), 300, 'repeated snapshot waited for the slow probes')
+    assert.equal(second.status, 200)
+    assert.equal(second.body.pending, true)
+    assert.equal(agyCalls, 1, 'polling pending snapshots does not start another probe')
+    assert.equal(codexCalls, 1)
+
+    const saved = await withinDeadline(callRoute(defaultsRoute, {
+      method: 'POST',
+      url: DEFAULTS_PATH,
+      body: {
+        autoCompactThresholdTokens: 180000,
+        harnesses: {
+          antigravity: { model: 'agy-live-model', effort: 'low', permission: 'allow', allowSubagents: false, maxDepth: 0, maxConcurrent: 2 },
+          codex: { model: 'codex-live-model', effort: 'low', permission: 'readonly' },
+        },
+      },
+    }), 300, 'pending save waited for the slow probes')
+    assert.equal(saved.status, 200, 'pending placeholder skips live-list validation and does not await probes')
+    assert.equal(saved.body.pending, true)
+    assert.equal(saved.body.defaults.antigravity.model, 'agy-live-model')
+    assert.equal(saved.body.defaults.antigravity.effort, 'low')
+    assert.equal(saved.body.defaults.antigravity.source, 'saved')
+    assert.equal(saved.body.defaults.antigravity.permission, 'allow')
+    assert.equal(saved.body.defaults.antigravity.allowSubagents, false)
+    assert.equal(saved.body.defaults.antigravity.maxDepth, 0)
+    assert.equal(saved.body.defaults.antigravity.maxConcurrent, 2)
+    assert.equal(saved.body.defaults.codex.model, 'codex-live-model')
+    assert.equal(saved.body.defaults.codex.source, 'saved')
+    assert.equal(saved.body.autoCompactThresholdTokens, 180000)
+    assert.equal(agyCalls, 1)
+    assert.equal(codexCalls, 1)
+    const file = path.join(temp, 'subagent-monitor', 'defaults.json')
+    const stored = JSON.parse(fs.readFileSync(file, 'utf8'))
+    assert.equal(stored.harnesses.antigravity.model, 'agy-live-model')
+    assert.equal(stored.harnesses.antigravity.permission, 'allow')
+    assert.equal(stored.harnesses.antigravity.maxDepth, 0)
+    assert.equal(stored.harnesses.codex.model, 'codex-live-model')
+    assert.equal(stored.autoCompactThresholdTokens, 180000, 'pending save is already on disk before either probe resolves')
+
+    pending.resolveAntigravity({
+      models: [{ id: 'agy-live-model', name: 'Agy Live', defaultEffort: 'low', efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }] }],
+      defaultModel: 'agy-live-model',
+      defaultEffort: 'low',
+    })
+    pending.resolveCodex({
+      models: [{ id: 'codex-live-model', name: 'Codex Live', defaultEffort: 'low', efforts: [{ id: 'low', name: 'low' }, { id: 'high', name: 'high' }] }],
+      defaultModel: 'codex-live-model',
+      defaultEffort: 'low',
+    })
+    await new Promise(resolve => setImmediate(resolve))
+    const final = await callRoute(optionsRoute, { method: 'GET', url: OPTIONS_PATH })
+    assert.equal(final.status, 200)
+    assert.equal(final.body.pending, false)
+    assert.equal(final.body.harnesses.antigravity.source, 'live')
+    assert.equal(final.body.harnesses.codex.source, 'live')
+    assert.deepEqual(final.body.harnesses.antigravity.models.map(model => model.id), ['agy-live-model'])
+    assert.deepEqual(final.body.harnesses.codex.models.map(model => model.id), ['codex-live-model'])
+    assert.equal(final.body.defaults.antigravity.model, 'agy-live-model')
+    assert.equal(final.body.defaults.antigravity.permission, 'allow')
+    assert.equal(final.body.defaults.antigravity.allowSubagents, false)
+    assert.equal(final.body.defaults.codex.model, 'codex-live-model')
+    assert.equal(final.body.autoCompactThresholdTokens, 180000)
+    assert.equal(agyCalls, 1)
+    assert.equal(codexCalls, 1)
+
+    const invalidLive = await callRoute(defaultsRoute, {
+      method: 'POST',
+      url: DEFAULTS_PATH,
+      body: { harnesses: { antigravity: { model: 'agy-live-model', effort: 'max' } } },
+    })
+    assert.equal(invalidLive.status, 400, 'once final live options exist the existing list validation applies again')
+    assert.equal(invalidLive.body.error, 'invalidEffort')
+    assert.equal(agyCalls, 1)
+    assert.equal(codexCalls, 1)
+  } finally {
+    if (previousHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previousHome
+    host?.dispose()
+    fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  }
+})
+
+test('Options snapshots settle to pending:false fallback only after probes actually fail', async () => {
+  const temp = fs.mkdtempSync(path.join(import.meta.dirname, '.tmp-index-'))
+  const previousHome = process.env.DSH_HOME
+  let host
+  try {
+    process.env.DSH_HOME = temp
+    host = createHost({ config: { agyCommand: 'agy', codexCommand: 'codex' } })
+    process.env.DSH_HOME = previousHome
+    let agyCalls = 0
+    let codexCalls = 0
+    host.launcher.probeActions = {
+      antigravity: async () => { agyCalls += 1; throw new Error('agy unavailable') },
+      codex: async () => { codexCalls += 1; throw new Error('codex unavailable') },
+    }
+    const optionsRoute = host.routes.find(route => route.path === OPTIONS_PATH)
+    const first = await callRoute(optionsRoute, { method: 'GET', url: OPTIONS_PATH })
+    assert.equal(first.status, 200)
+    assert.equal(first.body.pending, true)
+    assert.equal(first.body.harnesses.antigravity.source, 'pending')
+    await new Promise(resolve => setImmediate(resolve))
+    const final = await callRoute(optionsRoute, { method: 'GET', url: OPTIONS_PATH })
+    assert.equal(final.status, 200)
+    assert.equal(final.body.pending, false)
+    assert.equal(final.body.harnesses.antigravity.source, 'fallback')
+    assert.equal(final.body.harnesses.codex.source, 'fallback')
+    assert.equal(agyCalls, 1)
+    assert.equal(codexCalls, 1)
+
+    const saved = await callRoute(host.routes.find(route => route.path === DEFAULTS_PATH), {
+      method: 'POST',
+      url: DEFAULTS_PATH,
+      body: { harnesses: { antigravity: { model: 'saved-after-failed-probe', effort: 'custom' } } },
+    })
+    assert.equal(saved.status, 200)
+    assert.equal(saved.body.pending, false)
+    assert.equal(saved.body.defaults.antigravity.model, 'saved-after-failed-probe')
+    assert.equal(saved.body.defaults.antigravity.source, 'saved')
+  } finally {
+    if (previousHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previousHome
+    host?.dispose()
+    fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  }
+})
+
 test('watchdog notifier follows only the owning session live agent with a user-visible message', () => {
   const calls = { 'sess-a': [], 'sess-b': [] }
   const agents = {

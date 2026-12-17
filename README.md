@@ -87,11 +87,13 @@ Host 按 `watchdogIntervalMs`（默认 30 秒）定时巡检运行中的 run，�
 
 面板里的 **默认模型** 设置区（点击展开）有 Antigravity 和 Codex 各一行，可选择默认模型、默认思考强度、运行权限（只读 / 允许），并配置该 harness 的子代理限制后一起保存；Codex 每个模型支持的思考强度不同，切换模型时会同步更新思考强度选项。设置区还提供一个全局的「自动压缩阈值（token）」输入框（见下文「原生 auto-compaction 阈值」），与这些设置一起保存。
 
+- 先显示、后台探测：展开后前端立即读取非阻塞 `GET /antigravity-monitor/options` 快照并先渲染完整可操作表单（优先使用已有/已保存值；冷启动用内置回退模型列表占位）。探测在 Host 后台只启动一次，前端在 `pending: true` 期间定时轻量轮询；此时表单只显示低调的「正在后台探测可用模型…」，不禁用选择、阈值、权限或子代理输入，也不把进行中显示成探测失败。最终成功时静默刷新为实时列表；只有最终确实失败（`source: fallback` 且 `pending: false`）才显示原有的回退警告。后台结果只刷新用户未修改的字段，不覆盖编辑中或刚保存的值。
+- 固定配置窗口：展开后的默认模型卡片是固定高度 `360px`（宽度随宿主）的窗口，标题栏固定可见，只有 `.agm-defaults-form` 内容区在窗口内部滚动（细滚动条，滚轮/触控到边界不向外层链式滚动）。首次加载、后台探测、最终 live、最终 fallback 与保存提示等不同内容状态不会改变窗口外框或把整张卡片撑高；折叠后只保留标题栏并恢复自适应高度。窄右栏中权限仍保持左侧标签、右侧 112px 下拉的一行布局；极窄到放不下下拉固定宽度时才在窗口内折为两行并保持标签靠左、下拉靠右。
 - 存储位置：插件自己的 JSON 文件 `$DSH_HOME/subagent-monitor/defaults.json`（未设置 `DSH_HOME` 时为 `~/.dsh/subagent-monitor/defaults.json`），结构为 `{ version, harnesses: {...}, autoCompactThresholdTokens? }`（阈值仅在面板保存后出现）。不写入 `~/.dsh/antigravity-monitor/`，也不修改 profile 的 `cordis.patch.yml`。
 - 写入方式：先写同目录临时文件再重命名（原子写入）；读取时对缺失、损坏或形状不对的文件宽容处理，回退为没有保存值。
-- 校验规则：当某个 harness 的选项探测成功（`source: live`）时，保存的 model 必须在可选模型列表中，effort 必须在该模型的可选思考强度列表中；当选项探测失败、使用内置回退列表时，允许保存格式合法的值但不做列表校验（界面会提示）。`permission` 只接受 `readonly` / `allow`，非法值返回 `invalidPermission`。保存接口返回可读错误码。
+- 校验规则：当某个 harness 的选项探测成功且已完成（`source: live`）时，保存的 model 必须在可选模型列表中，effort 必须在该模型的可选思考强度列表中；当选项探测失败、使用内置回退列表时，允许保存格式合法的值但不做列表校验（界面会提示）。后台探测 `pending: true` 时，`POST /defaults` 不等待慢探测、也不因整张表单被锁而阻塞：已有可信 live 快照时按该快照校验，仅缓存占位或回退列表时沿用失败探测的信任规则，格式合法的保存值立即落盘；最终 live 到达后恢复列表校验与 `resolveDefaults`。`permission` 只接受 `readonly` / `allow`，非法值返回 `invalidPermission`。保存接口返回可读错误码。
 - 默认值解析：没有保存过时使用探测结果里的默认值（current/default）；保存过就用保存的值。若之后选项探测成功但保存的模型/思考强度已不在实时列表中，则回退到探测默认值；探测失败时信任格式合法的保存值。运行权限按 harness 独立解析：已保存且合法的 `permission` 优先，否则回退插件 Config 的 `defaultPermission`（默认 `readonly`）。
-- 选项探测结果缓存：两个 harness 都探测成功（`source: live`）时缓存 5 分钟；存在回退结果（探测失败）时仅缓存 30 秒以便更快重试探测。`force` 可跳过缓存。
+- 选项探测结果缓存：两个 harness 都探测成功（`source: live`）时缓存 5 分钟；存在回退结果（探测失败）时仅缓存 30 秒以便更快重试探测。`force` 可跳过缓存。`Launcher.getOptions()` 保持原阻塞式语义（等待探测完成，供 AI 工具等调用方使用）；`getOptionsSnapshot()` 与面板 `GET /options` 使用非阻塞快照：冷启动或缓存过期时返回 `pending: true` 与可用缓存/内置占位并只启动一次共享后台探测，完成后返回 `pending: false` 与最终缓存。前端轮询请求去重，关闭、卸载或切换会话会取消定时器并忽略过期响应。
 - 模型与思考强度只影响 AI 工具的默认选择；`permission` 决定外部运行的实际权限；这些设置均不会改动 `~/.gemini` 或 `~/.codex` 的原生配置。
 
 ### 运行权限（每个 harness 独立）
@@ -206,8 +208,8 @@ Host 按 `watchdogIntervalMs`（默认 30 秒）定时巡检运行中的 run，�
 | 路由 | 方法 | 用途 |
 | --- | --- | --- |
 | `/antigravity-monitor/state?sessionId=...` | GET | 当前会话的运行快照：先用完整全局快照与 launcher 记录合并去重（按外部 id / prompt，保留日志 run 的步骤与 token），再只保留绑定到该 `sessionId` 的运行；`sessionId` 缺省或非法时 `runs` 为空。字段包含 `matched`、`matchedTool`、`modelFamily`、`effort`、`errorCode`、`launched`、`permission`、`context`（有上下文数据时的 `{ used, window, percent }`，否则 `null`）等；`matchedCount` 与 `totalRecent` 均为当前会话绑定的运行数，`promptCount` 为会话日志里的调用次数 |
-| `/antigravity-monitor/options?sessionId=...` | GET | 两种 harness 的可选模型与思考强度（探测结果缓存），并附带解析后的 `defaults`（每个 harness 的 `{ model, effort, source, permission, allowSubagents, maxDepth, maxConcurrent }`）、顶层 `defaultPermission` 与顶层 `autoCompactThresholdTokens`（当前生效阈值：面板保存值优先，否则回退插件 Config） |
-| `/antigravity-monitor/defaults?sessionId=...` | POST | body `{ autoCompactThresholdTokens?, harnesses: { antigravity?: { model, effort, permission?, allowSubagents?, maxDepth?, maxConcurrent? }, codex?: { model, effort, permission?, allowSubagents?, maxDepth?, maxConcurrent? } } }`，`permission` 为 `readonly` 或 `allow`；`harnesses` 可省略（仅保存阈值时）或与 `autoCompactThresholdTokens` 一起提交；合并保存默认值并返回 `{ ok: true, defaults, saved, autoCompactThresholdTokens }`；只传 `model`/`effort` 时保留已保存的权限、子代理设置与阈值，未传 `autoCompactThresholdTokens` 时保留已保存阈值；`0` 会保存为禁用；校验失败（含非法权限 `invalidPermission`、非法阈值 `invalidAutoCompactThreshold`）返回 400 和 `{ error, message, harness? }` |
+| `/antigravity-monitor/options?sessionId=...` | GET | 两种 harness 的可选模型与思考强度（非阻塞快照：冷启动/过期探测进行中立即返回 `pending: true` 与内置占位回退列表，完成后返回 `pending: false` 与最终缓存；只启动一次共享后台探测），并附带解析后的 `defaults`（每个 harness 的 `{ model, effort, source, permission, allowSubagents, maxDepth, maxConcurrent }`）、顶层 `defaultPermission` 与顶层 `autoCompactThresholdTokens`（当前生效阈值：面板保存值优先，否则回退插件 Config） |
+| `/antigravity-monitor/defaults?sessionId=...` | POST | body `{ autoCompactThresholdTokens?, harnesses: { antigravity?: { model, effort, permission?, allowSubagents?, maxDepth?, maxConcurrent? }, codex?: { model, effort, permission?, allowSubagents?, maxDepth?, maxConcurrent? } } }`，`permission` 为 `readonly` 或 `allow`；`harnesses` 可省略（仅保存阈值时）或与 `autoCompactThresholdTokens` 一起提交；`pending: true` 时不等后台探测，按已有可信 live 快照或信任保存值规则立即落盘；合并保存默认值并返回 `{ ok: true, pending, defaults, saved, autoCompactThresholdTokens }`；只传 `model`/`effort` 时保留已保存的权限、子代理设置与阈值，未传 `autoCompactThresholdTokens` 时保留已保存阈值；`0` 会保存为禁用；校验失败（含非法权限 `invalidPermission`、非法阈值 `invalidAutoCompactThreshold`）返回 400 和 `{ error, message, harness? }` |
 | `/antigravity-monitor/cancel` | POST | body `{ sessionId, launchId }`，取消属于该 `sessionId` 且仍在运行的 Launcher 启动记录（立即结算等待中的 AI 工具调用、abort 并清理子进程与定时器），成功返回 `{ ok: true }`；非 owner 403，非法 body 400（`invalidBody` / `invalidSession` / `invalidLaunch` / `invalidJson` / `bodyTooLarge`），未知或跨 session 404 `notFound`，非 running 409 `notRunning` |
 
 原 `POST /antigravity-monitor/launch` 路由已移除。
@@ -241,7 +243,7 @@ Host 按 `watchdogIntervalMs`（默认 30 秒）定时巡检运行中的 run，�
 - 状态是推断出来的：Antigravity 依据显式错误，或最后一个不带工具调用的 assistant 步骤；Codex 依据 `task_complete` / 错误事件；否则运行会一直保持 running，直到 `staleAfterMs` 内都没有变化。AI 工具启动的 run 在内存中以启动流程的最终结果为准。
 - 默认模型设置是全局的（不按会话区分）。选项探测会创建一个临时 Antigravity 会话后关闭；Codex 探测只启动一次 app-server 并列出模型。
 - 子代理限制也是全局、按 harness 分开的用户级设置。Codex 通过启动参数硬性限制；Antigravity 只能通过 prompt 指令软约束，模型可能不遵守。子代理并发上限按单个外部会话计算；嵌套层数取决于各 agent 自身对指令的遵守程度（Antigravity）或 V1 后端的 `agents.max_depth`（Codex）。
-- 选项探测失败时界面显示内置回退列表，保存不做模型列表校验，AI 工具也只校验格式；如果保存/指定的模型实际不可用，会在启动或运行时报错。
+- 选项探测仍在后台进行时界面先显示内置占位回退列表与低调的探测中状态，不显示失败警告且表单可操作/保存；只有最终探测确实失败才显示回退警告。回退列表下保存不做模型列表校验，AI 工具在最终失败时也只校验格式；如果保存/指定的模型实际不可用，会在启动或运行时报错。真实外部 CLI 探测仍可能耗时较长，面板只是不再等待它才能显示和编辑。
 - 运行权限按 harness 保存在面板设置（`defaults.json`）中，属于用户级设置，未保存或值非法时回退插件 Config 的 `defaultPermission`（默认 `readonly`）；AI 工具参数不能更改。只读权限下 Antigravity 对 `session/request_permission` 一律返回 `cancelled`；Codex 使用 `sandbox: "read-only"` + `approvalPolicy: "never"`。配置为 `allow` 时 Antigravity 选择第一个 `allow_once` / `allow_always`，Codex 使用 `workspace-write` + `on-request` 并自动应答审批请求；不会使用 `danger-full-access`。Codex 的最终 sandbox 仍受其自身平台与配置策略影响。
 - 只能停止本插件 Launcher 启动且仍为 running 的运行（面板上带 `cancellable: true` 的卡片）。插件重载后内存记录丢失，或 DSH 原生 `subagent_antigravity` / `subagent_codex` 产生的纯日志运行没有进程句柄，无法通过 `/cancel` 取消；已结束的运行返回 409 `notRunning`。
 - `directory` 只允许已登记的 git worktree 根目录（会话在 git 仓库内时须与当前会话同一仓库，会话不在 git 仓库内时须是目标目录自身仓库已登记的 worktree 根目录）：不检查 worktree 是否干净或有未提交改动，也不检查分支，派单前请自行保证每个写任务独占独立 worktree；非 git 会话仍可传合法的已登记 git worktree 根目录，否则省略并使用会话工作目录。

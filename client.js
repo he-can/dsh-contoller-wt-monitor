@@ -59,6 +59,7 @@ window.__ModuleLoader__.load({
       'defaults.saving': '保存中…',
       'defaults.saved': '默认模型已保存',
       'defaults.loading': '正在探测模型选项…',
+      'defaults.probing': '正在后台探测可用模型…',
       'defaults.loadFailed': '模型选项加载失败。',
       'defaults.retry': '重试',
       'defaults.fallbackNote': '模型探测失败，当前显示内置回退列表；保存时不做模型校验。',
@@ -167,6 +168,7 @@ window.__ModuleLoader__.load({
       'defaults.saving': 'Saving…',
       'defaults.saved': 'Default models saved',
       'defaults.loading': 'Detecting available models…',
+      'defaults.probing': 'Detecting available models in the background…',
       'defaults.loadFailed': 'Could not load model choices.',
       'defaults.retry': 'Retry',
       'defaults.fallbackNote': 'Model detection failed; showing the built-in fallback list and saving without model validation.',
@@ -357,7 +359,8 @@ window.__ModuleLoader__.load({
 .agm-empty-icon { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: var(--agm-radius-md); background: var(--dsw-alias-bg-layer-3); color: var(--dsw-alias-label-tertiary); }
 .agm-empty-title { color: var(--dsw-alias-label-primary); font-weight: 500; font-size: 12px; }
 .agm-defaults { display: flex; flex-direction: column; gap: 0; border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--agm-radius-md); background: var(--dsw-alias-bg-layer-1); overflow: hidden; }
-.agm-defaults-toggle { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 8px 10px; border: 0; background: transparent; color: var(--dsw-alias-label-primary); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; text-align: left; transition: background-color 140ms ease; }
+.agm-defaults[data-expanded='true'] { height: 360px; }
+.agm-defaults-toggle { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 8px 10px; border: 0; background: transparent; color: var(--dsw-alias-label-primary); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; text-align: left; flex-shrink: 0; transition: background-color 140ms ease; }
 .agm-defaults-toggle:hover { background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2)); }
 .agm-defaults-toggle[aria-expanded='true'] { background: var(--dsw-alias-bg-layer-2, transparent); border-bottom: 1px solid var(--dsw-alias-border-l1); }
 .agm-defaults-toggle:focus-visible { outline: 2px solid var(--agm-focus); outline-offset: -2px; }
@@ -365,7 +368,9 @@ window.__ModuleLoader__.load({
 .agm-defaults-toggle-icon { color: var(--dsw-alias-label-secondary); flex-shrink: 0; }
 .agm-defaults-toggle-caret { display: inline-flex; align-items: center; justify-content: center; color: var(--dsw-alias-label-tertiary); transition: transform 150ms ease; flex-shrink: 0; }
 .agm-defaults-toggle[aria-expanded='true'] .agm-defaults-toggle-caret { transform: rotate(180deg); }
-.agm-defaults-form { display: flex; flex-direction: column; gap: 12px; padding: 11px 11px 12px; background: var(--dsw-alias-bg-layer-1); }
+.agm-defaults-form { display: flex; flex-direction: column; gap: 12px; padding: 11px 11px 12px; background: var(--dsw-alias-bg-layer-1); flex: 1 1 auto; min-height: 0; min-width: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-gutter: stable; }
+.agm-defaults-probing { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; padding: 0 2px; color: var(--dsw-alias-label-tertiary); font-size: 11px; line-height: 1.45; }
+.agm-defaults-probing::before { content: ''; display: inline-block; width: 5px; height: 5px; border-radius: 999px; background: var(--dsw-alias-state-business-primary); opacity: 0.65; animation: agm-pulse 1.5s ease-in-out infinite; flex-shrink: 0; }
 .agm-defaults-loading { display: flex; flex-direction: column; gap: 10px; min-height: 156px; padding: 4px 0; }
 .agm-skeleton-group { display: flex; flex-direction: column; gap: 7px; }
 .agm-skeleton-bar { height: 10px; width: 42%; border-radius: 4px; background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-3)); animation: agm-shimmer 1.4s ease-in-out infinite; }
@@ -378,8 +383,6 @@ window.__ModuleLoader__.load({
 .agm-defaults-row[data-harness='codex'] .agm-defaults-harness::before { background: var(--agm-codex); }
 .agm-defaults-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: 8px; }
 .agm-defaults-grid[data-layout='harness'] { grid-template-columns: minmax(0, 1fr); gap: 8px; }
-.agm-field-inline { display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
-.agm-field-inline .agm-select-wrap { width: 112px; flex-shrink: 0; }
 .agm-subagent { display: flex; flex-direction: column; gap: 7px; min-width: 0; padding-top: 8px; border-top: 1px dashed var(--dsw-alias-border-l1); }
 .agm-subagent .agm-field-label { font-size: 11px; line-height: 1.35; }
 .agm-checkbox { display: inline-flex; align-items: center; gap: 7px; color: var(--dsw-alias-label-primary); font-size: 11.5px; font-weight: 500; cursor: pointer; user-select: none; }
@@ -390,6 +393,8 @@ window.__ModuleLoader__.load({
 .agm-defaults-save:disabled { opacity: 0.5; cursor: default; }
 .agm-defaults-save:focus-visible { outline: 2px solid var(--agm-focus); outline-offset: 2px; }
 .agm-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.agm-field-inline { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; row-gap: 4px; min-width: 0; }
+.agm-field-inline .agm-select-wrap { width: 112px; flex-shrink: 0; margin-left: auto; }
 .agm-field-label { color: var(--dsw-alias-label-secondary); font-size: 11.5px; font-weight: 500; }
 .agm-select-wrap { position: relative; display: flex; align-items: center; width: 100%; min-width: 0; }
 .agm-select-chevron { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); display: inline-flex; color: var(--dsw-alias-label-tertiary); pointer-events: none; transition: color 140ms ease; }
@@ -407,10 +412,10 @@ window.__ModuleLoader__.load({
 aside .agm-section[data-agm-surface='panel'] { box-sizing: border-box; max-height: calc(100dvh - 300px); min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; }
 aside .agm-section[data-agm-surface='panel'] > * { flex-shrink: 0; }
 aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscroll-behavior: contain; }
-.agm-section[data-agm-surface='sidebar']::-webkit-scrollbar, aside .agm-section[data-agm-surface='panel']::-webkit-scrollbar, .agm-steps::-webkit-scrollbar, .agm-summary-text::-webkit-scrollbar { width: 6px; height: 6px; }
-.agm-section[data-agm-surface='sidebar']::-webkit-scrollbar-thumb, aside .agm-section[data-agm-surface='panel']::-webkit-scrollbar-thumb, .agm-steps::-webkit-scrollbar-thumb, .agm-summary-text::-webkit-scrollbar-thumb { border-radius: 999px; background: var(--dsw-alias-border-l2); }
-.agm-section[data-agm-surface='sidebar']::-webkit-scrollbar-thumb:hover, aside .agm-section[data-agm-surface='panel']::-webkit-scrollbar-thumb:hover, .agm-steps::-webkit-scrollbar-thumb:hover, .agm-summary-text::-webkit-scrollbar-thumb:hover { background: var(--dsw-alias-border-l3, var(--dsw-alias-label-tertiary)); }
-@media (prefers-reduced-motion: reduce) { .agm-status[data-status='running']::before, .agm-spinner, .agm-skeleton-bar, .agm-skeleton-input { animation: none; } .agm-card, .agm-caret, .agm-context-fill, .agm-defaults-toggle, .agm-defaults-toggle-caret, .agm-defaults-save, .agm-select, .agm-number, .agm-sidebar-open, .agm-stop, .agm-expand-btn, .agm-select-chevron { transition: none; } }
+.agm-section[data-agm-surface='sidebar']::-webkit-scrollbar, aside .agm-section[data-agm-surface='panel']::-webkit-scrollbar, .agm-defaults-form::-webkit-scrollbar, .agm-steps::-webkit-scrollbar, .agm-summary-text::-webkit-scrollbar { width: 6px; height: 6px; }
+.agm-section[data-agm-surface='sidebar']::-webkit-scrollbar-thumb, aside .agm-section[data-agm-surface='panel']::-webkit-scrollbar-thumb, .agm-defaults-form::-webkit-scrollbar-thumb, .agm-steps::-webkit-scrollbar-thumb, .agm-summary-text::-webkit-scrollbar-thumb { border-radius: 999px; background: var(--dsw-alias-border-l2); }
+.agm-section[data-agm-surface='sidebar']::-webkit-scrollbar-thumb:hover, aside .agm-section[data-agm-surface='panel']::-webkit-scrollbar-thumb:hover, .agm-defaults-form::-webkit-scrollbar-thumb:hover, .agm-steps::-webkit-scrollbar-thumb:hover, .agm-summary-text::-webkit-scrollbar-thumb:hover { background: var(--dsw-alias-border-l3, var(--dsw-alias-label-tertiary)); }
+@media (prefers-reduced-motion: reduce) { .agm-status[data-status='running']::before, .agm-spinner, .agm-defaults-probing::before, .agm-skeleton-bar, .agm-skeleton-input { animation: none; } .agm-card, .agm-caret, .agm-context-fill, .agm-defaults-toggle, .agm-defaults-toggle-caret, .agm-defaults-save, .agm-select, .agm-number, .agm-sidebar-open, .agm-stop, .agm-expand-btn, .agm-select-chevron { transition: none; } }
 `
     const DEFAULTS_ERROR_CODES = [
       'invalidBody', 'invalidDefaults', 'invalidHarness', 'invalidModel', 'invalidEffort', 'invalidPermission',
@@ -421,6 +426,9 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
     const SUBAGENT_FALLBACK = { allowSubagents: true, maxDepth: 1, maxConcurrent: 4 }
     const SUBAGENT_DEPTH_RANGE = [0, 8]
     const SUBAGENT_CONCURRENT_RANGE = [1, 16]
+    const OPTIONS_POLL_MS = 500
+    const OPTIONS_RETRY_MAX_MS = 4000
+    const OPTIONS_REQUEST_TIMEOUT_MS = 8000
     function pad(value) { return String(value).padStart(2, '0') }
     function clock(ms, withDate) {
       if (!ms) return ''
@@ -480,6 +488,21 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
         return { ...pickSelection(harnessOptions, saved.model, saved.effort), ...subagents, permission }
       }
       return { model: saved.model, effort: saved.effort || '', ...subagents, permission }
+    }
+    function emptyDefaultsRows() {
+      return {
+        antigravity: { model: '', effort: '', permission: 'readonly', ...subagentState(null) },
+        codex: { model: '', effort: '', permission: 'readonly', ...subagentState(null) },
+      }
+    }
+    function rowsFromOptionsSnapshot(data) {
+      const fallbackPermission = normalizePermission(data && data.defaultPermission) || 'readonly'
+      const next = {}
+      for (const name of ['antigravity', 'codex']) {
+        const saved = data && data.defaults && data.defaults[name] ? data.defaults[name] : null
+        next[name] = pickSavedSelection(harnessOf(data, name), saved, fallbackPermission)
+      }
+      return next
     }
     function subagentState(source) {
       const value = source && typeof source === 'object' ? source : {}
@@ -913,100 +936,303 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
       const formId = 'agm-defaults-form'
       const [open, setOpen] = React.useState(false)
       const [options, setOptions] = React.useState(null)
-      const [rows, setRows] = React.useState({
-        antigravity: { model: '', effort: '', permission: 'readonly', ...subagentState(null) },
-        codex: { model: '', effort: '', permission: 'readonly', ...subagentState(null) },
-      })
+      const [rows, setRows] = React.useState(emptyDefaultsRows())
       const [loading, setLoading] = React.useState(false)
+      const [pending, setPending] = React.useState(false)
       const [loadFailed, setLoadFailed] = React.useState(false)
       const [saving, setSaving] = React.useState(false)
       const [notice, setNotice] = React.useState('')
       const [failure, setFailure] = React.useState(null)
       const [threshold, setThreshold] = React.useState('')
-      const loadingRef = React.useRef(false)
-      const requestRef = React.useRef(0)
+      const optionsRef = React.useRef(null)
+      const rowsRef = React.useRef(rows)
+      const thresholdRef = React.useRef('')
+      const dirtyRef = React.useRef({ antigravity: false, codex: false, threshold: false })
+      const committedRef = React.useRef({ antigravity: null, codex: null, threshold: null })
+      const savingRef = React.useRef(false)
+      const cycleRef = React.useRef({
+        active: false, generation: 0, seq: 0, inFlight: false, timer: null, timeoutTimer: null, abort: null,
+        retryCount: 0, reconcileAfterSeq: null, query: '', session: '',
+      })
       const harnesses = ['antigravity', 'codex']
-      const loadOptions = async () => {
-        if (loadingRef.current) return
-        const request = ++requestRef.current
-        loadingRef.current = true
-        setLoading(true)
+      const clearTimer = (timer) => {
+        if (timer !== null && timer !== undefined && typeof clearTimeout === 'function') clearTimeout(timer)
+      }
+      const stopCycle = () => {
+        const cycle = cycleRef.current
+        cycle.active = false
+        cycle.generation += 1
+        cycle.seq += 1
+        cycle.inFlight = false
+        cycle.retryCount = 0
+        cycle.reconcileAfterSeq = null
+        clearTimer(cycle.timer)
+        cycle.timer = null
+        clearTimer(cycle.timeoutTimer)
+        cycle.timeoutTimer = null
+        if (cycle.abort) {
+          try { cycle.abort.abort() } catch { /* request already settled */ }
+        }
+        cycle.abort = null
+        savingRef.current = false
+      }
+      const schedulePoll = (generation, delay) => {
+        const cycle = cycleRef.current
+        if (!cycle.active || cycle.generation !== generation || cycle.timer !== null || typeof setTimeout !== 'function') return
+        cycle.timer = setTimeout(() => {
+          cycle.timer = null
+          if (cycle.active && cycle.generation === generation) fetchOptions(generation)
+        }, delay)
+      }
+      // Rows stay in refs so late responses compare against the latest edits and save barrier.
+      const applySnapshot = (data, seq) => {
+        const normalizedPending = Boolean(data.pending)
+        const previous = optionsRef.current
+        optionsRef.current = data
+        setOptions(data)
+        setPending(normalizedPending)
         setLoadFailed(false)
-        try {
-          const query = monitorSessionId ? '?sessionId=' + encodeURIComponent(String(monitorSessionId)) : ''
-          const response = await fetch('/antigravity-monitor/options' + query, { credentials: 'same-origin', cache: 'no-store' })
-          if (!response.ok) throw new Error('HTTP ' + response.status)
-          const data = await response.json()
-          if (request !== requestRef.current) return
-          const fallbackPermission = normalizePermission(data && data.defaultPermission) || 'readonly'
-          const next = {}
-          for (const name of harnesses) {
-            const harnessOptions = harnessOf(data, name)
-            const saved = data && data.defaults && data.defaults[name] ? data.defaults[name] : null
-            next[name] = pickSavedSelection(harnessOptions, saved, fallbackPermission)
-          }
-          setOptions(data)
-          setRows(next)
-          setThreshold(data && data.autoCompactThresholdTokens !== undefined ? String(data.autoCompactThresholdTokens) : '')
+        if (!previous) {
+          const nextRows = rowsFromOptionsSnapshot(data)
+          rowsRef.current = nextRows
+          setRows(nextRows)
+          const nextThreshold = data.autoCompactThresholdTokens !== undefined ? String(data.autoCompactThresholdTokens) : ''
+          thresholdRef.current = nextThreshold
+          setThreshold(nextThreshold)
           setNotice('')
           setFailure(null)
-        } catch (error) {
-          if (request === requestRef.current) setLoadFailed(true)
-        } finally {
-          if (request === requestRef.current) {
-            loadingRef.current = false
+          return false
+        }
+        const fallbackPermission = normalizePermission(data && data.defaultPermission) || 'readonly'
+        const protectAll = savingRef.current
+        let heldCommitted = false
+        let nextRows = rowsRef.current
+        let rowsChanged = false
+        for (const name of harnesses) {
+          if (protectAll || dirtyRef.current[name]) continue
+          const committed = committedRef.current[name]
+          if (committed && seq <= committed.afterSeq) {
+            heldCommitted = true
+            continue
+          }
+          const saved = data && data.defaults && data.defaults[name] ? data.defaults[name] : null
+          if (!rowsChanged) {
+            nextRows = { ...rowsRef.current }
+            rowsChanged = true
+          }
+          nextRows[name] = pickSavedSelection(harnessOf(data, name), saved, fallbackPermission)
+          if (committed) committedRef.current[name] = null
+        }
+        if (rowsChanged) {
+          rowsRef.current = nextRows
+          setRows(nextRows)
+        }
+        const committedThreshold = committedRef.current.threshold
+        if (!protectAll && !dirtyRef.current.threshold) {
+          if (committedThreshold && seq <= committedThreshold.afterSeq) {
+            heldCommitted = true
+          } else {
+            const nextThreshold = data.autoCompactThresholdTokens !== undefined ? String(data.autoCompactThresholdTokens) : ''
+            if (committedThreshold) committedRef.current.threshold = null
+            if (nextThreshold !== thresholdRef.current) {
+              thresholdRef.current = nextThreshold
+              setThreshold(nextThreshold)
+            }
+          }
+        }
+        return heldCommitted
+      }
+      const fetchOptions = async (generation) => {
+        const cycle = cycleRef.current
+        if (!cycle.active || cycle.generation !== generation || cycle.inFlight) return
+        cycle.inFlight = true
+        const seq = ++cycle.seq
+        if (optionsRef.current === null) setLoading(true)
+        const aborter = typeof AbortController === 'function' ? new AbortController() : null
+        if (aborter) cycle.abort = aborter
+        const init = { credentials: 'same-origin', cache: 'no-store' }
+        if (aborter) init.signal = aborter.signal
+        let timeoutTimer = null
+        try {
+          const request = (async () => {
+            const response = await fetch('/antigravity-monitor/options' + cycle.query, init)
+            if (!response.ok) throw new Error('HTTP ' + response.status)
+            const data = await response.json()
+            if (!data || typeof data !== 'object') throw new Error('invalid options response')
+            return data
+          })()
+          let data
+          if (typeof setTimeout === 'function') {
+            const timeoutPromise = new Promise((resolve, reject) => {
+              timeoutTimer = setTimeout(() => {
+                if (aborter) {
+                  try { aborter.abort() } catch { /* request already settled */ }
+                }
+                reject(new Error('timeout'))
+              }, OPTIONS_REQUEST_TIMEOUT_MS)
+              cycle.timeoutTimer = timeoutTimer
+            })
+            data = await Promise.race([request, timeoutPromise])
+          } else {
+            data = await request
+          }
+          if (!cycle.active || cycle.generation !== generation || cycle.seq !== seq) return
+          const heldCommitted = applySnapshot(data, seq)
+          if (!cycle.active || cycle.generation !== generation || cycle.seq !== seq) return
+          if (cycle.reconcileAfterSeq !== null && seq > cycle.reconcileAfterSeq) cycle.reconcileAfterSeq = null
+          if (data.pending) {
+            cycle.retryCount = 0
+            schedulePoll(generation, OPTIONS_POLL_MS)
+          } else if (cycle.reconcileAfterSeq !== null || heldCommitted) {
+            if (cycle.reconcileAfterSeq === null) cycle.reconcileAfterSeq = seq
+            schedulePoll(generation, 0)
+          }
+        } catch {
+          if (!cycle.active || cycle.generation !== generation || cycle.seq !== seq) return
+          if (optionsRef.current === null) {
             setLoading(false)
+            setLoadFailed(true)
+          } else {
+            const delay = Math.min(OPTIONS_POLL_MS * (2 ** Math.min(cycle.retryCount, 3)), OPTIONS_RETRY_MAX_MS)
+            cycle.retryCount += 1
+            schedulePoll(generation, delay)
+          }
+        } finally {
+          if (cycle.active && cycle.generation === generation && cycle.seq === seq) {
+            cycle.inFlight = false
+            cycle.abort = null
+            cycle.timeoutTimer = null
+            clearTimer(timeoutTimer)
+            setLoading(false)
+          } else {
+            clearTimer(timeoutTimer)
           }
         }
       }
+      const startCycle = () => {
+        const cycle = cycleRef.current
+        if (cycle.active) return
+        cycle.active = true
+        cycle.generation += 1
+        cycle.seq = 0
+        cycle.inFlight = false
+        cycle.timer = null
+        cycle.timeoutTimer = null
+        cycle.abort = null
+        cycle.retryCount = 0
+        cycle.reconcileAfterSeq = null
+        cycle.session = monitorSessionId === undefined || monitorSessionId === null ? '' : String(monitorSessionId)
+        cycle.query = monitorSessionId ? '?sessionId=' + encodeURIComponent(String(monitorSessionId)) : ''
+        optionsRef.current = null
+        const blankRows = emptyDefaultsRows()
+        rowsRef.current = blankRows
+        thresholdRef.current = ''
+        dirtyRef.current = { antigravity: false, codex: false, threshold: false }
+        committedRef.current = { antigravity: null, codex: null, threshold: null }
+        savingRef.current = false
+        setOptions(null)
+        setRows(blankRows)
+        setThreshold('')
+        setLoading(false)
+        setPending(false)
+        setLoadFailed(false)
+        setSaving(false)
+        setNotice('')
+        setFailure(null)
+        fetchOptions(cycle.generation)
+      }
+      const retryLoad = () => {
+        stopCycle()
+        startCycle()
+      }
       React.useEffect(() => {
-        if (!open) return
-        requestRef.current++
-        loadingRef.current = false
-        loadOptions()
-      }, [monitorSessionId])
+        if (!open) return undefined
+        const session = monitorSessionId === undefined || monitorSessionId === null ? '' : String(monitorSessionId)
+        if (!cycleRef.current.active || cycleRef.current.session !== session) {
+          if (cycleRef.current.active) stopCycle()
+          startCycle()
+        }
+        return () => { stopCycle() }
+      }, [open, monitorSessionId])
       const toggle = () => {
         const next = !open
         setOpen(next)
         if (typeof onOpenChange === 'function') onOpenChange(next)
-        if (next && !loadingRef.current) loadOptions()
+        if (next) {
+          startCycle()
+        } else {
+          stopCycle()
+          setLoading(false)
+          setPending(false)
+          setSaving(false)
+        }
       }
       const changeModel = (harness) => (event) => {
+        if (savingRef.current) return
         const nextModel = event.target.value
-        const previous = rows[harness] ? rows[harness].effort : ''
-        const picked = pickSelection(harnessOf(options, harness), nextModel, previous)
-        setRows({ ...rows, [harness]: picked })
+        const current = rowsRef.current
+        const previous = current[harness] ? current[harness].effort : ''
+        const picked = pickSelection(harnessOf(optionsRef.current, harness), nextModel, previous)
+        const nextRows = { ...current, [harness]: { ...(current[harness] || {}), ...picked } }
+        rowsRef.current = nextRows
+        dirtyRef.current[harness] = true
+        setRows(nextRows)
         setNotice('')
         setFailure(null)
       }
       const changeEffort = (harness) => (event) => {
-        setRows({ ...rows, [harness]: { ...(rows[harness] || {}), effort: event.target.value } })
+        if (savingRef.current) return
+        const current = rowsRef.current
+        const nextRows = { ...current, [harness]: { ...(current[harness] || {}), effort: event.target.value } }
+        rowsRef.current = nextRows
+        dirtyRef.current[harness] = true
+        setRows(nextRows)
         setNotice('')
         setFailure(null)
       }
       const changePermission = (harness) => (event) => {
+        if (savingRef.current) return
+        const current = rowsRef.current
         const permission = normalizePermission(event.target.value) || 'readonly'
-        setRows({ ...rows, [harness]: { ...(rows[harness] || {}), permission } })
+        const nextRows = { ...current, [harness]: { ...(current[harness] || {}), permission } }
+        rowsRef.current = nextRows
+        dirtyRef.current[harness] = true
+        setRows(nextRows)
         setNotice('')
         setFailure(null)
       }
       const changeThreshold = (event) => {
+        if (savingRef.current) return
+        thresholdRef.current = event.target.value
+        dirtyRef.current.threshold = true
         setThreshold(event.target.value)
         setNotice('')
         setFailure(null)
       }
       const changeSubagentToggle = (harness) => (event) => {
-        setRows({ ...rows, [harness]: { ...(rows[harness] || {}), allowSubagents: Boolean(event.target.checked) } })
+        if (savingRef.current) return
+        const current = rowsRef.current
+        const nextRows = { ...current, [harness]: { ...(current[harness] || {}), allowSubagents: Boolean(event.target.checked) } }
+        rowsRef.current = nextRows
+        dirtyRef.current[harness] = true
+        setRows(nextRows)
         setNotice('')
         setFailure(null)
       }
       const changeSubagentNumber = (harness, field) => (event) => {
-        setRows({ ...rows, [harness]: { ...(rows[harness] || {}), [field]: event.target.value } })
+        if (savingRef.current) return
+        const current = rowsRef.current
+        const nextRows = { ...current, [harness]: { ...(current[harness] || {}), [field]: event.target.value } }
+        rowsRef.current = nextRows
+        dirtyRef.current[harness] = true
+        setRows(nextRows)
         setNotice('')
         setFailure(null)
       }
       const blurSubagentNumber = (harness, field) => () => {
-        const row = rows[harness] || {}
+        if (savingRef.current) return
+        const current = rowsRef.current
+        const row = current[harness] || {}
         const parsed = parseSubagentNumber(row[field], field === 'maxDepth' ? SUBAGENT_DEPTH_RANGE : SUBAGENT_CONCURRENT_RANGE)
         const code = field === 'maxDepth' ? 'invalidMaxDepth' : 'invalidMaxConcurrent'
         if (parsed === null) {
@@ -1014,23 +1240,27 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
           setFailure({ code, status: 0 })
           return
         }
-        setRows({ ...rows, [harness]: { ...row, [field]: String(parsed) } })
+        const nextRows = { ...current, [harness]: { ...row, [field]: String(parsed) } }
+        rowsRef.current = nextRows
+        dirtyRef.current[harness] = true
+        setRows(nextRows)
         if (failure && failure.code === code) setFailure(null)
       }
       const submit = async (event) => {
         event.preventDefault()
-        if (saving) return
-        const rawThreshold = String(threshold === null || threshold === undefined ? '' : threshold).trim()
+        if (savingRef.current) return
+        const rawThreshold = String(thresholdRef.current === null || thresholdRef.current === undefined ? '' : thresholdRef.current).trim()
         const thresholdNumber = rawThreshold === '' ? NaN : Number(rawThreshold)
         if (!Number.isFinite(thresholdNumber) || thresholdNumber < 0) {
           setNotice('')
           setFailure({ code: 'invalidAutoCompactThreshold', status: 0 })
           return
         }
+        const currentRows = rowsRef.current
         const harnessesToSave = {}
         let problem = null
         for (const name of harnesses) {
-          const selection = rows[name]
+          const selection = currentRows[name]
           if (selection && selection.model) {
             const maxDepth = parseSubagentNumber(selection.maxDepth, SUBAGENT_DEPTH_RANGE)
             if (maxDepth === null) {
@@ -1057,6 +1287,11 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
           setFailure(problem)
           return
         }
+        const cycle = cycleRef.current
+        const saveGeneration = cycle.generation
+        const sameCycle = () => cycleRef.current.active && cycleRef.current.generation === saveGeneration
+        let savedSuccess = false
+        savingRef.current = true
         setSaving(true)
         setNotice('')
         setFailure(null)
@@ -1069,26 +1304,54 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
             body: JSON.stringify({ autoCompactThresholdTokens: thresholdNumber, harnesses: harnessesToSave }),
           })
           let data = null
-          try { data = await response.json() } catch (error) { data = null }
+          try { data = await response.json() } catch { data = null }
           if (!response.ok) {
-            setFailure({ code: data && typeof data.error === 'string' ? data.error : '', status: response.status })
+            if (sameCycle()) setFailure({ code: data && typeof data.error === 'string' ? data.error : '', status: response.status })
             return
           }
-          if (data && data.defaults) {
-            setOptions(previous => (previous ? { ...previous, defaults: data.defaults } : previous))
+          savedSuccess = true
+          if (!sameCycle()) return
+          const previousOptions = optionsRef.current
+          if (previousOptions && data && data.defaults) {
+            const nextOptions = {
+              ...previousOptions,
+              defaults: data.defaults,
+              ...(data.autoCompactThresholdTokens !== undefined ? { autoCompactThresholdTokens: data.autoCompactThresholdTokens } : {}),
+            }
+            optionsRef.current = nextOptions
+            setOptions(nextOptions)
           }
+          dirtyRef.current.threshold = false
+          committedRef.current.threshold = { afterSeq: cycle.seq }
           if (data && data.autoCompactThresholdTokens !== undefined) {
-            setThreshold(String(data.autoCompactThresholdTokens))
+            const savedThreshold = String(data.autoCompactThresholdTokens)
+            thresholdRef.current = savedThreshold
+            setThreshold(savedThreshold)
+          }
+          for (const name of Object.keys(harnessesToSave)) {
+            dirtyRef.current[name] = false
+            committedRef.current[name] = { afterSeq: cycle.seq }
+          }
+          if (optionsRef.current && optionsRef.current.pending) {
+            cycle.reconcileAfterSeq = cycle.seq
+            if (!cycle.inFlight && cycle.timer === null) schedulePoll(saveGeneration, 0)
           }
           setNotice(t('defaults.saved'))
-        } catch (error) {
-          setFailure({ code: 'network', status: 0 })
+        } catch {
+          if (sameCycle()) setFailure({ code: 'network', status: 0 })
         } finally {
-          setSaving(false)
+          if (sameCycle()) {
+            savingRef.current = false
+            setSaving(false)
+          } else if (savedSuccess && cycleRef.current.active && !savingRef.current) {
+            const current = cycleRef.current
+            current.reconcileAfterSeq = current.seq
+            if (!current.inFlight && current.timer === null) schedulePoll(current.generation, 0)
+          }
         }
       }
-      const busy = loading || saving
-      const anyFallback = Boolean(options && harnesses.some(name => {
+      const busy = saving
+      const anyFallback = Boolean(options && !pending && harnesses.some(name => {
         const harnessOptions = harnessOf(options, name)
         return harnessOptions && harnessOptions.source === 'fallback'
       }))
@@ -1108,18 +1371,16 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
             h('div', { className: 'agm-skeleton-input', key: 'i' }),
           ]),
         ]))
-      } else if (loading) {
-        body.push(h('div', { className: 'agm-loading-row', key: 'loading', role: 'status' }, [
-          h('span', { className: 'agm-spinner', 'aria-hidden': 'true', key: 'spin' }),
-          h('span', { className: 'agm-note', key: 'text' }, t('defaults.loading')),
-        ]))
       }
       if (loadFailed) body.push(h('div', { className: 'agm-error', key: 'load-failed' }, [
         t('defaults.loadFailed'), ' ',
-        h('button', { type: 'button', className: 'agm-link-button', onClick: loadOptions, disabled: loading }, t('defaults.retry')),
+        h('button', { type: 'button', className: 'agm-link-button', onClick: retryLoad, disabled: loading }, t('defaults.retry')),
       ]))
       const selectChevron = () => h('span', { className: 'agm-select-chevron', 'aria-hidden': 'true' }, h(ChevronIcon, { size: 12 }))
       if (options) {
+        if (pending) {
+          body.push(h('div', { className: 'agm-defaults-probing', key: 'probing', role: 'status' }, t('defaults.probing')))
+        }
         body.push(h('div', { className: 'agm-note', 'data-kind': 'muted', key: 'hint' }, renderNoteContent(t('defaults.hint'))))
         if (anyFallback) body.push(h('div', { className: 'agm-note', 'data-kind': 'warn', key: 'fallback' }, renderNoteContent(t('defaults.fallbackNote'))))
         body.push(h('div', { className: 'agm-defaults-threshold', key: 'threshold' }, [
@@ -1249,7 +1510,7 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
         ]))
         if (failure) body.push(h('div', { className: 'agm-error', key: 'failure' }, defaultsErrorText(t, failure)))
       }
-      return h('div', { className: 'agm-defaults' }, [
+      return h('div', { className: 'agm-defaults', 'data-expanded': open ? 'true' : 'false' }, [
         h('button', {
           key: 'toggle',
           type: 'button',
