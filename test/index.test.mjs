@@ -124,11 +124,12 @@ test('Host keeps monitoring and settings routes when the optional tools service 
   }
 })
 
-function callRoute(route, { method, url, body, peer = { principal: { kind: 'owner' } } }) {
+function callRoute(route, { method, url, body, headers, peer = { principal: { kind: 'owner' } } }) {
   return new Promise((resolve) => {
     const req = new EventEmitter()
     req.method = method
     req.url = url
+    if (headers) req.headers = headers
     const res = {
       statusCode: 200,
       headers: {},
@@ -691,5 +692,35 @@ test('Cancel route stops a running launcher run, releases listeners and reports 
         await new Promise(resolve => setTimeout(resolve, 100))
       }
     }
+  }
+})
+
+test('State route returns weak ETag and responds with 304 Not Modified when unchanged', async () => {
+  const host = createHost({ withTools: false })
+  try {
+    const stateRoute = host.routes.find(item => item.path === STATE_PATH)
+    const first = await callRoute(stateRoute, { method: 'GET', url: STATE_PATH + '?sessionId=etag-session' })
+    assert.equal(first.status, 200)
+    assert.ok(typeof first.headers.etag === 'string' && first.headers.etag.startsWith('W/"'))
+    assert.deepEqual(first.body.runs, [])
+
+    const second = await callRoute(stateRoute, {
+      method: 'GET',
+      url: STATE_PATH + '?sessionId=etag-session',
+      headers: { 'if-none-match': first.headers.etag },
+    })
+    assert.equal(second.status, 304)
+    assert.equal(second.body, null)
+    assert.equal(second.headers.etag, first.headers.etag)
+
+    const uncached = await callRoute(stateRoute, {
+      method: 'GET',
+      url: STATE_PATH + '?sessionId=etag-session',
+    })
+    assert.equal(uncached.status, 200)
+    assert.deepEqual(uncached.body.runs, [])
+    assert.equal(uncached.headers.etag, first.headers.etag)
+  } finally {
+    host.dispose()
   }
 })

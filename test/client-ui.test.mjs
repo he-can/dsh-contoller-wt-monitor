@@ -188,6 +188,77 @@ test('MonitorSection keeps the normal interval without a document object', async
   harness.cleanup()
 })
 
+test('MonitorSection sends If-None-Match from ETag and skips json parsing on 304 Not Modified', async () => {
+  const start = source.indexOf('    function MonitorSection(')
+  const end = source.indexOf('    function MonitorSidebarTab(', start)
+  const h = (type, props, ...children) => ({ type, props: props || {}, children })
+  const calls = []
+  let jsonCalls = 0
+  let responseIndex = 0
+  let timerHandler = null
+  const fetchImpl = async (url, init) => {
+    calls.push({ url, init })
+    responseIndex += 1
+    if (responseIndex === 1) {
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: (k) => (k.toLowerCase() === 'etag' ? 'W/"1-1-0"' : null) },
+        json: async () => { jsonCalls += 1; return { runs: [], poll: { intervalMs: 1000 } } },
+      }
+    }
+    return {
+      ok: false,
+      status: 304,
+      headers: { get: () => 'W/"1-1-0"' },
+      json: async () => { jsonCalls += 1; throw new Error('json must not be called on 304') },
+    }
+  }
+  let hookIndex = 0
+  let effectIndex = 0
+  const stateValues = []
+  const effects = []
+  let snapshotSets = 0
+  const React = {
+    createElement: h,
+    useState(initial) {
+      const index = hookIndex++
+      if (!(index in stateValues)) stateValues[index] = initial
+      return [stateValues[index], (value) => {
+        if (index === 0) snapshotSets += 1
+        stateValues[index] = typeof value === 'function' ? value(stateValues[index]) : value
+      }]
+    },
+    useRef(initial) { return { current: initial } },
+    useEffect(effect, deps) {
+      const index = effectIndex++
+      if (!effects[index]) effects[index] = { deps, pending: effect }
+    },
+  }
+  const ctx = vm.createContext({
+    React, h, console, fetch: fetchImpl,
+    setTimeout: (fn) => { timerHandler = fn; return 1 },
+    clearTimeout: () => {},
+    document: undefined, CSS: '', clock: () => '00:00', DefaultsForm: () => null, RunCard: () => null,
+  })
+  vm.runInContext(source.slice(start, end) + '\n;globalThis.__MonitorSection = MonitorSection', ctx)
+  ctx.__MonitorSection({ monitorSessionId: 's1', t: key => key, surface: 'panel' })
+  const cleanup = effects[0].pending()
+  await flush()
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].init.headers, undefined)
+  assert.equal(jsonCalls, 1)
+  assert.equal(snapshotSets, 1)
+
+  timerHandler()
+  await flush()
+  assert.equal(calls.length, 2)
+  assert.equal(calls[1].init.headers['if-none-match'], 'W/"1-1-0"')
+  assert.equal(jsonCalls, 1, '304 skips response.json()')
+  assert.equal(snapshotSets, 1, '304 skips setSnapshot re-render')
+  cleanup()
+})
+
 function runCardHarness(fetchImpl) {
   const start = source.indexOf('    const DEFAULTS_ERROR_CODES = [')
   const end = source.indexOf('    function DefaultsForm(', start)

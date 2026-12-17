@@ -232,7 +232,7 @@ window.__ModuleLoader__.load({
 .agm-note { color: var(--dsw-alias-label-tertiary); font-size: 11px; line-height: 1.45; }
 .agm-session-note { padding: 0 2px; color: var(--dsw-alias-label-tertiary); font-size: 11px; }
 .agm-runs-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-.agm-card { position: relative; display: flex; flex-direction: column; gap: 7px; padding: 10px 11px 10px 13px; border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md, 10px); background: var(--dsw-alias-bg-layer-1); min-width: 0; transition: border-color 150ms ease, background-color 150ms ease; }
+.agm-card { position: relative; display: flex; flex-direction: column; gap: 7px; padding: 10px 11px 10px 13px; border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md, 10px); background: var(--dsw-alias-bg-layer-1); min-width: 0; contain: layout style; transition: border-color 150ms ease, background-color 150ms ease; }
 .agm-card::before { content: ''; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px; border-radius: 0 3px 3px 0; background: transparent; transition: background-color 150ms ease; }
 .agm-card:hover { border-color: var(--dsw-alias-border-l3, var(--dsw-alias-border-l2)); }
 .agm-card[data-status='running'] { border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 55%, var(--dsw-alias-border-l2)); }
@@ -1012,6 +1012,7 @@ window.__ModuleLoader__.load({
         let timer = null
         let delay = 1000
         let loading = false
+        let etag = ''
         const isHidden = () => typeof document !== 'undefined' && document.hidden === true
         const schedule = () => {
           if (stopped) return
@@ -1023,12 +1024,18 @@ window.__ModuleLoader__.load({
           loading = true
           try {
             const query = monitorSessionId ? '?sessionId=' + encodeURIComponent(String(monitorSessionId)) : ''
-            const response = await fetch('/antigravity-monitor/state' + query, {
-              credentials: 'same-origin', cache: 'no-store',
-            })
+            const fetchInit = { credentials: 'same-origin', cache: 'no-store' }
+            if (etag) fetchInit.headers = { 'if-none-match': etag }
+            const response = await fetch('/antigravity-monitor/state' + query, fetchInit)
+            if (response.status === 304) {
+              if (!stopped) setFailure('')
+              return
+            }
             if (!response.ok) throw new Error('HTTP ' + response.status)
+            const nextEtag = response.headers && typeof response.headers.get === 'function' ? (response.headers.get('etag') || '') : ''
             const data = await response.json()
             if (stopped) return
+            etag = nextEtag
             setSnapshot(data)
             setFailure('')
             if (data.poll && data.poll.intervalMs) delay = Math.max(250, data.poll.intervalMs)

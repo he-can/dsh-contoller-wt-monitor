@@ -200,6 +200,9 @@ export function apply(ctx, config = {}) {
     }), label)
   }
 
+  const stateCache = new Map()
+  const MAX_STATE_CACHE = 32
+
   register(STATE_PATH, (req, res, peer) => {
     if (!isOwner(peer)) {
       sendJson(res, 403, { error: 'forbidden' })
@@ -212,8 +215,88 @@ export function apply(ctx, config = {}) {
     try {
       const url = new URL(req.url ?? STATE_PATH, 'http://localhost')
       const sessionId = url.searchParams.get('sessionId') ?? undefined
+      const cacheKey = sessionId ?? ''
+      const now = monitor.now()
+      const monitorRev = monitor.revision ?? 0
+      const launcherRev = launcher.revision ?? 0
+      const sessionVer = typeof monitor.sessionAttributionVersion === 'function'
+        ? monitor.sessionAttributionVersion(sessionId)
+        : ''
+      const cached = stateCache.get(cacheKey)
+      if (
+        cached
+        && cached.monitorRev === monitorRev
+        && cached.launcherRev === launcherRev
+        && cached.sessionVer === sessionVer
+        && now >= cached.validFrom
+        && now <= cached.validUntil
+      ) {
+        const ifNoneMatch = req.headers?.['if-none-match']
+        if (ifNoneMatch && ifNoneMatch === cached.etag) {
+          res.statusCode = 304
+          res.setHeader('etag', cached.etag)
+          res.setHeader('cache-control', 'no-store')
+          res.end()
+          return
+        }
+        const prefix = '{"version":1,"generatedAt":' + now
+          + ',"poll":{"intervalMs":' + normalizedConfig.pollIntervalMs
+          + ',"pollCount":' + monitor.pollCount
+          + ',"lastPollAt":' + monitor.lastPollAt
+          + ',"lastScanAt":' + monitor.lastScanAt + '}'
+        res.statusCode = 200
+        res.setHeader('content-type', 'application/json; charset=utf-8')
+        res.setHeader('cache-control', 'no-store')
+        res.setHeader('etag', cached.etag)
+        res.end(prefix + cached.tailJson)
+        return
+      }
       const snapshot = launcher.merge(monitor.snapshot(sessionId), sessionId)
-      sendJson(res, 200, snapshot)
+      const serialized = JSON.stringify(snapshot)
+      const runs = Array.isArray(snapshot.runs) ? snapshot.runs : []
+      let hasRunning = false
+      let validUntil = Number.POSITIVE_INFINITY
+      const lookbackMs = (snapshot.limits?.lookbackHours ?? normalizedConfig.lookbackHours) * 3600000
+      for (let i = 0; i < runs.length; i += 1) {
+        const run = runs[i]
+        if (run?.status === 'running') {
+          hasRunning = true
+          break
+        }
+        if (typeof run?.updatedAt === 'number') {
+          const expiry = run.updatedAt + lookbackMs
+          if (expiry < validUntil) validUntil = expiry
+        }
+      }
+      let etag = ''
+      if (!hasRunning) {
+        const tailIndex = serialized.indexOf(',"session":')
+        if (tailIndex > 0) {
+          etag = 'W/"' + monitorRev + '-' + launcherRev + '-' + sessionVer + '"'
+          stateCache.delete(cacheKey)
+          stateCache.set(cacheKey, {
+            monitorRev,
+            launcherRev,
+            sessionVer,
+            validFrom: now,
+            validUntil,
+            etag,
+            tailJson: serialized.slice(tailIndex),
+          })
+          while (stateCache.size > MAX_STATE_CACHE) {
+            const oldest = stateCache.keys().next().value
+            if (oldest === undefined) break
+            stateCache.delete(oldest)
+          }
+        }
+      } else {
+        stateCache.delete(cacheKey)
+      }
+      res.statusCode = 200
+      res.setHeader('content-type', 'application/json; charset=utf-8')
+      res.setHeader('cache-control', 'no-store')
+      if (etag) res.setHeader('etag', etag)
+      res.end(serialized)
     } catch (error) {
       launcher.diag('state route: ' + String(error?.message ?? error).slice(0, 200))
       sendJson(res, 500, { error: 'stateUnavailable' })
