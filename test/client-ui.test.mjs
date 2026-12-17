@@ -13,7 +13,7 @@ const flush = async () => {
   await new Promise(resolve => setTimeout(resolve, 0))
 }
 
-function monitorSectionHarness({ hidden = false, withDocument = true, pollIntervalMs = 1000 } = {}) {
+function monitorSectionHarness({ hidden = false, withDocument = true, pollIntervalMs = 1000, defaultsForm = () => null, globals = {}, firstRef = null } = {}) {
   const start = source.indexOf('    function MonitorSection(')
   const end = source.indexOf('    function MonitorSidebarTab(', start)
   assert.ok(start >= 0 && end > start, 'MonitorSection source found')
@@ -59,6 +59,7 @@ function monitorSectionHarness({ hidden = false, withDocument = true, pollInterv
   const stateValues = []
   const refs = []
   const effects = []
+  let rootRefOverride = firstRef
   const React = {
     createElement: h,
     useState(initial) {
@@ -70,7 +71,8 @@ function monitorSectionHarness({ hidden = false, withDocument = true, pollInterv
     },
     useRef(initial) {
       const index = hookIndex++
-      if (!(index in refs)) refs[index] = { current: initial }
+      if (!(index in refs)) refs[index] = rootRefOverride || { current: initial }
+      rootRefOverride = null
       return refs[index]
     },
     useEffect(effect, deps) {
@@ -84,7 +86,8 @@ function monitorSectionHarness({ hidden = false, withDocument = true, pollInterv
   }
   const context = vm.createContext({
     React, h, console, fetch: fetchImpl, setTimeout: fakeSetTimeout, clearTimeout: fakeClearTimeout,
-    document, CSS: '', clock: () => '00:00', DefaultsForm: () => null, RunCard: () => null,
+    document, CSS: '', clock: () => '00:00', DefaultsForm: defaultsForm, RunCard: () => null,
+    ...globals,
   })
   vm.runInContext(source.slice(start, end) + '\n;globalThis.__MonitorSection = MonitorSection', context)
   const render = (monitorSessionId = 's1', surface = 'panel') => {
@@ -836,7 +839,139 @@ test('sidebar scroll surface keeps its constrained height, overflow contract and
 
   const children = cssRuleDeclarations(css, ".agm-section[data-agm-surface='sidebar'] > *")
   assert.equal(children['flex-shrink'], '0', 'sidebar children must keep their natural height so the section overflows and scrolls')
-  assert.equal(/\.agm-section\[data-agm-surface='panel'\][^{]*\{[^}]*overflow-y\s*:\s*auto/.test(css), false, 'panel surface stays a normal block inside its host panel')
+  assert.equal(/(?:^|\n)\s*\.agm-section\[data-agm-surface='panel'\]\s*\{[^}]*overflow-y\s*:\s*auto/.test(css), false, 'panel surface outside the host aside stays a normal block')
+})
+
+test('panel surface inside the host aside is bounded to the dynamic viewport and scrolls internally with unshrunk children', () => {
+  const css = clientCssText()
+  const scoped = "aside .agm-section[data-agm-surface='panel']"
+  const panel = cssRuleDeclarations(css, scoped)
+  assert.equal(panel['box-sizing'], 'border-box')
+  assert.equal(panel['max-height'], 'calc(100dvh - 300px)')
+  assert.equal(panel['min-height'], '0')
+  assert.equal(panel['overflow-y'], 'auto')
+  assert.equal(panel['overflow-x'], 'hidden')
+  assert.equal(panel['scrollbar-width'], 'thin')
+  const children = cssRuleDeclarations(css, scoped + ' > *')
+  assert.equal(children['flex-shrink'], '0', 'the defaults card and empty state must keep their natural height inside the constrained panel')
+  const expanded = cssRuleDeclarations(css, scoped + ':has(.agm-defaults-form)')
+  assert.equal(expanded['overscroll-behavior'], 'contain', 'an expanded form keeps wheel momentum inside its own scroller')
+  for (const pseudo of ['::-webkit-scrollbar', '::-webkit-scrollbar-thumb', '::-webkit-scrollbar-thumb:hover']) {
+    assert.ok(css.includes(scoped + pseudo), 'panel reuses the themed thin scrollbar rule: ' + pseudo)
+  }
+})
+
+test('expanding the defaults form in an aside-hosted panel scrolls the host just enough to reveal the full root and ignores non-aside placements', () => {
+  let formProps = null
+  const frames = new Map()
+  let nextFrame = 1
+  const observers = []
+  class FakeResizeObserver {
+    constructor(callback) { this.callback = callback; this.targets = []; observers.push(this) }
+    observe(target) { this.targets.push(target) }
+    disconnect() { this.disconnected = true }
+  }
+  const makeRoot = (surface, scroller) => {
+    let expanded = false
+    let naturalHeight = 180
+    const root = {
+      tagName: 'DIV',
+      style: { maxHeight: '' },
+      parentElement: scroller,
+      getAttribute: name => name === 'data-agm-surface' ? surface : null,
+      getBoundingClientRect() {
+        const cap = Number.parseFloat(root.style.maxHeight)
+        const height = expanded ? Math.min(naturalHeight, Number.isFinite(cap) ? cap : naturalHeight) : naturalHeight
+        const top = 556 - scroller.scrollTop
+        return { top, bottom: top + height, height, left: 0, right: 284, width: 284 }
+      },
+      expand(nextNaturalHeight) { expanded = true; naturalHeight = nextNaturalHeight },
+      collapse() { expanded = false; naturalHeight = 180 },
+    }
+    return root
+  }
+  const makeScroller = (tagName, height) => {
+    const scroller = {
+      tagName, clientTop: 0, clientHeight: height, scrollHeight: 1052, scrollTop: 0,
+      parentElement: null,
+      getBoundingClientRect() { return { top: 128, bottom: 128 + scroller.clientHeight, height: scroller.clientHeight, left: 0, right: 300, width: 300 } },
+    }
+    return scroller
+  }
+  const aside = makeScroller('ASIDE', 626)
+  const root = makeRoot('panel', aside)
+  const globals = {
+    getComputedStyle: node => ({ overflowY: node === aside ? 'auto' : 'visible' }),
+    requestAnimationFrame: callback => { const id = nextFrame++; frames.set(id, callback); return id },
+    cancelAnimationFrame: id => { frames.delete(id) },
+    ResizeObserver: FakeResizeObserver,
+  }
+  const harness = monitorSectionHarness({ globals, firstRef: { current: root } })
+  const flushFrame = () => { const callbacks = [...frames.values()]; frames.clear(); callbacks.forEach(callback => callback()) }
+  const defaultsProps = tree => {
+    const children = Array.isArray(tree.children[0]) ? tree.children[0] : tree.children
+    const node = children.find(child => child && typeof child.type === 'function' && child.props && typeof child.props.onOpenChange === 'function')
+    assert.ok(node, 'MonitorSection passes onOpenChange to DefaultsForm')
+    return node.props
+  }
+  formProps = defaultsProps(harness.render('s1', 'panel'))
+  assert.equal(typeof formProps.onOpenChange, 'function', 'MonitorSection hands the defaults toggle an open-state callback')
+  assert.equal(root.style.maxHeight, '618px', 'the panel cap is tightened to the measured aside client height minus breathing room')
+  assert.equal(observers.length, 1, 'the mounted panel observes its root and host scroller')
+  assert.equal(observers[0].targets.includes(root), true)
+  assert.equal(observers[0].targets.includes(aside), true)
+
+  root.expand(500)
+  formProps.onOpenChange(true)
+  assert.equal(frames.size, 1, 'expanding schedules one layout pass')
+  flushFrame()
+  assert.ok(aside.scrollTop > 0, 'expanding pulls the host scrollport toward the panel')
+  let rect = root.getBoundingClientRect()
+  assert.ok(rect.top >= 128 && rect.bottom <= 754, 'the whole expanded root is visible in the host aside: ' + JSON.stringify(rect))
+
+  root.expand(1411)
+  observers[0].callback()
+  flushFrame()
+  rect = root.getBoundingClientRect()
+  assert.equal(root.style.maxHeight, '618px')
+  assert.ok(Math.abs(rect.bottom - 754) <= 0.5, 'late options growth re-reveals the root at the host viewport bottom: ' + JSON.stringify(rect))
+  assert.ok(rect.top >= 128 - 0.5 && rect.bottom <= 754 + 0.5)
+
+  aside.clientHeight = 500
+  aside.scrollHeight = 900
+  observers[0].callback()
+  flushFrame()
+  assert.equal(root.style.maxHeight, '492px', 'a shrinking host scrollport lowers the panel cap')
+  rect = root.getBoundingClientRect()
+  assert.ok(rect.top >= 128 - 0.5 && rect.bottom <= 628 + 0.5, 'the panel still fits after the host viewport shrinks: ' + JSON.stringify(rect))
+
+  root.collapse()
+  const scrollBeforeCollapse = aside.scrollTop
+  formProps.onOpenChange(false)
+  flushFrame()
+  assert.equal(frames.size, 0, 'collapsing does not schedule a host reveal')
+  assert.equal(aside.scrollTop, scrollBeforeCollapse, 'collapsing leaves the host scroll position alone')
+  harness.cleanup()
+  assert.equal(observers[0].disconnected, true, 'observer disconnects on unmount')
+
+  const sidebarRoot = makeRoot('sidebar', aside)
+  const sidebarHarness = monitorSectionHarness({ globals, firstRef: { current: sidebarRoot } })
+  formProps = defaultsProps(sidebarHarness.render('s1', 'sidebar'))
+  assert.equal(sidebarRoot.style.maxHeight, '', 'the sidebar surface keeps its own 100% scroll root rather than the aside cap')
+  formProps.onOpenChange(true)
+  flushFrame()
+  assert.equal(aside.scrollTop, scrollBeforeCollapse, 'sidebar expansion never scrolls a host aside')
+  sidebarHarness.cleanup()
+
+  const otherScroller = makeScroller('DIV', 500)
+  const otherRoot = makeRoot('panel', otherScroller)
+  const otherHarness = monitorSectionHarness({ globals, firstRef: { current: otherRoot } })
+  formProps = defaultsProps(otherHarness.render('s1', 'panel'))
+  assert.equal(otherRoot.style.maxHeight, '', 'panel outside an aside is not constrained or captured')
+  formProps.onOpenChange(true)
+  flushFrame()
+  assert.equal(otherScroller.scrollTop, 0)
+  otherHarness.cleanup()
 })
 
 test('MonitorSidebarTab renders MonitorSection with the sidebar surface and the section root carries that surface marker', () => {
@@ -1122,6 +1257,209 @@ test('sidebar surface scrolls the long defaults form inside the DSH right-sideba
     assert.equal(layout.panelSurface.overflowY, 'visible', 'non-sidebar panel surface keeps normal block overflow')
     assert.equal(layout.panelSurface.childFlexShrink, '1', 'non-sidebar panel surface children keep the default flex behavior')
     assert.ok(layout.panelSurface.height >= layout.panelSurface.scrollHeight, 'non-sidebar panel surface grows to its content height')
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  }
+})
+
+function asidePanelLayoutFixture() {
+  const option = value => '<option value="' + value + '">' + value + '</option>'
+  const row = (name, model, effort, note) => `
+    <div class="agm-defaults-row" data-harness="${name}">
+      <div class="agm-defaults-harness">${name === 'antigravity' ? 'Antigravity' : 'Codex'}</div>
+      <div class="agm-defaults-grid" data-layout="harness">
+        <label class="agm-field"><span class="agm-field-label">默认模型</span><span class="agm-select-wrap"><select class="agm-select">${option(model)}</select></span></label>
+        <label class="agm-field"><span class="agm-field-label">默认思考强度</span><span class="agm-select-wrap"><select class="agm-select">${option(effort)}</select></span></label>
+        <label class="agm-field agm-field-inline"><span class="agm-field-label">权限</span><span class="agm-select-wrap"><select class="agm-select">${option('只读')}${option('允许')}</select></span></label>
+      </div>
+      <div class="agm-note" data-kind="muted">「允许」允许外部 agent 修改文件、执行命令；这是用户级设置，AI 不能通过工具参数更改。</div>
+      <div class="agm-subagent">
+        <label class="agm-checkbox"><input type="checkbox" checked><span>允许执行子代理</span></label>
+        <div class="agm-defaults-grid">
+          <label class="agm-field"><span class="agm-field-label">嵌套层数上限（0–8）</span><input type="number" class="agm-number" value="1"></label>
+          <label class="agm-field"><span class="agm-field-label">同时运行上限（1–16）</span><input type="number" class="agm-number" value="2"></label>
+        </div>
+        <div class="agm-note" data-kind="callout">${note}</div>
+      </div>
+    </div>`
+  return `<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>AGM aside panel layout regression</title>
+<style>
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+:root {
+  --dsw-radius-sm: 6px; --dsw-radius-md: 8px; --dsw-font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+  --dsw-alias-state-business-primary: #1a6dff; --dsw-alias-state-error-primary: #d93025;
+  --dsw-alias-state-warn-primary: #b46a00; --dsw-alias-state-warn-tertiary: rgba(180,106,0,.1);
+  --dsw-alias-state-warn-label: #8a5200; --dsw-alias-label-primary: #17191c;
+  --dsw-alias-label-secondary: #4b525c; --dsw-alias-label-tertiary: #737b87;
+  --dsw-alias-border-l1: #e3e6eb; --dsw-alias-border-l2: #cfd4dc; --dsw-alias-border-l3: #adb5c0;
+  --dsw-alias-bg-layer-1: #ffffff; --dsw-alias-bg-layer-2: #f5f6f8; --dsw-alias-bg-layer-3: #eceef2;
+  --dsw-alias-button-primary-fill: #17191c; --dsw-alias-state-purple-primary: #9858e8;
+}
+.host-view { position: relative; width: 1000px; height: 900px; overflow: hidden; background: #e9ecf0; }
+.host-aside { position: absolute; top: 128px; right: 8px; width: 300px; height: 626px; padding: 6px 1px 6px 8px; border-right: 2px solid transparent; border-radius: 8px; background: #fff; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+.native-filler { height: 150px; background: #f0f2f5; }
+.host-section { position: relative; padding: 4px 0 6px; }
+.host-section-head { height: 33px; font: 12px sans-serif; }
+</style></head><body>
+<div class="host-view" id="host-view">
+  <aside class="host-aside" id="host-aside">
+    <div class="native-filler" id="native-filler"></div>
+    <section class="host-section">
+      <div class="host-section-head">外部运行</div>
+      <div class="host-section-body">
+        <div data-slot="conversation.session.panel.section" style="display: contents;">
+          <div class="agm-section" id="visible-panel" data-agm-section="" data-agm-surface="panel">
+            <style>${clientCssText()}</style>
+            <div class="agm-topbar"><div class="agm-meta"><span class="agm-meta-count">本会话 0 个运行</span><span class="agm-meta-sep">·</span><span class="agm-meta-time">更新于 17:18:28</span></div><div class="agm-section-actions"><button type="button" class="agm-sidebar-open">在侧边栏打开</button></div></div>
+            <div class="agm-defaults">
+              <button type="button" class="agm-defaults-toggle" aria-expanded="true"><span class="agm-defaults-toggle-title">默认模型</span></button>
+              <form class="agm-defaults-form" id="agm-defaults-form">
+                <div class="agm-note" data-kind="muted">AI 调用 <code class="agm-inline-code">run_external_agent</code> 时默认使用这里的模型、思考强度、权限与子代理限制；权限和子代理限制是用户级设置，AI 不能通过工具参数更改；对话中也可以让 AI 指定其他模型。</div>
+                <div class="agm-defaults-threshold">
+                  <label class="agm-field"><span class="agm-field-label">自动压缩阈值（token）</span><input type="number" class="agm-number agm-threshold" value="320000"></label>
+                  <div class="agm-note" data-kind="callout">自动压缩阈值：0 表示禁用；目前仅对 Codex 生效，Antigravity（<code class="agm-inline-code">agy acp 1.5.31</code>）忽略该阈值，只显示上下文占用并使用默认压缩阈值。保存后对新启动的运行生效。</div>
+                </div>
+                ${row('antigravity', 'Gemini 4 Neon', 'Medium', 'Antigravity 通过指令约束（软限制），不是硬性拦截。0 层 = 不能再启动子代理；1 层 = 子代理不能再启动子代理。')}
+                ${row('codex', 'GPT-5.4', 'High', 'Codex 通过启动配置硬性限制（agents.max_depth / max_concurrent_threads_per_session）。0 层 = 不能再启动子代理。')}
+                <div class="agm-defaults-actions"><button type="submit" class="agm-defaults-save">保存</button></div>
+              </form>
+            </div>
+            <div class="agm-empty">
+              <span class="agm-empty-icon">▣</span>
+              <div class="agm-empty-title">本会话还没有外部 agent 运行</div>
+              <div class="agm-note" data-kind="muted">AI 在本会话调用 <code class="agm-inline-code">run_external_agent</code>（或 <code class="agm-inline-code">subagent_antigravity</code> / <code class="agm-inline-code">subagent_codex</code>）后会出现在这里。</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </aside>
+</div>
+<pre id="agm-panel-layout-result"></pre>
+<script>
+(function () {
+  var host = document.getElementById('host-view')
+  var aside = document.getElementById('host-aside')
+  var filler = document.getElementById('native-filler')
+  var root = document.getElementById('visible-panel')
+  var form = document.getElementById('agm-defaults-form')
+  var defaults = root.querySelector('.agm-defaults')
+  var save = root.querySelector('.agm-defaults-save')
+  var empty = root.querySelector('.agm-empty')
+  function round(n) { return Math.round(n * 100) / 100 }
+  function rect(el) { var r = el.getBoundingClientRect(); return { top: round(r.top), bottom: round(r.bottom), height: round(r.height), width: round(r.width), left: round(r.left), right: round(r.right) } }
+  function measure(asideH, fillerH, width) {
+    aside.style.height = asideH + 'px'
+    aside.style.width = width + 'px'
+    filler.style.height = fillerH + 'px'
+    root.style.maxHeight = ''
+    root.scrollTop = 0
+    aside.scrollTop = 0
+    var cssStyle = getComputedStyle(root)
+    var cssRect = rect(root)
+    var cssCap = Math.max(0, innerHeight - 300)
+    var cssState = {
+      computedMaxHeight: cssStyle.maxHeight, cap: cssCap,
+      root: rect(root), clientHeight: root.clientHeight, scrollHeight: root.scrollHeight, clientWidth: root.clientWidth, scrollWidth: root.scrollWidth,
+      overflowY: cssStyle.overflowY, overflowX: cssStyle.overflowX, overscrollBehavior: cssStyle.overscrollBehavior,
+      scrollbarWidth: cssStyle.scrollbarWidth, webkitScrollbarWidth: getComputedStyle(root, '::-webkit-scrollbar').width,
+      thumb: getComputedStyle(root, '::-webkit-scrollbar-thumb').backgroundColor,
+      aside: rect(aside), asideClientHeight: aside.clientHeight,
+      defaultsHeight: defaults.clientHeight, defaultsScrollHeight: defaults.scrollHeight,
+      save: rect(save), empty: rect(empty),
+    }
+    var available = Math.floor(aside.clientHeight - 8)
+    root.style.maxHeight = available + 'px'
+    root.scrollTop = 0
+    aside.scrollTop = 0
+    var beforeRootRect = rect(root)
+    var beforeAsideRect = rect(aside)
+    var viewTop = beforeAsideRect.top
+    var viewBottom = viewTop + aside.clientHeight
+    var beforeReveal = { root: beforeRootRect, aside: beforeAsideRect, asideClientHeight: aside.clientHeight, asideScrollHeight: aside.scrollHeight, asideScrollTop: aside.scrollTop, viewTop: viewTop, viewBottom: viewBottom }
+    var rootRectBefore = beforeRootRect
+    var delta = rootRectBefore.bottom > viewBottom ? rootRectBefore.bottom - viewBottom : rootRectBefore.top < viewTop ? rootRectBefore.top - viewTop : 0
+    var maxScroll = Math.max(0, aside.scrollHeight - aside.clientHeight)
+    aside.scrollTop = Math.max(0, Math.min(maxScroll, aside.scrollTop + delta))
+    var afterReveal = { root: rect(root), aside: rect(aside), asideScrollTop: aside.scrollTop, asideScrollMax: maxScroll, delta: delta, viewTop: viewTop, viewBottom: viewBottom }
+    root.scrollTop = root.scrollHeight
+    var innerScrollMax = root.scrollTop
+    var afterInner = { root: rect(root), save: rect(save), empty: rect(empty), innerScrollMax: innerScrollMax, innerOverflow: root.scrollHeight - root.clientHeight, asideScrollTop: aside.scrollTop }
+    root.scrollTop = 0
+    aside.scrollTop = 0
+    return { input: { asideH: asideH, fillerH: fillerH, width: width }, css: cssState, beforeReveal: beforeReveal, afterReveal: afterReveal, afterInner: afterInner, available: available, inlineMaxHeight: root.style.maxHeight }
+  }
+  var cases = []
+  var inputs = [[626, 385, 313], [626, 150, 300], [826, 420, 380], [480, 385, 313]]
+  for (var i = 0; i < inputs.length; i++) cases.push(measure(inputs[i][0], inputs[i][1], inputs[i][2]))
+  host.style.setProperty('--dsw-alias-border-l2', '#3a4150')
+  var darkThumb = cases.length ? (function () { measure(626, 385, 313); return getComputedStyle(root, '::-webkit-scrollbar-thumb').backgroundColor })() : ''
+  host.style.removeProperty('--dsw-alias-border-l2')
+  form.style.display = 'none'
+  root.style.maxHeight = ''
+  aside.style.height = '626px'
+  root.scrollTop = 0
+  aside.scrollTop = 0
+  var shortContent = { clientHeight: root.clientHeight, scrollHeight: root.scrollHeight, asideOverflow: aside.scrollHeight - aside.clientHeight }
+  form.style.display = ''
+  document.getElementById('agm-panel-layout-result').textContent = JSON.stringify({ viewportHeight: innerHeight, cases: cases, darkThumb: darkThumb, shortContent: shortContent })
+})()
+</script></body></html>`
+}
+
+test('aside-hosted panel surface bounds the form to the host scrollport and can reveal the full root before scrolling inside it', (t) => {
+  const browser = findChromiumBrowser()
+  if (!browser) {
+    t.skip('No local Chromium browser found for the layout regression; set AGM_TEST_BROWSER to run it')
+    return
+  }
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agm-aside-layout-'))
+  try {
+    const htmlFile = path.join(tmp, 'panel.html')
+    fs.writeFileSync(htmlFile, asidePanelLayoutFixture(), 'utf8')
+    const run = spawnSync(browser, [
+      '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--disable-extensions',
+      '--user-data-dir=' + path.join(tmp, 'profile'),
+      '--window-size=1000,900', '--virtual-time-budget=1500', '--dump-dom',
+      'file:///' + htmlFile.replace(/\\/g, '/'),
+    ], { encoding: 'utf8', timeout: 45000, maxBuffer: 8 * 1024 * 1024, windowsHide: true })
+    assert.equal(run.error, undefined, 'headless browser launched: ' + (run.error && run.error.message))
+    assert.equal(run.status, 0, 'headless browser exit status; stderr: ' + String(run.stderr || '').slice(0, 800))
+    const match = /<pre id="agm-panel-layout-result">([\s\S]*?)<\/pre>/.exec(run.stdout)
+    assert.ok(match, 'panel layout result serialized into the DOM')
+    const decoded = match[1].replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&')
+    const layout = JSON.parse(decoded)
+    assert.equal(layout.cases.length, 4)
+    for (const item of layout.cases) {
+      const label = item.input.asideH + '/' + item.input.fillerH + '/' + item.input.width
+      const css = item.css
+      assert.equal(css.overflowY, 'auto', label + ': panel root is the vertical scroll container')
+      assert.equal(css.overflowX, 'hidden', label + ': panel root hides horizontal overflow')
+      assert.equal(css.overscrollBehavior, 'contain', label + ': expanded form contains wheel overscroll')
+      assert.equal(css.scrollbarWidth, 'thin', label + ': panel root opts into a visible scrollbar')
+      assert.equal(css.webkitScrollbarWidth, '6px', label + ': panel reuses the themed 6px scrollbar')
+      assert.notEqual(css.thumb, 'rgba(0, 0, 0, 0)', label + ': scrollbar thumb has a visible themed color')
+      assert.equal(css.computedMaxHeight, css.cap + 'px', label + ': CSS max-height follows the dynamic viewport with the aside reserve')
+      assert.ok(css.clientHeight <= css.cap + 1, label + ': panel height is capped even before layout script refines it: ' + css.clientHeight)
+      assert.ok(css.scrollHeight > css.clientHeight + 100, label + ': the long expanded form overflows inside the panel')
+      assert.equal(css.scrollWidth <= css.clientWidth, true, label + ': no horizontal overflow in the panel')
+      assert.ok(css.defaultsHeight >= css.defaultsScrollHeight - 1, label + ': defaults card keeps its natural content height: ' + css.defaultsHeight + ' < ' + css.defaultsScrollHeight)
+      assert.ok(css.empty.bottom > css.root.bottom - 1, label + ': empty state lies below the fold inside the scrollable content')
+
+      assert.ok(item.inlineMaxHeight === item.available + 'px', label + ': measured aside height tightens the panel cap: ' + item.inlineMaxHeight)
+      assert.ok(item.beforeReveal.root.height <= item.beforeReveal.asideClientHeight - 8 + 1, label + ': constrained root fits within the aside viewport')
+      assert.ok(item.beforeReveal.root.bottom > item.beforeReveal.viewBottom - 0.5, label + ': the expanded root starts clipped at the host viewport bottom')
+      assert.ok(item.afterReveal.root.top >= item.afterReveal.viewTop - 0.5 && item.afterReveal.root.bottom <= item.afterReveal.viewBottom + 0.5, label + ': programmatic host scroll reveals the full root: ' + JSON.stringify(item.afterReveal))
+      assert.ok(item.afterReveal.asideScrollTop > 0 && item.afterReveal.asideScrollTop <= item.afterReveal.asideScrollMax + 0.5, label + ': host scroll stays within its real scroll range')
+      assert.ok(item.afterInner.innerScrollMax > 100, label + ': inner root can scroll to the bottom of the form')
+      assert.equal(item.afterInner.asideScrollTop, item.afterReveal.asideScrollTop, label + ': scrolling the panel does not move the host aside')
+      assert.ok(item.afterInner.save.top >= item.afterInner.root.top - 0.5 && item.afterInner.save.bottom <= item.afterInner.root.bottom + 0.5, label + ': save button is fully visible inside the panel at the bottom: ' + JSON.stringify(item.afterInner))
+      assert.ok(item.afterInner.empty.top >= item.afterInner.root.top - 0.5 && item.afterInner.empty.bottom <= item.afterInner.root.bottom + 0.5, label + ': empty state is fully visible inside the panel at the bottom')
+    }
+    assert.equal(layout.darkThumb, 'rgb(58, 65, 80)', 'panel scrollbar thumb follows the host border token in dark theme')
+    assert.ok(layout.shortContent.scrollHeight <= layout.shortContent.clientHeight + 1, 'collapsed short content does not overflow inside the panel')
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }

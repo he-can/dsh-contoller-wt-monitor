@@ -404,9 +404,12 @@ window.__ModuleLoader__.load({
 .agm-link-button { padding: 0; border: 0; background: transparent; color: var(--dsw-alias-link, var(--dsw-alias-state-business-primary)); font: inherit; font-weight: 600; cursor: pointer; text-decoration: underline; }
 .agm-section[data-agm-surface='sidebar'] { height: 100%; min-height: 0; box-sizing: border-box; overflow-y: auto; overflow-x: hidden; padding: 10px 12px 24px; gap: 10px; scrollbar-width: thin; }
 .agm-section[data-agm-surface='sidebar'] > * { flex-shrink: 0; }
-.agm-section[data-agm-surface='sidebar']::-webkit-scrollbar, .agm-steps::-webkit-scrollbar, .agm-summary-text::-webkit-scrollbar { width: 6px; height: 6px; }
-.agm-section[data-agm-surface='sidebar']::-webkit-scrollbar-thumb, .agm-steps::-webkit-scrollbar-thumb, .agm-summary-text::-webkit-scrollbar-thumb { border-radius: 999px; background: var(--dsw-alias-border-l2); }
-.agm-section[data-agm-surface='sidebar']::-webkit-scrollbar-thumb:hover, .agm-steps::-webkit-scrollbar-thumb:hover, .agm-summary-text::-webkit-scrollbar-thumb:hover { background: var(--dsw-alias-border-l3, var(--dsw-alias-label-tertiary)); }
+aside .agm-section[data-agm-surface='panel'] { box-sizing: border-box; max-height: calc(100dvh - 300px); min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; }
+aside .agm-section[data-agm-surface='panel'] > * { flex-shrink: 0; }
+aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscroll-behavior: contain; }
+.agm-section[data-agm-surface='sidebar']::-webkit-scrollbar, aside .agm-section[data-agm-surface='panel']::-webkit-scrollbar, .agm-steps::-webkit-scrollbar, .agm-summary-text::-webkit-scrollbar { width: 6px; height: 6px; }
+.agm-section[data-agm-surface='sidebar']::-webkit-scrollbar-thumb, aside .agm-section[data-agm-surface='panel']::-webkit-scrollbar-thumb, .agm-steps::-webkit-scrollbar-thumb, .agm-summary-text::-webkit-scrollbar-thumb { border-radius: 999px; background: var(--dsw-alias-border-l2); }
+.agm-section[data-agm-surface='sidebar']::-webkit-scrollbar-thumb:hover, aside .agm-section[data-agm-surface='panel']::-webkit-scrollbar-thumb:hover, .agm-steps::-webkit-scrollbar-thumb:hover, .agm-summary-text::-webkit-scrollbar-thumb:hover { background: var(--dsw-alias-border-l3, var(--dsw-alias-label-tertiary)); }
 @media (prefers-reduced-motion: reduce) { .agm-status[data-status='running']::before, .agm-spinner, .agm-skeleton-bar, .agm-skeleton-input { animation: none; } .agm-card, .agm-caret, .agm-context-fill, .agm-defaults-toggle, .agm-defaults-toggle-caret, .agm-defaults-save, .agm-select, .agm-number, .agm-sidebar-open, .agm-stop, .agm-expand-btn, .agm-select-chevron { transition: none; } }
 `
     const DEFAULTS_ERROR_CODES = [
@@ -906,7 +909,7 @@ window.__ModuleLoader__.load({
         ]),
       ])
     }
-    function DefaultsForm({ monitorSessionId, t }) {
+    function DefaultsForm({ monitorSessionId, t, onOpenChange }) {
       const formId = 'agm-defaults-form'
       const [open, setOpen] = React.useState(false)
       const [options, setOptions] = React.useState(null)
@@ -965,6 +968,7 @@ window.__ModuleLoader__.load({
       const toggle = () => {
         const next = !open
         setOpen(next)
+        if (typeof onOpenChange === 'function') onOpenChange(next)
         if (next && !loadingRef.current) loadOptions()
       }
       const changeModel = (harness) => (event) => {
@@ -1284,6 +1288,9 @@ window.__ModuleLoader__.load({
     function MonitorSection({ monitorSessionId, t, surface, openInSidebar, canOpenInSidebar }) {
       const [snapshot, setSnapshot] = React.useState(null)
       const [failure, setFailure] = React.useState('')
+      const rootRef = React.useRef(null)
+      const defaultsExpandedRef = React.useRef(false)
+      const revealFrameRef = React.useRef(0)
       React.useEffect(() => {
         let stopped = false
         let timer = null
@@ -1346,6 +1353,86 @@ window.__ModuleLoader__.load({
           }
         }
       }, [monitorSessionId])
+      const findPanelScroller = () => {
+        const root = rootRef.current
+        if (!root || typeof document === 'undefined' || typeof getComputedStyle !== 'function') return null
+        if (typeof root.getAttribute !== 'function' || root.getAttribute('data-agm-surface') !== 'panel') return null
+        let node = root.parentElement
+        while (node && node !== document.body && node !== document.documentElement) {
+          const style = getComputedStyle(node)
+          if (style && /(auto|scroll|overlay)/.test(style.overflowY || '')) {
+            return typeof node.tagName === 'string' && node.tagName.toLowerCase() === 'aside' ? node : null
+          }
+          node = node.parentElement
+        }
+        return null
+      }
+      const syncPanelMaxHeight = () => {
+        const root = rootRef.current
+        const scroller = findPanelScroller()
+        if (!root || !scroller) return null
+        const available = Math.floor(scroller.clientHeight - 8)
+        if (available > 0 && root.style) root.style.maxHeight = available + 'px'
+        return scroller
+      }
+      const revealPanel = () => {
+        const root = rootRef.current
+        if (!root) return
+        const scroller = syncPanelMaxHeight()
+        if (!scroller || !defaultsExpandedRef.current) return
+        if (typeof root.getBoundingClientRect !== 'function' || typeof scroller.getBoundingClientRect !== 'function') return
+        const viewportHeight = scroller.clientHeight
+        const rootRect = root.getBoundingClientRect()
+        if (!(viewportHeight > 0) || !(rootRect.height > 0)) return
+        const viewRect = scroller.getBoundingClientRect()
+        const viewTop = viewRect.top + (scroller.clientTop || 0)
+        const viewBottom = viewTop + viewportHeight
+        let delta = 0
+        if (rootRect.height <= viewportHeight) {
+          if (rootRect.bottom > viewBottom) delta = rootRect.bottom - viewBottom
+          else if (rootRect.top < viewTop) delta = rootRect.top - viewTop
+        } else {
+          delta = rootRect.top - viewTop
+        }
+        if (Math.abs(delta) <= 0.5) return
+        const maxScroll = Math.max(0, scroller.scrollHeight - viewportHeight)
+        const target = Math.max(0, Math.min(maxScroll, scroller.scrollTop + delta))
+        if (Math.abs(target - scroller.scrollTop) > 0.5) scroller.scrollTop = target
+      }
+      const scheduleReveal = () => {
+        if (typeof requestAnimationFrame === 'function') {
+          if (revealFrameRef.current && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(revealFrameRef.current)
+          revealFrameRef.current = requestAnimationFrame(() => {
+            revealFrameRef.current = 0
+            revealPanel()
+          })
+        } else if (typeof setTimeout === 'function') {
+          setTimeout(revealPanel, 0)
+        }
+      }
+      const handleDefaultsOpenChange = (open) => {
+        defaultsExpandedRef.current = open === true
+        if (open) scheduleReveal()
+      }
+      React.useEffect(() => {
+        const root = rootRef.current
+        const cancelReveal = () => {
+          if (revealFrameRef.current && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(revealFrameRef.current)
+          revealFrameRef.current = 0
+        }
+        if (!root || typeof ResizeObserver !== 'function') return cancelReveal
+        const scroller = syncPanelMaxHeight()
+        if (!scroller) return cancelReveal
+        const observer = new ResizeObserver(() => {
+          scheduleReveal()
+        })
+        observer.observe(root)
+        observer.observe(scroller)
+        return () => {
+          observer.disconnect()
+          cancelReveal()
+        }
+      }, [])
       const runs = snapshot && Array.isArray(snapshot.runs) ? snapshot.runs : []
       const session = snapshot && snapshot.session ? snapshot.session : null
       let sessionWarning = null
@@ -1374,7 +1461,7 @@ window.__ModuleLoader__.load({
         }
       }
       const canOpenSidebar = typeof canOpenInSidebar === 'function' ? canOpenInSidebar() : Boolean(openInSidebar)
-      return h('div', { className: 'agm-section', 'data-agm-section': '', 'data-agm-surface': surface || 'panel' }, [
+      return h('div', { className: 'agm-section', 'data-agm-section': '', 'data-agm-surface': surface || 'panel', ref: rootRef }, [
         h('style', { key: 'style' }, CSS),
         (canOpenSidebar || header.length) ? h('div', { className: 'agm-topbar', key: 'topbar' }, [
           header.length ? h('div', { className: 'agm-meta', key: 'meta', title: metaTooltip || undefined }, header) : null,
@@ -1401,7 +1488,7 @@ window.__ModuleLoader__.load({
             ]),
           ]) : null,
         ]) : null,
-        h(DefaultsForm, { key: 'defaults', monitorSessionId, t }),
+        h(DefaultsForm, { key: 'defaults', monitorSessionId, t, onOpenChange: handleDefaultsOpenChange }),
         sessionWarning ? h('div', { className: 'agm-note agm-session-note', 'data-kind': 'warn', key: 'session' }, sessionWarning) : null,
         failure ? h('div', { className: 'agm-error', key: 'failure' }, t('error.title', { message: failure })) : null,
         !snapshot && !failure ? h('div', { className: 'agm-loading-row', key: 'loading', role: 'status' }, [
