@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import vm from 'node:vm'
 
@@ -85,10 +87,10 @@ function monitorSectionHarness({ hidden = false, withDocument = true, pollInterv
     document, CSS: '', clock: () => '00:00', DefaultsForm: () => null, RunCard: () => null,
   })
   vm.runInContext(source.slice(start, end) + '\n;globalThis.__MonitorSection = MonitorSection', context)
-  const render = (monitorSessionId = 's1') => {
+  const render = (monitorSessionId = 's1', surface = 'panel') => {
     hookIndex = 0
     effectIndex = 0
-    const tree = context.__MonitorSection({ monitorSessionId, t: key => key, surface: 'panel' })
+    const tree = context.__MonitorSection({ monitorSessionId, t: key => key, surface })
     for (const entry of effects) {
       if (!entry || !entry.pending) continue
       const pending = entry.pending
@@ -795,4 +797,332 @@ test('MonitorSection consolidates polling and session stats into topbar tooltip 
   assert.equal(warnNotes.length, 1)
   assert.equal(warnNotes[0].props['data-kind'], 'warn')
   assert.match(nodeText(warnNotes[0]), /未找到本会话日志/)
+})
+
+function clientCssText() {
+  const cssStart = source.indexOf('const CSS = `')
+  const cssEnd = source.indexOf('`', cssStart + 13)
+  assert.ok(cssStart >= 0 && cssEnd > cssStart + 13, 'client CSS literal found')
+  return source.slice(cssStart + 13, cssEnd)
+}
+
+function cssRuleDeclarations(css, selector) {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const match = new RegExp(escaped + '\\s*\\{([^}]*)\\}').exec(css)
+  assert.ok(match, 'CSS rule found: ' + selector)
+  const declarations = {}
+  for (const entry of match[1].split(';')) {
+    const colon = entry.indexOf(':')
+    if (colon < 0) continue
+    declarations[entry.slice(0, colon).trim()] = entry.slice(colon + 1).trim()
+  }
+  return declarations
+}
+
+test('sidebar scroll surface keeps its constrained height, overflow contract and unshrunk flex children', () => {
+  const css = clientCssText()
+  const base = cssRuleDeclarations(css, '.agm-section')
+  assert.equal(base.display, 'flex')
+  assert.equal(base['flex-direction'], 'column')
+  const defaults = cssRuleDeclarations(css, '.agm-defaults')
+  assert.equal(defaults.overflow, 'hidden', 'the defaults card clips overflow, so flex shrinking would silently hide its fields')
+
+  const sidebar = cssRuleDeclarations(css, ".agm-section[data-agm-surface='sidebar']")
+  assert.equal(sidebar.height, '100%')
+  assert.equal(sidebar['min-height'], '0')
+  assert.equal(sidebar['overflow-y'], 'auto')
+  assert.equal(sidebar['overflow-x'], 'hidden')
+  assert.equal(sidebar['scrollbar-width'], 'thin')
+
+  const children = cssRuleDeclarations(css, ".agm-section[data-agm-surface='sidebar'] > *")
+  assert.equal(children['flex-shrink'], '0', 'sidebar children must keep their natural height so the section overflows and scrolls')
+  assert.equal(/\.agm-section\[data-agm-surface='panel'\][^{]*\{[^}]*overflow-y\s*:\s*auto/.test(css), false, 'panel surface stays a normal block inside its host panel')
+})
+
+test('MonitorSidebarTab renders MonitorSection with the sidebar surface and the section root carries that surface marker', () => {
+  const start = source.indexOf('    function MonitorSidebarTab(')
+  const end = source.indexOf('    return {', start)
+  assert.ok(start >= 0 && end > start, 'MonitorSidebarTab source found')
+  const h = (type, props, ...children) => ({ type, props: props || {}, children })
+  const context = vm.createContext({ h, MonitorSection: function MonitorSection() {} })
+  vm.runInContext(source.slice(start, end) + '\n;globalThis.__MonitorSidebarTab = MonitorSidebarTab', context)
+  const tabTree = context.__MonitorSidebarTab({ monitorSessionId: 's1', t: key => key })
+  assert.equal(tabTree.type.name, 'MonitorSection')
+  assert.equal(tabTree.props.surface, 'sidebar')
+  assert.equal(tabTree.props.monitorSessionId, 's1')
+
+  const harness = monitorSectionHarness()
+  const sectionTree = harness.render('s1', 'sidebar')
+  assert.equal(sectionTree.type, 'div')
+  assert.equal(sectionTree.props.className, 'agm-section')
+  assert.equal(sectionTree.props['data-agm-surface'], 'sidebar')
+  assert.equal(sectionTree.props['data-agm-section'], '')
+  harness.cleanup()
+})
+
+function findChromiumBrowser() {
+  const local = process.env.LOCALAPPDATA
+  const programFiles = process.env.ProgramFiles
+  const programFilesX86 = process.env['ProgramFiles(x86)']
+  const candidates = [
+    process.env.AGM_TEST_BROWSER,
+    programFiles && path.join(programFiles, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+    programFilesX86 && path.join(programFilesX86, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+    local && path.join(local, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+    programFiles && path.join(programFiles, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+    programFilesX86 && path.join(programFilesX86, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+    '/usr/bin/google-chrome',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  ].filter(Boolean)
+  return candidates.find(candidate => {
+    try { return fs.statSync(candidate).isFile() } catch { return false }
+  }) || ''
+}
+
+function sidebarLayoutFixture() {
+  const pluginCss = clientCssText()
+  // Read-only copy of the DSH Desktop 0.3.0-rc.3 sidebar height chain:
+  // dsh-client-ui-sidebar-right SidebarRight.module.css (.panel/.panelBody/.tabBody)
+  // and dsh-client-ui-dockkit dockkit.module.css (.surface/.tabLayout/.tabCell/.tabHost/.pane/.tabHostHeader/.tabHostBody/.paneBody).
+  const hostCss = `
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+:root {
+  --dsw-radius-sm: 6px; --dsw-radius-md: 8px;
+  --dsw-alias-state-business-primary: #1a6dff; --dsw-alias-state-business-tertiary: rgba(26,109,255,.12);
+  --dsw-alias-state-success-primary: #14865a; --dsw-alias-state-success-tertiary: rgba(20,134,90,.12);
+  --dsw-alias-state-error-primary: #d93025; --dsw-alias-state-warn-primary: #b46a00;
+  --dsw-alias-state-warn-tertiary: rgba(180,106,0,.1); --dsw-alias-state-warn-label: #8a5200;
+  --dsw-alias-state-focus-ring: #1a6dff; --dsw-alias-label-primary: #17191c;
+  --dsw-alias-label-secondary: #4b525c; --dsw-alias-label-tertiary: #737b87;
+  --dsw-alias-label-primary-foreground: #ffffff; --dsw-alias-border-l1: #e3e6eb;
+  --dsw-alias-border-l2: #cfd4dc; --dsw-alias-border-l3: #adb5c0; --dsw-alias-border-l4: #98a1ae;
+  --dsw-alias-bg-base: #ffffff; --dsw-alias-bg-layer-1: #ffffff;
+  --dsw-alias-bg-layer-2: #f5f6f8; --dsw-alias-bg-layer-3: #eceef2;
+  --dsw-alias-button-primary-fill: #17191c; --dsw-alias-button-primary-hover: #30343a;
+  --dsw-alias-button-primary-label: #ffffff; --dsw-alias-button-floating-fill: transparent;
+  --dsw-alias-interactive-bg-hover: #eef0f3; --dsw-alias-state-purple-primary: #9858e8;
+  --dsw-alias-scrollbar-bg-l2: #c5cbd4; --dsw-alias-scrollbar-hover-l2: #9aa3b0;
+  --dsw-font-family: "Segoe UI", "Microsoft YaHei", sans-serif; --dsw-font-mono: Consolas, monospace;
+}
+.host-app { position: relative; overflow: hidden; width: 1000px; height: 480px; }
+.host-panel { position: absolute; top: 0; right: 0; bottom: 0; width: 313px; display: flex; flex-direction: column; min-width: 0; overflow: clip; background: #fff; }
+.host-panel-body { display: flex; flex: auto; min-height: 0; }
+.host-surface { display: flex; flex: auto; min-width: 0; min-height: 0; }
+.host-tab-layout { display: grid; flex: auto; grid-template-rows: minmax(0, 1fr); min-width: 0; min-height: 0; }
+.host-tab-cell { display: flex; min-width: 0; min-height: 0; }
+.host-tab { display: flex; flex: auto; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+.host-tab-header { flex: none; height: 38px; }
+.host-tab-host-body { position: relative; flex: auto; min-width: 0; min-height: 0; overflow: auto; }
+.host-tab-body { display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; overflow: hidden; }
+`
+  const option = value => '<option value="' + value + '">' + value + '</option>'
+  const harnessRow = (name, model, effort, note) => `
+    <div class="agm-defaults-row" data-harness="${name}">
+      <div class="agm-defaults-harness">${name === 'antigravity' ? 'Antigravity' : 'Codex'}</div>
+      <div class="agm-defaults-grid" data-layout="harness">
+        <label class="agm-field"><span class="agm-field-label">默认模型</span><span class="agm-select-wrap"><select class="agm-select">${option(model)}</select></span></label>
+        <label class="agm-field"><span class="agm-field-label">默认思考强度</span><span class="agm-select-wrap"><select class="agm-select">${option(effort)}</select></span></label>
+        <label class="agm-field agm-field-inline"><span class="agm-field-label">权限</span><span class="agm-select-wrap"><select class="agm-select">${option('只读')}${option('允许')}</select></span></label>
+      </div>
+      <div class="agm-note" data-kind="muted">「允许」允许外部 agent 修改文件、执行命令；这是用户级设置，AI 不能通过工具参数更改。</div>
+      <div class="agm-subagent">
+        <label class="agm-checkbox"><input type="checkbox" checked><span>允许执行子代理</span></label>
+        <div class="agm-defaults-grid">
+          <label class="agm-field"><span class="agm-field-label">嵌套层数上限（0–8）</span><input type="number" class="agm-number" value="1"></label>
+          <label class="agm-field"><span class="agm-field-label">同时运行上限（1–16）</span><input type="number" class="agm-number" value="2"></label>
+        </div>
+        <div class="agm-note" data-kind="callout">${note}</div>
+      </div>
+    </div>`
+  return `<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>AGM sidebar layout regression</title>
+<style>${hostCss}</style></head><body>
+<div class="host-app" id="host-app">
+  <div class="host-panel" id="host-panel">
+    <div class="host-panel-body">
+      <div class="host-surface">
+        <div class="host-tab-layout" style="grid-template-columns: minmax(0, 1fr);">
+          <div class="host-tab-cell" style="grid-column: 1; grid-row: 1;">
+            <section class="host-tab" tabindex="-1" data-dockkit-pane="pane1">
+              <div class="host-tab-header" data-dockkit-strip="pane1">外部运行 · 任务管理</div>
+              <div class="host-tab-host-body" id="host-tab-host-body" data-dockkit-pane-body="">
+                <div class="host-tab-body" id="host-tab-body" data-sidebar-right-tab="t1">
+                  <div data-slot="sidebar.right.pane.tab" style="display: contents;">
+                    <div class="agm-section" id="sidebar-section" data-agm-section="" data-agm-surface="sidebar">
+                      <style>${pluginCss}</style>
+                      <div class="agm-topbar"><div class="agm-meta"><span class="agm-meta-count">本会话 0 个运行</span><span class="agm-meta-sep">·</span><span class="agm-meta-time">更新于 17:18:28</span></div></div>
+                      <div class="agm-defaults">
+                        <button type="button" class="agm-defaults-toggle" aria-expanded="true"><span class="agm-defaults-toggle-title">默认模型</span></button>
+                        <form class="agm-defaults-form" id="agm-defaults-form">
+                          <div class="agm-note" data-kind="muted">AI 调用 <code class="agm-inline-code">run_external_agent</code> 时默认使用这里的模型、思考强度、权限与子代理限制；权限和子代理限制是用户级设置，AI 不能通过工具参数更改；对话中也可以让 AI 指定其他模型。</div>
+                          <div class="agm-defaults-threshold">
+                            <label class="agm-field"><span class="agm-field-label">自动压缩阈值（token）</span><input type="number" class="agm-number agm-threshold" value="320000"></label>
+                            <div class="agm-note" data-kind="callout">自动压缩阈值：0 表示禁用；目前仅对 Codex 生效，Antigravity（<code class="agm-inline-code">agy acp 1.5.31</code>）忽略该阈值，只显示上下文占用并使用默认压缩阈值。保存后对新启动的运行生效。</div>
+                          </div>
+                          ${harnessRow('antigravity', 'Gemini 4 Neon', 'Medium', 'Antigravity 通过指令约束（软限制），不是硬性拦截。0 层 = 不能再启动子代理；1 层 = 子代理不能再启动子代理。')}
+                          ${harnessRow('codex', 'GPT-5.4', 'High', 'Codex 通过启动配置硬性限制（agents.max_depth / max_concurrent_threads_per_session）。0 层 = 不能再启动子代理。')}
+                          <div class="agm-defaults-actions"><button type="submit" class="agm-defaults-save">保存</button></div>
+                        </form>
+                      </div>
+                      <div class="agm-empty">
+                        <div class="agm-empty-title">本会话还没有外部 agent 运行</div>
+                        <div class="agm-note" data-kind="muted">AI 在本会话调用 <code class="agm-inline-code">run_external_agent</code>（或 <code class="agm-inline-code">subagent_antigravity</code> / <code class="agm-inline-code">subagent_codex</code>）后会出现在这里。</div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<div class="agm-section" id="panel-probe" data-agm-section="" data-agm-surface="panel"><div class="agm-defaults"><div class="agm-defaults-toggle">默认模型</div></div></div>
+<pre id="agm-layout-result"></pre>
+<script>
+(function () {
+  var app = document.getElementById('host-app')
+  var panel = document.getElementById('host-panel')
+  var hostBody = document.getElementById('host-tab-host-body')
+  var tabBody = document.getElementById('host-tab-body')
+  var section = document.getElementById('sidebar-section')
+  var defaults = section.querySelector('.agm-defaults')
+  var form = document.getElementById('agm-defaults-form')
+  var save = section.querySelector('.agm-defaults-save')
+  var empty = section.querySelector('.agm-empty')
+  var probe = document.getElementById('panel-probe')
+  function round(n) { return Math.round(n * 100) / 100 }
+  function rect(el) { var r = el.getBoundingClientRect(); return { top: round(r.top), bottom: round(r.bottom), height: round(r.height), width: round(r.width), left: round(r.left), right: round(r.right) } }
+  function measure(height, width) {
+    app.style.height = height + 'px'
+    panel.style.width = width + 'px'
+    section.scrollTop = 0
+    hostBody.scrollTop = 0
+    var sectionRect = rect(section)
+    var style = getComputedStyle(section)
+    var children = Array.prototype.slice.call(section.children).filter(function (el) { return el.tagName !== 'STYLE' }).map(function (el) {
+      return { className: el.className, flexShrink: getComputedStyle(el).flexShrink, overflowY: getComputedStyle(el).overflowY, rect: rect(el), clientHeight: el.clientHeight, scrollHeight: el.scrollHeight }
+    })
+    var before = { save: rect(save), empty: rect(empty), defaults: rect(defaults) }
+    section.scrollTop = section.scrollHeight
+    var innerScrollMax = section.scrollTop
+    var outerAfterInnerScroll = hostBody.scrollTop
+    var after = { section: rect(section), save: rect(save), empty: rect(empty) }
+    hostBody.scrollTop = hostBody.scrollHeight
+    var outerScrollMax = hostBody.scrollTop
+    var outerOverflow = hostBody.scrollHeight - hostBody.clientHeight
+    var tabBodyOverflow = tabBody.scrollHeight - tabBody.clientHeight
+    var result = {
+      height: height, width: width,
+      section: { rect: sectionRect, clientHeight: section.clientHeight, scrollHeight: section.scrollHeight, clientWidth: section.clientWidth, scrollWidth: section.scrollWidth, overflowY: style.overflowY, overflowX: style.overflowX, scrollbarWidth: style.scrollbarWidth },
+      defaults: { rect: before.defaults, clientHeight: defaults.clientHeight, scrollHeight: defaults.scrollHeight, overflowY: getComputedStyle(defaults).overflowY },
+      children: children,
+      before: before, after: after,
+      innerScrollMax: innerScrollMax, innerOverflow: section.scrollHeight - section.clientHeight,
+      outerAfterInnerScroll: outerAfterInnerScroll, outerScrollMax: outerScrollMax, outerOverflow: outerOverflow,
+      tabBodyOverflow: tabBodyOverflow,
+      hostBodyClientHeight: hostBody.clientHeight, tabBodyClientHeight: tabBody.clientHeight,
+      thumb: getComputedStyle(section, '::-webkit-scrollbar-thumb').backgroundColor,
+      webkitScrollbarWidth: getComputedStyle(section, '::-webkit-scrollbar').width,
+    }
+    section.scrollTop = 0
+    hostBody.scrollTop = 0
+    return result
+  }
+  var results = []
+  var heights = [360, 420, 480, 620]
+  var widths = [300, 313, 380]
+  for (var h = 0; h < heights.length; h++) {
+    for (var w = 0; w < widths.length; w++) results.push(measure(heights[h], widths[w]))
+  }
+  app.style.setProperty('--dsw-alias-border-l2', '#3a4150')
+  var darkThumb = getComputedStyle(section, '::-webkit-scrollbar-thumb').backgroundColor
+  app.style.removeProperty('--dsw-alias-border-l2')
+  form.style.display = 'none'
+  var shortContent = measure(620, 313)
+  form.style.display = ''
+  var probeStyle = getComputedStyle(probe)
+  var panelSurface = {
+    overflowY: probeStyle.overflowY, overflowX: probeStyle.overflowX,
+    childFlexShrink: getComputedStyle(probe.querySelector('.agm-defaults')).flexShrink,
+    height: probe.clientHeight, scrollHeight: probe.scrollHeight,
+  }
+  document.getElementById('agm-layout-result').textContent = JSON.stringify({ results: results, darkThumb: darkThumb, shortContent: shortContent, panelSurface: panelSurface })
+})()
+</script></body></html>`
+}
+
+test('sidebar surface scrolls the long defaults form inside the DSH right-sidebar host without clipping or double scrollbars', (t) => {
+  const browser = findChromiumBrowser()
+  if (!browser) {
+    t.skip('No local Chromium browser found for the layout regression; set AGM_TEST_BROWSER to run it')
+    return
+  }
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agm-sidebar-layout-'))
+  try {
+    const htmlFile = path.join(tmp, 'layout.html')
+    fs.writeFileSync(htmlFile, sidebarLayoutFixture(), 'utf8')
+    const run = spawnSync(browser, [
+      '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--disable-extensions',
+      '--user-data-dir=' + path.join(tmp, 'profile'),
+      '--window-size=1000,900', '--virtual-time-budget=1500', '--dump-dom',
+      'file:///' + htmlFile.replace(/\\/g, '/'),
+    ], { encoding: 'utf8', timeout: 45000, maxBuffer: 8 * 1024 * 1024, windowsHide: true })
+    assert.equal(run.error, undefined, 'headless browser launched: ' + (run.error && run.error.message))
+    assert.equal(run.status, 0, 'headless browser exit status; stderr: ' + String(run.stderr || '').slice(0, 800))
+    const match = /<pre id="agm-layout-result">([\s\S]*?)<\/pre>/.exec(run.stdout)
+    assert.ok(match, 'layout result serialized into the DOM')
+    const decoded = match[1].replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&')
+    const layout = JSON.parse(decoded)
+    assert.equal(layout.results.length, 12)
+
+    for (const item of layout.results) {
+      const label = item.height + 'x' + item.width
+      assert.ok(Math.abs(item.section.rect.height - (item.height - 38)) <= 1, label + ': sidebar scroll root keeps the effective height left by the host tab strip: ' + JSON.stringify(item.section))
+      assert.equal(item.section.overflowY, 'auto', label + ': sidebar root is the vertical scroll container')
+      assert.equal(item.section.overflowX, 'hidden', label + ': sidebar root hides horizontal overflow')
+      assert.equal(item.section.scrollbarWidth, 'thin', label + ': sidebar root opts into a visible scrollbar')
+      assert.equal(item.webkitScrollbarWidth, '6px', label + ': sidebar scrollbar participates in the themed thin-bar rules')
+      assert.notEqual(item.thumb, 'rgba(0, 0, 0, 0)', label + ': scrollbar thumb has a visible themed color')
+      assert.equal(item.section.scrollWidth <= item.section.clientWidth, true, label + ': no horizontal overflow inside the sidebar')
+      assert.ok(item.innerOverflow > 100, label + ': the expanded long form produces real inner overflow, got ' + item.innerOverflow)
+      assert.equal(item.innerScrollMax > 100, true, label + ': the sidebar root can scroll through the form')
+
+      assert.equal(item.defaults.overflowY, 'hidden', label + ': host form card still clips its rounded corners')
+      assert.ok(item.defaults.clientHeight >= item.defaults.scrollHeight - 1, label + ': defaults card is not squeezed below its own content: ' + item.defaults.clientHeight + ' < ' + item.defaults.scrollHeight)
+      const topbar = item.children.find(child => child.className === 'agm-topbar')
+      const formCard = item.children.find(child => child.className === 'agm-defaults')
+      const emptyState = item.children.find(child => child.className === 'agm-empty')
+      assert.ok(topbar && formCard && emptyState, label + ': expected sidebar section children rendered')
+      for (const child of [topbar, formCard, emptyState]) assert.equal(child.flexShrink, '0', label + ': ' + child.className + ' keeps its natural height')
+      assert.ok(formCard.clientHeight >= formCard.scrollHeight - 1, label + ': form card client height matches its content')
+      assert.ok(item.before.save.top >= item.section.rect.bottom - 1, label + ': save button starts below the fold before scrolling')
+      assert.ok(item.before.empty.top >= item.before.defaults.bottom - 1, label + ': empty state flows after the full form card, not over it')
+
+      assert.equal(item.outerOverflow <= 1, true, label + ': host pane body does not overflow or draw a second scrollbar, got ' + item.outerOverflow)
+      assert.equal(item.outerAfterInnerScroll, 0, label + ': scrolling the section does not scroll the host pane body')
+      assert.equal(item.outerScrollMax, 0, label + ': host pane body is not scrollable')
+      assert.equal(item.tabBodyOverflow <= 1, true, label + ': host tab body fits its bounds')
+      assert.ok(item.hostBodyClientHeight === item.section.clientHeight, label + ': section fills the host pane body height')
+      assert.ok(item.tabBodyClientHeight === item.section.clientHeight, label + ': host tab body height resolves to the pane body height')
+
+      assert.ok(item.after.save.top >= item.after.section.top - 0.5 && item.after.save.bottom <= item.after.section.bottom + 0.5, label + ': save button is fully visible inside the sidebar after scrolling to the bottom: ' + JSON.stringify(item.after))
+      assert.ok(item.after.empty.top >= item.after.section.top - 0.5 && item.after.empty.bottom <= item.after.section.bottom + 0.5, label + ': empty state is fully visible inside the sidebar after scrolling to the bottom: ' + JSON.stringify(item.after))
+      assert.ok(item.after.save.bottom <= item.after.empty.top + 0.5, label + ': save button stays above the empty state at the bottom')
+    }
+
+    assert.equal(layout.darkThumb, 'rgb(58, 65, 80)', 'scrollbar thumb follows the host border token in dark theme')
+    assert.ok(layout.shortContent.innerOverflow <= 1, 'short content does not overflow the sidebar: ' + layout.shortContent.innerOverflow)
+    assert.equal(layout.shortContent.outerOverflow <= 1, true, 'short content keeps the host pane body non-scrollable')
+    assert.equal(layout.panelSurface.overflowY, 'visible', 'non-sidebar panel surface keeps normal block overflow')
+    assert.equal(layout.panelSurface.childFlexShrink, '1', 'non-sidebar panel surface children keep the default flex behavior')
+    assert.ok(layout.panelSurface.height >= layout.panelSurface.scrollHeight, 'non-sidebar panel surface grows to its content height')
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  }
 })

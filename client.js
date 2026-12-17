@@ -403,6 +403,7 @@ window.__ModuleLoader__.load({
 .agm-select:focus-visible, .agm-number:focus-visible { outline: none; border-color: var(--dsw-alias-state-business-primary); box-shadow: 0 0 0 2px color-mix(in srgb, var(--agm-focus) 28%, transparent); }
 .agm-link-button { padding: 0; border: 0; background: transparent; color: var(--dsw-alias-link, var(--dsw-alias-state-business-primary)); font: inherit; font-weight: 600; cursor: pointer; text-decoration: underline; }
 .agm-section[data-agm-surface='sidebar'] { height: 100%; min-height: 0; box-sizing: border-box; overflow-y: auto; overflow-x: hidden; padding: 10px 12px 24px; gap: 10px; scrollbar-width: thin; }
+.agm-section[data-agm-surface='sidebar'] > * { flex-shrink: 0; }
 .agm-section[data-agm-surface='sidebar']::-webkit-scrollbar, .agm-steps::-webkit-scrollbar, .agm-summary-text::-webkit-scrollbar { width: 6px; height: 6px; }
 .agm-section[data-agm-surface='sidebar']::-webkit-scrollbar-thumb, .agm-steps::-webkit-scrollbar-thumb, .agm-summary-text::-webkit-scrollbar-thumb { border-radius: 999px; background: var(--dsw-alias-border-l2); }
 .agm-section[data-agm-surface='sidebar']::-webkit-scrollbar-thumb:hover, .agm-steps::-webkit-scrollbar-thumb:hover, .agm-summary-text::-webkit-scrollbar-thumb:hover { background: var(--dsw-alias-border-l3, var(--dsw-alias-label-tertiary)); }
