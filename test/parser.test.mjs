@@ -426,3 +426,213 @@ test('Monitor returns a global list when the session log is missing', () => {
     fs.rmSync(temp, { recursive: true, force: true })
   }
 })
+
+test('LineFramer handles byte-by-byte multibyte chunks, CRLF, empty lines, copies and reset', () => {
+  const framer = new LineFramer()
+  const bytes = Buffer.from('{"t":"中文🙂"}\r\n\n{"n":2}\n\r\n{"end":"é"}\n', 'utf8')
+  const collected = []
+  for (const byte of bytes) collected.push(...framer.push(Buffer.from([byte])))
+  assert.deepEqual(collected, ['{"t":"中文🙂"}', '{"n":2}', '{"end":"é"}'])
+
+  const multi = new LineFramer()
+  assert.deepEqual(multi.push(Buffer.from('a\nb\npart')), ['a', 'b'])
+  assert.deepEqual(multi.push(Buffer.from('ial\nc\n')), ['partial', 'c'])
+  assert.deepEqual(multi.push(Buffer.from('tail\r\n')), ['tail'])
+
+  const source = Buffer.from('hello')
+  const copied = new LineFramer()
+  assert.deepEqual(copied.push(source), [])
+  source.write('HELLO')
+  assert.deepEqual(copied.push(Buffer.from('\n')), ['hello'], 'a buffered partial line is copied away from the caller buffer')
+  assert.deepEqual(copied.push(Buffer.alloc(0)), [])
+
+  const blank = new LineFramer()
+  assert.deepEqual(blank.push(Buffer.from('\n\r\n\n\r\n')), [])
+  assert.deepEqual(blank.push(Buffer.from('ok\n')), ['ok'])
+
+  const reset = new LineFramer()
+  assert.deepEqual(reset.push(Buffer.from('stale-partial')), [])
+  reset.reset()
+  assert.deepEqual(reset.push(Buffer.from('fresh\n')), ['fresh'])
+})
+
+test('summarizeArgs truncates long values and handles non-object inputs', () => {
+  const long = 'word '.repeat(100)
+  const summary = summarizeArgs({ command: long, path: '"C:\\work\\a b.txt"' }, 60)
+  assert.ok(summary.length <= 60)
+  assert.ok(summary.endsWith('…'))
+  assert.ok(summary.startsWith('command=word'))
+
+  assert.equal(summarizeArgs({ file_path: '"/tmp/a"', count: 3 }, 140), 'file_path=/tmp/a count=3')
+  assert.equal(summarizeArgs(null), '')
+  assert.equal(summarizeArgs(undefined), '')
+  assert.equal(summarizeArgs(42), '42')
+  assert.equal(summarizeArgs('  a   b  '), 'a b')
+  const custom = summarizeArgs({ a: 'x'.repeat(100), b: 'y' }, 20)
+  assert.ok(custom.length <= 20)
+  assert.ok(custom.endsWith('…'))
+  const circular = {}
+  circular.self = circular
+  assert.match(summarizeArgs({ circular }, 80), /^circular=/)
+})
+
+test('CodexParser.view caches by version and status, invalidates on ingest/reset, and normalizes tools when done', () => {
+  const parser = new CodexParser()
+  const at = Date.parse('2026-12-17T12:00:00Z')
+  const iso = ms => new Date(ms).toISOString()
+  parser.ingest({ timestamp: iso(at), type: 'session_meta', payload: { id: 'thread-view', cwd: 'C:\\work' } })
+  parser.ingest({ timestamp: iso(at), type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Check cache behavior.' }] } })
+  parser.ingest({ timestamp: iso(at + 100), type: 'response_item', payload: { type: 'function_call', name: 'exec_command', arguments: '{"cmd":"npm test"}', call_id: 'c1' } })
+  parser.ingest({
+    timestamp: iso(at + 100), type: 'event_msg',
+    payload: {
+      type: 'token_count',
+      info: {
+        total_token_usage: { input_tokens: 100, cached_input_tokens: 20, output_tokens: 10 },
+        last_token_usage: { total_tokens: 600 },
+        model_context_window: 1000,
+      },
+    },
+  })
+
+  const first = parser.view({ now: at + 200, staleAfterMs: 300000 })
+  assert.equal(first.status, 'running')
+  assert.equal(first.stepCount, 2)
+  assert.equal(first.steps.at(-1).tools[0].status, 'running')
+  assert.deepEqual(first.tokens, { input: 100, cacheRead: 20, output: 10, total: 130 })
+  assert.deepEqual(first.context, { used: 600, window: 1000, percent: 60 })
+  const cacheEntry = parser._viewCache
+  assert.ok(cacheEntry && cacheEntry.view)
+  const cacheView = cacheEntry.view
+  assert.equal(first.steps, cacheView.steps, 'the first view exposes the cached steps array')
+  const version = parser.version
+  const cached = parser.view({ now: at + 300, staleAfterMs: 300000 })
+  assert.equal(parser.version, version, 'a cached view does not bump the parser version')
+  assert.equal(parser._viewCache, cacheEntry, 'cache hit keeps the stored view entry')
+  assert.equal(cached.steps, cacheView.steps, 'cache hit reuses cached steps instead of rebuilding them')
+  assert.equal(cached.steps.at(-1).tools[0], cacheView.steps.at(-1).tools[0], 'cache hit reuses cached tool objects')
+  assert.deepEqual(cached, first)
+  assert.notEqual(cached, cacheView, 'the returned wrapper is a fresh object')
+  assert.notEqual(first.tokens, cacheView.tokens)
+  assert.notEqual(cached.tokens, cacheView.tokens)
+  assert.notEqual(first.context, cacheView.context)
+  assert.notEqual(cached.context, cacheView.context)
+  cached.tokens.total = 999
+  cached.context.used = 12345
+  cached.context.window = 1
+  const afterMutation = parser.view({ now: at + 300, staleAfterMs: 300000 })
+  assert.equal(parser._viewCache, cacheEntry)
+  assert.equal(afterMutation.tokens.total, 130, 'mutating returned tokens does not affect the cache')
+  assert.deepEqual(afterMutation.context, { used: 600, window: 1000, percent: 60 }, 'mutating returned context does not affect the cache')
+  assert.deepEqual(cacheView.context, { used: 600, window: 1000, percent: 60 })
+  assert.equal(first.tokens.total, 130)
+
+  parser.ingest({ timestamp: iso(at + 1000), type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Working on it.' }] } })
+  assert.equal(parser.version, version + 1)
+  assert.equal(parser._viewCache, null, 'ingest invalidates the cached view')
+  const afterIngest = parser.view({ now: at + 1100, staleAfterMs: 300000 })
+  assert.notEqual(parser._viewCache, cacheEntry)
+  assert.equal(afterIngest.stepCount, 3)
+  assert.ok(afterIngest.steps.some(step => step.text === 'Working on it.'))
+  assert.equal(afterIngest.status, 'running')
+  assert.equal(afterIngest.summary, '')
+
+  const rawTool = parser.steps.find(step => step.kind === 'tool_call').tools[0]
+  assert.equal(rawTool.status, 'running')
+  const stale = parser.view({ now: at + 1000 + 300001, staleAfterMs: 300000 })
+  assert.equal(stale.status, 'done')
+  assert.equal(stale.steps.find(step => step.kind === 'tool_call').tools[0].status, 'done')
+  assert.equal(rawTool.status, 'running', 'normalization happens only in the view')
+  assert.equal(stale.summary, 'Working on it.')
+  const cachedStale = parser.view({ now: at + 1000 + 300001, staleAfterMs: 300000 })
+  assert.deepEqual(cachedStale, stale)
+  assert.equal(cachedStale.steps.find(step => step.kind === 'tool_call').tools[0].status, 'done')
+
+  parser.ingest({ timestamp: iso(at + 2000), type: 'event_msg', payload: { type: 'task_started' } })
+  assert.equal(parser.version, version + 2)
+  const resumed = parser.view({ now: at + 2100, staleAfterMs: 300000 })
+  assert.equal(resumed.status, 'running')
+  assert.equal(resumed.summary, '')
+  assert.equal(resumed.steps.find(step => step.kind === 'tool_call').tools[0].status, 'running')
+
+  parser.reset()
+  assert.equal(parser.steps.length, 0)
+  assert.equal(parser.prompt, '')
+  const resetView = parser.view({ now: at + 2200, staleAfterMs: 300000 })
+  assert.equal(resetView.status, 'done')
+  assert.equal(resetView.stepCount, 0)
+  assert.equal(resetView.steps.length, 0)
+  assert.equal(resetView.title, '')
+  assert.equal(resetView.summary, '')
+})
+
+test('AntigravityParser.view caches by version and status, invalidates on ingest/reset, and normalizes tools when done', () => {
+  const parser = new AntigravityParser()
+  const at = Date.parse('2026-12-17T12:00:00Z')
+  const iso = ms => new Date(ms).toISOString()
+  parser.ingest({ source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: iso(at), content: '<USER_REQUEST>修复缓存。</USER_REQUEST>' })
+  parser.ingest({
+    source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: iso(at + 100), model: 'gemini-4-neon-high',
+    content: 'checking', tool_calls: [{ name: 'read_file', args: { file_path: 'a.txt' } }],
+    input_tokens: 100, cache_read_tokens: 20, output_tokens: 10,
+  })
+  const running = parser.view({ now: at + 200, staleAfterMs: 300000 })
+  assert.equal(running.status, 'running')
+  assert.equal(running.steps.find(step => step.kind === 'assistant').tools[0].status, 'running')
+  assert.equal(running.steps.find(step => step.kind === 'assistant').tools[0].args, 'file_path=a.txt')
+  assert.deepEqual(running.tokens, { input: 100, cacheRead: 20, output: 10, total: 130 })
+  assert.deepEqual(running.context, { used: 130, window: null, percent: null })
+  const cacheEntry = parser._viewCache
+  assert.ok(cacheEntry && cacheEntry.view)
+  const cacheView = cacheEntry.view
+  assert.equal(running.steps, cacheView.steps, 'the first view exposes the cached steps array')
+  const version = parser.version
+  const cached = parser.view({ now: at + 300, staleAfterMs: 300000 })
+  assert.equal(parser.version, version)
+  assert.equal(parser._viewCache, cacheEntry, 'cache hit keeps the stored view entry')
+  assert.equal(cached.steps, cacheView.steps, 'cache hit reuses cached steps instead of rebuilding them')
+  const cachedTool = cacheView.steps.find(step => step.kind === 'assistant').tools[0]
+  assert.equal(cached.steps.find(step => step.kind === 'assistant').tools[0], cachedTool, 'cache hit reuses cached tool objects')
+  assert.deepEqual(cached, running)
+  assert.notEqual(cached, cacheView, 'the returned wrapper is a fresh object')
+  assert.notEqual(running.tokens, cacheView.tokens)
+  assert.notEqual(cached.tokens, cacheView.tokens)
+  assert.notEqual(running.context, cacheView.context)
+  assert.notEqual(cached.context, cacheView.context)
+  cached.tokens.total = 999
+  cached.context.used = 12345
+  const afterMutation = parser.view({ now: at + 300, staleAfterMs: 300000 })
+  assert.equal(parser._viewCache, cacheEntry)
+  assert.equal(afterMutation.tokens.total, 130, 'mutating returned tokens does not affect the cache')
+  assert.deepEqual(afterMutation.context, { used: 130, window: null, percent: null }, 'mutating returned context does not affect the cache')
+  assert.deepEqual(cacheView.context, { used: 130, window: null, percent: null })
+  assert.equal(running.tokens.total, 130)
+
+  const rawTool = parser.steps.find(step => step.kind === 'assistant').tools[0]
+  assert.equal(rawTool.status, 'running')
+  const done = parser.view({ now: at + 100 + 300001, staleAfterMs: 300000 })
+  assert.equal(done.status, 'done')
+  assert.equal(done.steps.find(step => step.kind === 'assistant').tools[0].status, 'done')
+  assert.equal(rawTool.status, 'running', 'the raw running tool is not rewritten by view normalization')
+  const cachedDone = parser.view({ now: at + 100 + 300001, staleAfterMs: 300000 })
+  assert.deepEqual(cachedDone, done)
+  assert.equal(cachedDone.steps.find(step => step.kind === 'assistant').tools[0].status, 'done')
+
+  parser.ingest({ source: 'MODEL', type: 'GENERIC', status: 'DONE', created_at: iso(at + 1000), content: 'tool output' })
+  assert.equal(parser.version, version + 1)
+  assert.equal(parser._viewCache, null, 'ingest invalidates the cached view')
+  const next = parser.view({ now: at + 1100, staleAfterMs: 300000 })
+  assert.notEqual(parser._viewCache, cacheEntry)
+  assert.equal(next.stepCount, 3)
+  assert.equal(next.status, 'running')
+  assert.ok(next.steps.some(step => step.text === 'tool output'))
+  assert.notDeepEqual(next, done)
+
+  parser.reset()
+  assert.equal(parser.steps.length, 0)
+  const resetView = parser.view({ now: at + 1200, staleAfterMs: 300000 })
+  assert.equal(resetView.status, 'done')
+  assert.equal(resetView.stepCount, 0)
+  assert.equal(resetView.steps.length, 0)
+  assert.equal(resetView.title, '')
+})

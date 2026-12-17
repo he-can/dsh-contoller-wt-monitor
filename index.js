@@ -161,6 +161,48 @@ function methodNotAllowed(res, allow) {
   res.end()
 }
 
+function statePollOf(monitor, config) {
+  return {
+    intervalMs: config.pollIntervalMs,
+    pollCount: monitor.pollCount,
+    lastPollAt: monitor.lastPollAt,
+    lastScanAt: monitor.lastScanAt,
+  }
+}
+
+/**
+ * Pre-serialize each cached top-level field once, keeping existing generatedAt/poll symbolic and the key order intact.
+ * Fields absent from the snapshot stay absent, so the result always serializes exactly like JSON.stringify(snapshot).
+ */
+export function buildCachedStateSegments(snapshot) {
+  const segments = []
+  for (const key of Object.keys(snapshot)) {
+    if (key === 'generatedAt' || key === 'poll') {
+      if (snapshot[key] !== undefined) segments.push({ key, dynamic: key })
+      continue
+    }
+    const json = JSON.stringify(snapshot[key])
+    if (json !== undefined) segments.push({ key, json })
+  }
+  return segments
+}
+
+/** Compose a cached state response with fresh dynamic fields; all other fields keep their pre-serialized JSON. */
+export function serializeCachedState(segments, now, poll) {
+  let body = '{'
+  let first = true
+  for (const segment of segments) {
+    let value
+    if (segment.dynamic === 'generatedAt') value = JSON.stringify(now)
+    else if (segment.dynamic === 'poll') value = JSON.stringify(poll)
+    else value = segment.json
+    if (value === undefined) continue
+    body += (first ? '' : ',') + JSON.stringify(segment.key) + ':' + value
+    first = false
+  }
+  return body + '}'
+}
+
 /**
  * Register the poller, state/options/defaults routes and optional AI tools.
  * @param ctx - Host context.
@@ -202,6 +244,7 @@ export function apply(ctx, config = {}) {
 
   const stateCache = new Map()
   const MAX_STATE_CACHE = 32
+  let stateGeneration = 0
 
   register(STATE_PATH, (req, res, peer) => {
     if (!isOwner(peer)) {
@@ -217,11 +260,12 @@ export function apply(ctx, config = {}) {
       const sessionId = url.searchParams.get('sessionId') ?? undefined
       const cacheKey = sessionId ?? ''
       const now = monitor.now()
-      const monitorRev = monitor.revision ?? 0
-      const launcherRev = launcher.revision ?? 0
       const sessionVer = typeof monitor.sessionAttributionVersion === 'function'
         ? monitor.sessionAttributionVersion(sessionId)
         : ''
+      // Attribution can diagnose a damaged session log and bump monitor.revision, so sample revisions after it.
+      const monitorRev = monitor.revision ?? 0
+      const launcherRev = launcher.revision ?? 0
       const cached = stateCache.get(cacheKey)
       if (
         cached
@@ -239,20 +283,19 @@ export function apply(ctx, config = {}) {
           res.end()
           return
         }
-        const prefix = '{"version":1,"generatedAt":' + now
-          + ',"poll":{"intervalMs":' + normalizedConfig.pollIntervalMs
-          + ',"pollCount":' + monitor.pollCount
-          + ',"lastPollAt":' + monitor.lastPollAt
-          + ',"lastScanAt":' + monitor.lastScanAt + '}'
+        const cachedBody = serializeCachedState(
+          cached.segments,
+          now,
+          statePollOf(monitor, normalizedConfig),
+        )
         res.statusCode = 200
         res.setHeader('content-type', 'application/json; charset=utf-8')
         res.setHeader('cache-control', 'no-store')
         res.setHeader('etag', cached.etag)
-        res.end(prefix + cached.tailJson)
+        res.end(cachedBody)
         return
       }
       const snapshot = launcher.merge(monitor.snapshot(sessionId), sessionId)
-      const serialized = JSON.stringify(snapshot)
       const runs = Array.isArray(snapshot.runs) ? snapshot.runs : []
       let hasRunning = false
       let validUntil = Number.POSITIVE_INFINITY
@@ -268,29 +311,35 @@ export function apply(ctx, config = {}) {
           if (expiry < validUntil) validUntil = expiry
         }
       }
+      let serialized
       let etag = ''
       if (!hasRunning) {
-        const tailIndex = serialized.indexOf(',"session":')
-        if (tailIndex > 0) {
-          etag = 'W/"' + monitorRev + '-' + launcherRev + '-' + sessionVer + '"'
-          stateCache.delete(cacheKey)
-          stateCache.set(cacheKey, {
-            monitorRev,
-            launcherRev,
-            sessionVer,
-            validFrom: now,
-            validUntil,
-            etag,
-            tailJson: serialized.slice(tailIndex),
-          })
-          while (stateCache.size > MAX_STATE_CACHE) {
-            const oldest = stateCache.keys().next().value
-            if (oldest === undefined) break
-            stateCache.delete(oldest)
-          }
+        // merge() may have pruned expired launches and monitor.snapshot() may have diagnosed something:
+        // store the revisions that describe the response we are about to cache.
+        const builtMonitorRev = monitor.revision ?? 0
+        const builtLauncherRev = launcher.revision ?? 0
+        const segments = buildCachedStateSegments(snapshot)
+        serialized = serializeCachedState(segments, snapshot.generatedAt, snapshot.poll)
+        stateGeneration += 1
+        etag = 'W/"' + stateGeneration + '-' + builtMonitorRev + '-' + builtLauncherRev + '-' + sessionVer + '"'
+        stateCache.delete(cacheKey)
+        stateCache.set(cacheKey, {
+          monitorRev: builtMonitorRev,
+          launcherRev: builtLauncherRev,
+          sessionVer,
+          validFrom: now,
+          validUntil,
+          etag,
+          segments,
+        })
+        while (stateCache.size > MAX_STATE_CACHE) {
+          const oldest = stateCache.keys().next().value
+          if (oldest === undefined) break
+          stateCache.delete(oldest)
         }
       } else {
         stateCache.delete(cacheKey)
+        serialized = JSON.stringify(snapshot)
       }
       res.statusCode = 200
       res.setHeader('content-type', 'application/json; charset=utf-8')

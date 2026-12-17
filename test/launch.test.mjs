@@ -323,6 +323,92 @@ test('mergeLauncherRuns falls back to prompt matching when ids are not yet known
   assert.equal(merged.runs[0].matched, true)
 })
 
+test('mergeLauncherRuns keeps normalized prompt caches out of returned runs', () => {
+  // Simulate a log view that still carries an old internal normalization cache.
+  const logRun = (title) => ({
+    key: 'codex:roll-normalized', harness: 'codex', externalId: 'ext-1', status: 'done', model: '', modelFamily: '',
+    effort: '', title, startedAt: 1000, updatedAt: 1500, matched: false, matchedTool: null, steps: [],
+    _normalizedTitle: 'stale cached title',
+  })
+  const snapshot = (title) => ({
+    runs: [logRun(title)],
+    session: { id: 'sess', matchedCount: 0 },
+    limits: { lookbackHours: 24, maxRuns: 30 },
+    totalRecent: 1,
+  })
+  const launch = {
+    id: 'l1', key: 'launch:l1', sessionId: 'sess', harness: 'codex', model: 'm', modelFamily: 'm', effort: 'high',
+    prompt: '  Build   the thing  ', status: 'done', externalId: '', startedAt: 900, updatedAt: 2000,
+    errorCode: '', error: '', finalText: 'done',
+  }
+  const source = snapshot(' Build the   thing ')
+  const sourceKeys = Object.keys(source.runs[0])
+  const merged = mergeLauncherRuns(source, [launch], 'sess', 5000)
+  assert.equal(merged.runs.length, 1)
+  assert.equal(merged.runs[0].key, 'launch:l1', 'title matching still binds the launch to the log run')
+  assert.equal(merged.runs[0].externalId, 'ext-1', 'matching uses the current title, not an internal cache field')
+  assert.equal(merged.runs[0].launched, true)
+  for (const key of Object.keys(merged.runs[0])) {
+    assert.equal(key.startsWith('_'), false, `merged run leaked internal field ${key}`)
+  }
+  assert.equal(JSON.stringify(merged).includes('_normalized'), false)
+  assert.equal(Object.keys(launch).some(key => key.startsWith('_')), false, 'launch records are not mutated with internal caches')
+  assert.deepEqual(Object.keys(source.runs[0]), sourceKeys, 'source snapshot runs are not mutated')
+  assert.equal(source.runs[0]._normalizedTitle, 'stale cached title')
+
+  const launcher = new Launcher({ monitor: {}, now: () => 5000 })
+  launcher.runs.set(launch.id, launch)
+  try {
+    const stateLike = launcher.merge(snapshot('Build the thing'), 'sess')
+    assert.equal(stateLike.runs.length, 1)
+    assert.equal(Object.keys(stateLike.runs[0]).some(key => key.startsWith('_')), false)
+    assert.equal(JSON.stringify(stateLike).includes('_normalized'), false)
+  } finally {
+    launcher.stop()
+  }
+})
+
+test('Launcher.merge fast path with no tracked launches sanitizes and clones runs like the slow path', () => {
+  const logRun = (key, extra = {}) => ({
+    key, harness: 'codex', externalId: 'ext-' + key, status: 'done', model: 'm', modelFamily: 'm', effort: 'high',
+    title: 'Done task', summary: '', startedAt: 1000, updatedAt: 1500, matched: true, matchedTool: 'codex', steps: [],
+    tokens: { input: 0, cacheRead: 0, output: 0, total: 0 }, context: null,
+    _normalizedTitle: 'stale', _internal: { secret: true }, ...extra,
+  })
+  const sourceRuns = [logRun('codex:a'), logRun('codex:b', { title: 'Done task B', warnings: ['existing'] })]
+  const snapshot = {
+    runs: sourceRuns,
+    session: { id: 'sess', logFound: true, promptCount: 1, matchedCount: 2 },
+    limits: { maxRuns: 30, lookbackHours: 24 },
+    totalRecent: 2,
+    generatedAt: 2000,
+  }
+  const launcher = new Launcher({ monitor: {}, now: () => 3000 })
+  try {
+    assert.equal(launcher.runs.size, 0)
+    const merged = launcher.merge(snapshot, 'sess')
+    assert.equal(merged.runs.length, 2)
+    for (const run of merged.runs) {
+      assert.equal(Object.keys(run).some(key => key.startsWith('_')), false, 'fast path strips internal underscore fields')
+      assert.ok(Array.isArray(run.warnings))
+    }
+    assert.notEqual(merged.runs, sourceRuns)
+    assert.notEqual(merged.runs[0], sourceRuns[0])
+    assert.notEqual(merged.runs[1], sourceRuns[1])
+    assert.deepEqual(merged.runs.find(run => run.key === 'codex:a').warnings, [])
+    assert.deepEqual(merged.runs.find(run => run.key === 'codex:b').warnings, ['existing'])
+    assert.equal(JSON.stringify(merged).includes('_normalized'), false)
+    assert.equal(JSON.stringify(merged).includes('_internal'), false)
+
+    assert.equal(sourceRuns[0]._normalizedTitle, 'stale')
+    assert.deepEqual(sourceRuns[0]._internal, { secret: true })
+    assert.equal('warnings' in sourceRuns[0], false, 'source run is not mutated with default warnings')
+    assert.deepEqual(sourceRuns[1].warnings, ['existing'])
+  } finally {
+    launcher.stop()
+  }
+})
+
 test('scopeSnapshotToSession keeps only the requested session after the full launcher merge', () => {
   const snapshot = {
     runs: [
@@ -826,6 +912,45 @@ test('mergeLauncherRuns keeps a stable launcher key when a run binds to its log 
   assert.equal(deduped.runs.some(run => run.key === 'launch:l1'), true)
   assert.equal(deduped.runs.some(run => run.key === 'launch:l2'), true, 'renamed log run is not matched twice')
   assert.equal(deduped.runs.find(run => run.key === 'launch:l1').launched, true)
+})
+
+test('Launcher.revision advances on run start, identity, context update, finish and prune', async () => {
+  let clock = 1000000
+  const transitions = {}
+  let launcher
+  const runner = async (options) => {
+    transitions.entered = launcher.revision
+    options.onStart('conv-rev')
+    transitions.afterStart = launcher.revision
+    options.onContext({ used: 120, window: 1000 })
+    transitions.afterContext = launcher.revision
+    return { finalText: 'done' }
+  }
+  launcher = new Launcher({
+    monitor: { sessionCwd: () => 'C:\\work' },
+    config: { lookbackHours: 0.1 },
+    now: () => clock,
+    runners: { antigravity: runner, codex: async () => ({ finalText: 'done' }) },
+  })
+  try {
+    const initial = launcher.revision
+    const run = await launcher.runAndWait({
+      sessionId: 'sess', harness: 'antigravity', model: 'gemini-4-neon', effort: 'high', permission: 'readonly', prompt: 'revision test',
+    }, { cwd: 'C:\\work' })
+    assert.equal(run.status, 'done')
+    assert.deepEqual(transitions, { entered: initial + 1, afterStart: initial + 2, afterContext: initial + 3 })
+    assert.equal(launcher.revision, initial + 4, 'finishing the run bumps revision')
+    assert.equal(run.context.used, 120)
+
+    clock = run.updatedAt + 3600001
+    launcher.prune()
+    assert.equal(launcher.runs.size, 0)
+    assert.equal(launcher.revision, initial + 5, 'pruning an expired finished run bumps revision')
+    launcher.prune()
+    assert.equal(launcher.revision, initial + 5, 'a no-op prune keeps revision stable')
+  } finally {
+    launcher.stop()
+  }
 })
 
 test('Launcher.getOptions caches live probes for 5 minutes and fallback probes for 30 seconds', async () => {

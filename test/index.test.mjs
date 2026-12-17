@@ -3,8 +3,10 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { EventEmitter } from 'node:events'
-import { apply, attachUserResponseListeners, createWatchdogNotifier, createCompletionNotifier, COMPLETION_MESSAGE_SOURCE, STATE_PATH, OPTIONS_PATH, DEFAULTS_PATH, CANCEL_PATH } from '../index.js'
+import { apply, attachUserResponseListeners, createWatchdogNotifier, createCompletionNotifier, buildCachedStateSegments, serializeCachedState, COMPLETION_MESSAGE_SOURCE, STATE_PATH, OPTIONS_PATH, DEFAULTS_PATH, CANCEL_PATH } from '../index.js'
 import { RUN_TOOL_NAME } from '../lib/ai-tools.js'
+import { Monitor } from '../lib/monitor.js'
+import { Launcher } from '../lib/launcher.js'
 
 function createHost({ withTools = true, config = {}, workingDirectory = null } = {}) {
   const routes = []
@@ -69,22 +71,39 @@ function createHost({ withTools = true, config = {}, workingDirectory = null } =
       return services[name]
     },
   })
-  apply(makeCtx({ webServer: services.webServer }), {
-    pollIntervalMs: 1000,
-    lookbackHours: 24,
-    maxRuns: 30,
-    staleAfterMs: 300000,
-    agyCommand: 'agy',
-    codexCommand: 'codex',
-    probeTimeoutMs: 15000,
-    launchTimeoutMs: 1800000,
-    defaultPermission: 'readonly',
-    ...config,
-  })
+  const captured = {}
+  const originalMonitorStart = Monitor.prototype.start
+  const originalWatchdogStart = Launcher.prototype.startWatchdog
+  Monitor.prototype.start = function captureMonitorStart() { captured.monitor = this }
+  Launcher.prototype.startWatchdog = function captureWatchdogStart() { captured.launcher = this }
+  try {
+    apply(makeCtx({ webServer: services.webServer }), {
+      pollIntervalMs: 1000,
+      lookbackHours: 24,
+      maxRuns: 30,
+      staleAfterMs: 300000,
+      agyCommand: 'agy',
+      codexCommand: 'codex',
+      probeTimeoutMs: 15000,
+      launchTimeoutMs: 1800000,
+      defaultPermission: 'readonly',
+      ...config,
+    })
+  } finally {
+    Monitor.prototype.start = originalMonitorStart
+    Launcher.prototype.startWatchdog = originalWatchdogStart
+  }
+  // Index route tests must never scan the host's real ~/.gemini, ~/.codex or ~/.dsh logs.
+  if (captured.monitor) {
+    captured.monitor.promptsForSession = () => ({ found: false, prompts: [], normalized: [], version: 0 })
+    captured.monitor.findSessionFile = () => null
+  }
   return {
     routes,
     registered,
     events,
+    monitor: captured.monitor,
+    launcher: captured.launcher,
     dispose() {
       while (disposers.length) {
         const dispose = disposers.pop()
@@ -135,7 +154,12 @@ function callRoute(route, { method, url, body, headers, peer = { principal: { ki
       headers: {},
       setHeader(key, value) { res.headers[key] = value },
       end(payload) {
-        resolve({ status: res.statusCode, body: payload ? JSON.parse(payload) : null, headers: res.headers })
+        resolve({
+          status: res.statusCode,
+          body: payload ? JSON.parse(payload) : null,
+          raw: payload ?? null,
+          headers: res.headers,
+        })
       },
     }
     route.handler(req, res, peer)
@@ -695,15 +719,54 @@ test('Cancel route stops a running launcher run, releases listeners and reports 
   }
 })
 
-test('State route returns weak ETag and responds with 304 Not Modified when unchanged', async () => {
-  const host = createHost({ withTools: false })
+function controlledSnapshot({ now, monitor, sessionId, runs = [] }) {
+  return {
+    version: 1,
+    generatedAt: now,
+    poll: {
+      intervalMs: 1000,
+      pollCount: monitor.pollCount,
+      lastPollAt: monitor.lastPollAt,
+      lastScanAt: monitor.lastScanAt,
+    },
+    session: { id: sessionId ?? null, logFound: false, promptCount: 0, matchedCount: runs.length },
+    limits: { lookbackHours: 24, maxRuns: 30, staleAfterMs: 300000 },
+    runs,
+    diagnostics: monitor.diagnostics.slice(),
+    totalRecent: runs.length,
+  }
+}
+
+test('State route returns weak ETag, refreshes poll fields on cache hits and 304s only with the matching ETag', async () => {
+  const host = createHost({ withTools: false, config: { lookbackHours: 24, pollIntervalMs: 1000 } })
   try {
+    const monitor = host.monitor
+    let now = 1_000_000
+    monitor.now = () => now
+    monitor.revision = 5
+    monitor.pollCount = 1
+    monitor.lastPollAt = 900
+    monitor.lastScanAt = 800
+    monitor.sessionAttributionVersion = () => '1:1'
+    let snapshotCalls = 0
+    monitor.snapshot = (sessionId) => {
+      snapshotCalls += 1
+      return controlledSnapshot({ now, monitor, sessionId })
+    }
+
     const stateRoute = host.routes.find(item => item.path === STATE_PATH)
     const first = await callRoute(stateRoute, { method: 'GET', url: STATE_PATH + '?sessionId=etag-session' })
     assert.equal(first.status, 200)
-    assert.ok(typeof first.headers.etag === 'string' && first.headers.etag.startsWith('W/"'))
+    assert.equal(first.headers.etag, 'W/"1-5-1-1:1"')
     assert.deepEqual(first.body.runs, [])
+    assert.deepEqual(first.body.poll, { intervalMs: 1000, pollCount: 1, lastPollAt: 900, lastScanAt: 800 })
+    assert.equal(snapshotCalls, 1)
 
+    now += 1500
+    monitor.pollCount = 9
+    monitor.lastPollAt = now - 10
+    monitor.lastScanAt = now - 20
+    const latestPoll = { intervalMs: 1000, pollCount: 9, lastPollAt: now - 10, lastScanAt: now - 20 }
     const second = await callRoute(stateRoute, {
       method: 'GET',
       url: STATE_PATH + '?sessionId=etag-session',
@@ -712,14 +775,367 @@ test('State route returns weak ETag and responds with 304 Not Modified when unch
     assert.equal(second.status, 304)
     assert.equal(second.body, null)
     assert.equal(second.headers.etag, first.headers.etag)
+    assert.equal(snapshotCalls, 1)
 
-    const uncached = await callRoute(stateRoute, {
+    const third = await callRoute(stateRoute, {
       method: 'GET',
       url: STATE_PATH + '?sessionId=etag-session',
     })
-    assert.equal(uncached.status, 200)
-    assert.deepEqual(uncached.body.runs, [])
-    assert.equal(uncached.headers.etag, first.headers.etag)
+    assert.equal(third.status, 200)
+    assert.equal(third.headers.etag, first.headers.etag)
+    assert.equal(snapshotCalls, 1)
+    assert.equal(third.body.generatedAt, now)
+    assert.deepEqual(third.body.poll, latestPoll, 'cache hit reads current monitor poll fields')
+    assert.equal(third.raw, JSON.stringify({ ...first.body, generatedAt: now, poll: latestPoll }))
+
+    const staleHeader = await callRoute(stateRoute, {
+      method: 'GET',
+      url: STATE_PATH + '?sessionId=etag-session',
+      headers: { 'if-none-match': 'W/"stale"' },
+    })
+    assert.equal(staleHeader.status, 200)
+    assert.equal(staleHeader.headers.etag, first.headers.etag)
+    assert.equal(snapshotCalls, 1)
+  } finally {
+    host.dispose()
+  }
+})
+
+test('Cached state segments serialize identically to full JSON regardless of key order, missing keys or extra fields', () => {
+  const oldPoll = { intervalMs: 1000, pollCount: 1, lastPollAt: 100, lastScanAt: 90 }
+  const poll = { intervalMs: 1000, pollCount: 9, lastPollAt: 250, lastScanAt: 240 }
+  const base = {
+    version: 1,
+    generatedAt: 100,
+    poll: oldPoll,
+    session: { id: 'sess', logFound: true, promptCount: 1, matchedCount: 1 },
+    limits: { lookbackHours: 24, maxRuns: 30, staleAfterMs: 300000 },
+    runs: [{ key: 'codex:a', status: 'done', updatedAt: 110, steps: [{ text: '含 "引号" 与\n换行' }] }],
+    diagnostics: [],
+    totalRecent: 1,
+  }
+  const { session, ...withoutSession } = base
+  const variants = [
+    base,
+    {
+      session: base.session,
+      version: base.version,
+      generatedAt: base.generatedAt,
+      poll: base.poll,
+      limits: base.limits,
+      runs: base.runs,
+      diagnostics: base.diagnostics,
+      totalRecent: base.totalRecent,
+    },
+    { ...withoutSession, version: 2, futureField: { added: ['later'] } },
+    { ...base, version: 2, diagnostics: ['diag'], extraSection: null, updatedAtField: 123 },
+    { session: base.session, version: 1, runs: base.runs, limits: base.limits, totalRecent: 1 },
+    { session: base.session, version: 1, generatedAt: undefined, runs: base.runs, totalRecent: 1 },
+  ]
+  for (const variant of variants) {
+    const before = JSON.stringify(variant)
+    const segments = buildCachedStateSegments(variant)
+    const body = serializeCachedState(segments, 500, poll)
+    const expected = { ...variant }
+    if (variant.generatedAt !== undefined) expected.generatedAt = 500
+    if (variant.poll !== undefined) expected.poll = poll
+    assert.equal(body, JSON.stringify(expected), 'segments match full JSON bytes and never add absent keys')
+    assert.deepEqual(JSON.parse(body), JSON.parse(JSON.stringify(expected)))
+    assert.equal(JSON.stringify(variant), before, 'cached snapshot is not mutated')
+    const parsed = JSON.parse(body)
+    if (variant.generatedAt === undefined) assert.equal('generatedAt' in parsed, false, 'absent generatedAt is not invented')
+    else assert.equal(parsed.generatedAt, 500)
+    if (variant.poll === undefined) assert.equal('poll' in parsed, false, 'absent poll is not invented')
+    else assert.deepEqual(parsed.poll, poll, 'fresh poll data replaces the cached section')
+    if (!('session' in variant)) assert.equal('session' in parsed, false, 'missing session stays absent')
+    if (variant.extraSection === null) assert.equal(parsed.extraSection, null, 'extra sections are preserved')
+    if (variant.futureField) assert.deepEqual(parsed.futureField, variant.futureField, 'new fields are preserved')
+    assert.equal(Object.keys(parsed)[0], Object.keys(expected)[0])
+  }
+})
+
+test('State route cache hits rebuild structured snapshots once and refresh latest poll values', async () => {
+  const host = createHost({ withTools: false, config: { lookbackHours: 24, pollIntervalMs: 1000 } })
+  try {
+    const monitor = host.monitor
+    let now = 2_000_000
+    monitor.now = () => now
+    monitor.revision = 4
+    monitor.pollCount = 1
+    monitor.lastPollAt = now - 100
+    monitor.lastScanAt = now - 200
+    monitor.sessionAttributionVersion = () => '1:1'
+    let mode = 'normal'
+    let snapshotCalls = 0
+    monitor.snapshot = (sessionId) => {
+      snapshotCalls += 1
+      const base = controlledSnapshot({ now, monitor, sessionId })
+      if (mode === 'reordered') {
+        return {
+          session: base.session,
+          version: base.version,
+          generatedAt: base.generatedAt,
+          poll: base.poll,
+          limits: base.limits,
+          runs: base.runs,
+          diagnostics: base.diagnostics,
+          totalRecent: base.totalRecent,
+          extra: { added: true },
+        }
+      }
+      if (mode === 'no-session') {
+        const { session, ...rest } = base
+        return rest
+      }
+      return base
+    }
+
+    const stateRoute = host.routes.find(item => item.path === STATE_PATH)
+    for (const scenario of [
+      { id: 'order-session', mode: 'reordered' },
+      { id: 'no-session-case', mode: 'no-session' },
+      { id: 'plain-session', mode: 'normal' },
+    ]) {
+      mode = scenario.mode
+      const callsBefore = snapshotCalls
+      const first = await callRoute(stateRoute, { method: 'GET', url: STATE_PATH + '?sessionId=' + scenario.id })
+      assert.equal(first.status, 200)
+      assert.ok(first.headers.etag.startsWith('W/"'), scenario.id + ' caches even without a session section')
+      assert.equal(snapshotCalls, callsBefore + 1)
+      if (scenario.mode === 'reordered') {
+        assert.deepEqual(first.body.extra, { added: true })
+        assert.equal(Object.keys(first.body)[0], 'session')
+      }
+      if (scenario.mode === 'no-session') assert.equal('session' in first.body, false)
+
+      now += 1500
+      monitor.pollCount += 5
+      monitor.lastPollAt = now - 11
+      monitor.lastScanAt = now - 22
+      const latestPoll = { intervalMs: 1000, pollCount: monitor.pollCount, lastPollAt: now - 11, lastScanAt: now - 22 }
+      const notModified = await callRoute(stateRoute, {
+        method: 'GET',
+        url: STATE_PATH + '?sessionId=' + scenario.id,
+        headers: { 'if-none-match': first.headers.etag },
+      })
+      assert.equal(notModified.status, 304, scenario.mode + ' hits the 304 cache path')
+      assert.equal(notModified.headers.etag, first.headers.etag)
+      assert.equal(snapshotCalls, callsBefore + 1)
+
+      const hit = await callRoute(stateRoute, { method: 'GET', url: STATE_PATH + '?sessionId=' + scenario.id })
+      assert.equal(hit.status, 200, scenario.mode + ' cache hit does not recompute the snapshot')
+      assert.equal(hit.headers.etag, first.headers.etag)
+      assert.equal(snapshotCalls, callsBefore + 1)
+      assert.equal(hit.body.generatedAt, now)
+      assert.deepEqual(hit.body.poll, latestPoll)
+      assert.equal(hit.body.generatedAt, now, 'cache hit uses the fresh generatedAt')
+      assert.equal(hit.raw, JSON.stringify({ ...first.body, generatedAt: now, poll: latestPoll }))
+      assert.deepEqual(hit.body, { ...first.body, generatedAt: now, poll: latestPoll })
+      if (scenario.mode === 'reordered') {
+        assert.deepEqual(hit.body.extra, { added: true })
+        assert.equal(Object.keys(hit.body)[0], 'session', 'key order follows the cached snapshot')
+      }
+      if (scenario.mode === 'no-session') assert.equal('session' in hit.body, false, 'missing session is not reintroduced')
+    }
+  } finally {
+    host.dispose()
+  }
+})
+
+test('State route issues a fresh ETag when an expired cache rebuild changes run content with unchanged revisions', async () => {
+  const host = createHost({ withTools: false, config: { lookbackHours: 1, pollIntervalMs: 1000 } })
+  try {
+    const monitor = host.monitor
+    const launcher = host.launcher
+    const t0 = 5_000_000
+    let now = t0
+    monitor.now = () => now
+    monitor.revision = 11
+    monitor.pollCount = 3
+    monitor.lastPollAt = t0 - 100
+    monitor.lastScanAt = t0 - 200
+    launcher.revision = 7
+    monitor.sessionAttributionVersion = () => '1:2'
+    let snapshotCalls = 0
+    monitor.snapshot = (sessionId) => {
+      snapshotCalls += 1
+      const runs = now <= t0 ? [{
+        key: 'codex:old-run', harness: 'codex', externalId: 'ext-old', status: 'done', model: 'm', modelFamily: 'm',
+        effort: 'high', title: 'Old finished run', summary: '', startedAt: t0 - 2000, updatedAt: t0 - 1000,
+        matched: true, matchedTool: 'codex', steps: [], tokens: { input: 0, cacheRead: 0, output: 0, total: 0 }, context: null,
+      }] : []
+      return {
+        version: 1,
+        generatedAt: now,
+        poll: {
+          intervalMs: 1000, pollCount: monitor.pollCount, lastPollAt: monitor.lastPollAt, lastScanAt: monitor.lastScanAt,
+        },
+        session: { id: sessionId, logFound: false, promptCount: 0, matchedCount: runs.length },
+        limits: { lookbackHours: 1, maxRuns: 30, staleAfterMs: 300000 },
+        runs,
+        diagnostics: [],
+        totalRecent: runs.length,
+      }
+    }
+
+    const stateRoute = host.routes.find(item => item.path === STATE_PATH)
+    const first = await callRoute(stateRoute, { method: 'GET', url: STATE_PATH + '?sessionId=expiry-session' })
+    assert.equal(first.status, 200)
+    assert.equal(first.headers.etag, 'W/"1-11-7-1:2"')
+    assert.equal(first.body.runs.length, 1)
+    assert.equal(snapshotCalls, 1)
+
+    const validUntil = t0 - 1000 + 3600000
+    now = validUntil + 1
+    const rebuilt = await callRoute(stateRoute, {
+      method: 'GET',
+      url: STATE_PATH + '?sessionId=expiry-session',
+      headers: { 'if-none-match': first.headers.etag },
+    })
+    assert.equal(rebuilt.status, 200, 'a stale ETag must not 304 when the rebuilt cache content changed')
+    assert.equal(snapshotCalls, 2)
+    assert.equal(rebuilt.headers.etag, 'W/"2-11-7-1:2"')
+    assert.notEqual(rebuilt.headers.etag, first.headers.etag)
+    assert.deepEqual(rebuilt.body.runs, [])
+    assert.equal(rebuilt.body.generatedAt, now)
+
+    const oldAgain = await callRoute(stateRoute, {
+      method: 'GET',
+      url: STATE_PATH + '?sessionId=expiry-session',
+      headers: { 'if-none-match': first.headers.etag },
+    })
+    assert.equal(oldAgain.status, 200, 'only the freshly generated ETag may 304 the rebuilt cache')
+    assert.equal(oldAgain.headers.etag, rebuilt.headers.etag)
+    assert.equal(snapshotCalls, 2)
+
+    const fresh = await callRoute(stateRoute, {
+      method: 'GET',
+      url: STATE_PATH + '?sessionId=expiry-session',
+      headers: { 'if-none-match': rebuilt.headers.etag },
+    })
+    assert.equal(fresh.status, 304)
+    assert.equal(fresh.body, null)
+    assert.equal(fresh.headers.etag, rebuilt.headers.etag)
+    assert.equal(snapshotCalls, 2)
+  } finally {
+    host.dispose()
+  }
+})
+
+test('State route samples monitor revision after attribution diagnostics before checking or storing cache', async () => {
+  const host = createHost({ withTools: false, config: { lookbackHours: 24, pollIntervalMs: 1000 } })
+  try {
+    const monitor = host.monitor
+    const launcher = host.launcher
+    let now = 3_000_000
+    monitor.now = () => now
+    monitor.revision = 10
+    monitor.pollCount = 2
+    monitor.lastPollAt = now - 50
+    monitor.lastScanAt = now - 60
+    launcher.revision = 4
+    monitor.sessionAttributionVersion = () => {
+      monitor.diag('session cwd: damaged attribution log')
+      return '1:1'
+    }
+    monitor.snapshot = (sessionId) => controlledSnapshot({ now, monitor, sessionId })
+
+    const stateRoute = host.routes.find(item => item.path === STATE_PATH)
+    const first = await callRoute(stateRoute, { method: 'GET', url: STATE_PATH + '?sessionId=diag-session' })
+    assert.equal(first.status, 200)
+    assert.equal(monitor.revision, 11, 'attribution diagnostic bumps monitor revision')
+    assert.equal(first.headers.etag, 'W/"1-11-4-1:1"', 'first ETag uses the revision after attribution')
+    assert.deepEqual(first.body.diagnostics, ['session cwd: damaged attribution log'])
+
+    const second = await callRoute(stateRoute, {
+      method: 'GET',
+      url: STATE_PATH + '?sessionId=diag-session',
+      headers: { 'if-none-match': first.headers.etag },
+    })
+    assert.equal(second.status, 304, 'cached entry stores the post-attribution revision')
+    assert.equal(second.headers.etag, first.headers.etag)
+  } finally {
+    host.dispose()
+  }
+})
+
+test('State route caches launcher revision after merge-time pruning and 304s immediately', async () => {
+  const host = createHost({ withTools: false, config: { lookbackHours: 1, pollIntervalMs: 1000 } })
+  try {
+    const monitor = host.monitor
+    const launcher = host.launcher
+    const now = 4_000_000
+    monitor.now = () => now
+    monitor.revision = 3
+    monitor.pollCount = 1
+    monitor.lastPollAt = now - 10
+    monitor.lastScanAt = now - 20
+    launcher.now = () => now
+    launcher.revision = 1
+    monitor.sessionAttributionVersion = () => '0:0'
+    monitor.snapshot = (sessionId) => controlledSnapshot({ now, monitor, sessionId })
+    launcher.runs.set('expired-launch', {
+      id: 'expired-launch', key: 'launch:expired-launch', sessionId: 's', harness: 'codex', status: 'done',
+      updatedAt: now - 7200000,
+    })
+
+    const stateRoute = host.routes.find(item => item.path === STATE_PATH)
+    const first = await callRoute(stateRoute, { method: 'GET', url: STATE_PATH + '?sessionId=prune-session' })
+    assert.equal(first.status, 200)
+    assert.equal(launcher.runs.size, 0, 'merge pruned the expired tracked launch')
+    assert.equal(launcher.revision, 2)
+    assert.equal(first.headers.etag, 'W/"1-3-2-0:0"', 'first ETag uses the post-prune launcher revision')
+
+    const second = await callRoute(stateRoute, {
+      method: 'GET',
+      url: STATE_PATH + '?sessionId=prune-session',
+      headers: { 'if-none-match': first.headers.etag },
+    })
+    assert.equal(second.status, 304, 'cached entry stores the post-merge launcher revision')
+    assert.equal(second.headers.etag, first.headers.etag)
+  } finally {
+    host.dispose()
+  }
+})
+
+test('State route serializes a non-running snapshot once per rebuild and reuses segments on hits', async () => {
+  const host = createHost({ withTools: false, config: { lookbackHours: 24, pollIntervalMs: 1000 } })
+  try {
+    const monitor = host.monitor
+    const now = 6_000_000
+    monitor.now = () => now
+    monitor.revision = 2
+    monitor.pollCount = 1
+    monitor.lastPollAt = now - 10
+    monitor.lastScanAt = now - 20
+    monitor.sessionAttributionVersion = () => '0:0'
+    let runToJSONCalls = 0
+    const measuredRun = {
+      key: 'codex:measure', harness: 'codex', externalId: 'ext-measure', status: 'done', title: 'Measure serialization',
+      startedAt: now - 200, updatedAt: now - 100, matched: true, matchedTool: 'codex', warnings: [], steps: [],
+      tokens: { input: 0, cacheRead: 0, output: 0, total: 0 },
+      toJSON() {
+        runToJSONCalls += 1
+        return {
+          key: this.key, harness: this.harness, externalId: this.externalId, status: this.status, title: this.title,
+          startedAt: this.startedAt, updatedAt: this.updatedAt, matched: this.matched, matchedTool: this.matchedTool,
+          warnings: this.warnings, steps: this.steps, tokens: this.tokens,
+        }
+      },
+    }
+    monitor.snapshot = (sessionId) => ({ ...controlledSnapshot({ now, monitor, sessionId, runs: [measuredRun] }) })
+
+    const stateRoute = host.routes.find(item => item.path === STATE_PATH)
+    const first = await callRoute(stateRoute, { method: 'GET', url: STATE_PATH + '?sessionId=serialize-session' })
+    assert.equal(first.status, 200)
+    assert.equal(runToJSONCalls, 1, 'non-running rebuild serializes the run once, not once per output and cache')
+    assert.equal(first.body.runs.length, 1)
+
+    const second = await callRoute(stateRoute, { method: 'GET', url: STATE_PATH + '?sessionId=serialize-session' })
+    assert.equal(second.status, 200)
+    assert.equal(runToJSONCalls, 1, 'cache hits reuse pre-serialized run segments')
+    assert.deepEqual(second.body.runs, first.body.runs)
+    assert.equal(second.headers.etag, first.headers.etag)
   } finally {
     host.dispose()
   }
