@@ -404,6 +404,45 @@ function withinDeadline(promise, ms, message) {
   ]).finally(() => clearTimeout(timer))
 }
 
+function probeQueue() {
+  const queues = { antigravity: [], codex: [] }
+  const calls = { antigravity: 0, codex: 0 }
+  const live = (id) => ({
+    models: [{ id, name: id, defaultEffort: 'low', efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }] }],
+    defaultModel: id,
+    defaultEffort: 'low',
+  })
+  const entry = (kind) => {
+    let resolve
+    let reject
+    const promise = new Promise((res, rej) => { resolve = res; reject = rej })
+    const next = { kind, promise, resolve, reject }
+    queues[kind].push(next)
+    return next
+  }
+  return {
+    calls,
+    live,
+    pair() {
+      return { antigravity: entry('antigravity'), codex: entry('codex') }
+    },
+    actions: {
+      antigravity: async () => {
+        calls.antigravity += 1
+        const next = queues.antigravity.shift()
+        assert.ok(next, 'unexpected antigravity probe')
+        return next.promise
+      },
+      codex: async () => {
+        calls.codex += 1
+        const next = queues.codex.shift()
+        assert.ok(next, 'unexpected codex probe')
+        return next.promise
+      },
+    },
+  }
+}
+
 test('Options and defaults routes return prompt pending snapshots and save without waiting for background probes', async () => {
   const temp = fs.mkdtempSync(path.join(import.meta.dirname, '.tmp-index-'))
   const previousHome = process.env.DSH_HOME
@@ -555,6 +594,211 @@ test('Options snapshots settle to pending:false fallback only after probes actua
     assert.equal(saved.body.pending, false)
     assert.equal(saved.body.defaults.antigravity.model, 'saved-after-failed-probe')
     assert.equal(saved.body.defaults.antigravity.source, 'saved')
+  } finally {
+    if (previousHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previousHome
+    host?.dispose()
+    fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  }
+})
+
+test('Options route refresh=1 bypasses a fresh live cache, keeps normal polls pending during the forced probe, and shares one probe', async () => {
+  const temp = fs.mkdtempSync(path.join(import.meta.dirname, '.tmp-index-'))
+  const previousHome = process.env.DSH_HOME
+  let host
+  try {
+    process.env.DSH_HOME = temp
+    host = createHost({ config: { agyCommand: 'agy', codexCommand: 'codex' } })
+    process.env.DSH_HOME = previousHome
+    const probes = probeQueue()
+    host.launcher.probeActions = probes.actions
+    const optionsRoute = host.routes.find(route => route.path === OPTIONS_PATH)
+    const getOptions = (url = OPTIONS_PATH) => withinDeadline(callRoute(optionsRoute, { method: 'GET', url }), 300, 'options snapshot waited for the slow probes')
+
+    const firstRound = probes.pair()
+    const cold = await getOptions()
+    assert.equal(cold.status, 200)
+    assert.equal(cold.body.pending, true)
+    assert.equal(cold.body.harnesses.antigravity.source, 'pending')
+    assert.equal(probes.calls.antigravity, 1)
+    assert.equal(probes.calls.codex, 1)
+    firstRound.antigravity.resolve(probes.live('agy-v1'))
+    firstRound.codex.resolve(probes.live('codex-v1'))
+    await new Promise(resolve => setImmediate(resolve))
+
+    const cached = await getOptions()
+    assert.equal(cached.status, 200)
+    assert.equal(cached.body.pending, false)
+    assert.equal(cached.body.harnesses.antigravity.source, 'live')
+    assert.equal(cached.body.harnesses.codex.source, 'live')
+    assert.deepEqual(cached.body.harnesses.antigravity.models.map(model => model.id), ['agy-v1'])
+    assert.equal(probes.calls.antigravity, 1)
+    assert.equal(probes.calls.codex, 1)
+
+    for (const query of ['?refresh=true', '?refresh=0', '?refresh=01', '?refresh=', '?refresh=1x', '?refresh=yes']) {
+      const ignored = await getOptions(OPTIONS_PATH + query)
+      assert.equal(ignored.status, 200, query)
+      assert.equal(ignored.body.pending, false, query + ' does not force a probe')
+      assert.equal(ignored.body.harnesses.antigravity.source, 'live', query)
+      assert.deepEqual(ignored.body.harnesses.antigravity.models.map(model => model.id), ['agy-v1'], query)
+      assert.equal(probes.calls.antigravity, 1, query)
+      assert.equal(probes.calls.codex, 1, query)
+    }
+
+    const secondRound = probes.pair()
+    const refresh = await getOptions(OPTIONS_PATH + '?refresh=1')
+    assert.equal(refresh.status, 200)
+    assert.equal(refresh.body.pending, true, 'refresh=1 answers immediately while the forced probe is slow')
+    assert.equal(refresh.body.harnesses.antigravity.source, 'live', 'cached live options are returned as provisional data')
+    assert.equal(refresh.body.harnesses.codex.source, 'live')
+    assert.deepEqual(refresh.body.harnesses.antigravity.models.map(model => model.id), ['agy-v1'])
+    assert.equal(refresh.body.defaults.antigravity.model, 'agy-v1')
+    assert.equal(probes.calls.antigravity, 2, 'refresh=1 bypasses the fresh live cache and starts one probe')
+    assert.equal(probes.calls.codex, 2)
+
+    const repeated = await getOptions(OPTIONS_PATH + '?refresh=1')
+    assert.equal(repeated.status, 200)
+    assert.equal(repeated.body.pending, true)
+    assert.equal(repeated.body.harnesses.antigravity.source, 'live')
+    assert.equal(probes.calls.antigravity, 2, 'repeated refresh shares the in-flight forced probe')
+    assert.equal(probes.calls.codex, 2)
+
+    const pollWhileForced = await getOptions()
+    assert.equal(pollWhileForced.status, 200)
+    assert.equal(pollWhileForced.body.pending, true, 'an ordinary poll stays pending while the forced probe is in flight even though the old live cache is fresh')
+    assert.equal(pollWhileForced.body.harnesses.antigravity.source, 'live')
+    assert.deepEqual(pollWhileForced.body.harnesses.antigravity.models.map(model => model.id), ['agy-v1'])
+    assert.equal(probes.calls.antigravity, 2)
+    assert.equal(probes.calls.codex, 2)
+
+    secondRound.antigravity.resolve(probes.live('agy-v2'))
+    secondRound.codex.resolve(probes.live('codex-v2'))
+    await new Promise(resolve => setImmediate(resolve))
+    const final = await getOptions()
+    assert.equal(final.status, 200)
+    assert.equal(final.body.pending, false)
+    assert.equal(final.body.harnesses.antigravity.source, 'live')
+    assert.equal(final.body.harnesses.codex.source, 'live')
+    assert.deepEqual(final.body.harnesses.antigravity.models.map(model => model.id), ['agy-v2'])
+    assert.deepEqual(final.body.harnesses.codex.models.map(model => model.id), ['codex-v2'])
+    assert.equal(final.body.defaults.antigravity.model, 'agy-v2')
+    assert.equal(probes.calls.antigravity, 2)
+    assert.equal(probes.calls.codex, 2)
+
+    const cachedAgain = await getOptions()
+    assert.equal(cachedAgain.body.pending, false)
+    assert.deepEqual(cachedAgain.body.harnesses.antigravity.models.map(model => model.id), ['agy-v2'])
+    assert.equal(probes.calls.antigravity, 2, 'normal GET after the forced probe settles reuses the refreshed cache')
+    assert.equal(probes.calls.codex, 2)
+  } finally {
+    if (previousHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previousHome
+    host?.dispose()
+    fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  }
+})
+
+test('Options route refresh=1 retries after final fallback even while the fallback cache is fresh, then polls ordinary GETs to the new result', async () => {
+  const temp = fs.mkdtempSync(path.join(import.meta.dirname, '.tmp-index-'))
+  const previousHome = process.env.DSH_HOME
+  let host
+  try {
+    process.env.DSH_HOME = temp
+    host = createHost({ config: { agyCommand: 'agy', codexCommand: 'codex' } })
+    process.env.DSH_HOME = previousHome
+    const probes = probeQueue()
+    host.launcher.probeActions = probes.actions
+    const optionsRoute = host.routes.find(route => route.path === OPTIONS_PATH)
+    const getOptions = (url = OPTIONS_PATH) => withinDeadline(callRoute(optionsRoute, { method: 'GET', url }), 300, 'options snapshot waited for the slow probes')
+
+    const firstRound = probes.pair()
+    const cold = await getOptions()
+    assert.equal(cold.body.pending, true)
+    assert.equal(probes.calls.antigravity, 1)
+    assert.equal(probes.calls.codex, 1)
+    firstRound.antigravity.reject(new Error('agy unavailable'))
+    firstRound.codex.reject(new Error('codex unavailable'))
+    await new Promise(resolve => setImmediate(resolve))
+
+    const fallback = await getOptions()
+    assert.equal(fallback.status, 200)
+    assert.equal(fallback.body.pending, false)
+    assert.equal(fallback.body.harnesses.antigravity.source, 'fallback')
+    assert.equal(fallback.body.harnesses.codex.source, 'fallback')
+    assert.equal(probes.calls.antigravity, 1)
+    assert.equal(probes.calls.codex, 1)
+
+    const freshFallback = await getOptions()
+    assert.equal(freshFallback.body.pending, false)
+    assert.equal(freshFallback.body.harnesses.antigravity.source, 'fallback')
+    assert.equal(probes.calls.antigravity, 1, 'normal GET reuses the fresh fallback cache')
+    const ignored = await getOptions(OPTIONS_PATH + '?refresh=true')
+    assert.equal(ignored.body.pending, false)
+    assert.equal(ignored.body.harnesses.antigravity.source, 'fallback')
+    assert.equal(probes.calls.antigravity, 1, 'only refresh=1 bypasses the cache')
+
+    const secondRound = probes.pair()
+    const refresh = await getOptions(OPTIONS_PATH + '?refresh=1')
+    assert.equal(refresh.status, 200)
+    assert.equal(refresh.body.pending, true, 'refresh after final fallback returns pending immediately')
+    assert.equal(refresh.body.harnesses.antigravity.source, 'fallback', 'the old fallback options are provisional while pending')
+    assert.equal(refresh.body.harnesses.codex.source, 'fallback')
+    assert.equal(probes.calls.antigravity, 2, 'refresh=1 starts a real retry probe despite the fresh fallback cache')
+    assert.equal(probes.calls.codex, 2)
+
+    const pollWhileForced = await getOptions()
+    assert.equal(pollWhileForced.body.pending, true, 'ordinary polling stays pending instead of settling on the fresh fallback cache')
+    assert.equal(pollWhileForced.body.harnesses.antigravity.source, 'fallback')
+    assert.equal(probes.calls.antigravity, 2)
+    const repeated = await getOptions(OPTIONS_PATH + '?refresh=1')
+    assert.equal(repeated.body.pending, true)
+    assert.equal(probes.calls.antigravity, 2, 'repeated refresh=1 shares the same retry probe')
+    assert.equal(probes.calls.codex, 2)
+
+    secondRound.antigravity.resolve(probes.live('agy-recovered'))
+    secondRound.codex.resolve(probes.live('codex-recovered'))
+    await new Promise(resolve => setImmediate(resolve))
+    const recovered = await getOptions()
+    assert.equal(recovered.status, 200)
+    assert.equal(recovered.body.pending, false)
+    assert.equal(recovered.body.harnesses.antigravity.source, 'live')
+    assert.equal(recovered.body.harnesses.codex.source, 'live')
+    assert.deepEqual(recovered.body.harnesses.antigravity.models.map(model => model.id), ['agy-recovered'])
+    assert.deepEqual(recovered.body.harnesses.codex.models.map(model => model.id), ['codex-recovered'])
+    assert.equal(probes.calls.antigravity, 2)
+    assert.equal(probes.calls.codex, 2)
+
+    const thirdRound = probes.pair()
+    const retryFails = await getOptions(OPTIONS_PATH + '?refresh=1')
+    assert.equal(retryFails.status, 200)
+    assert.equal(retryFails.body.pending, true)
+    assert.equal(retryFails.body.harnesses.antigravity.source, 'live', 'fresh live cache is returned provisionally while retrying')
+    assert.equal(probes.calls.antigravity, 3)
+    thirdRound.antigravity.reject(new Error('agy still unavailable'))
+    thirdRound.codex.reject(new Error('codex still unavailable'))
+    await new Promise(resolve => setImmediate(resolve))
+    const fallbackAgain = await getOptions()
+    assert.equal(fallbackAgain.body.pending, false)
+    assert.equal(fallbackAgain.body.harnesses.antigravity.source, 'fallback')
+    assert.equal(fallbackAgain.body.harnesses.codex.source, 'fallback')
+    assert.equal(probes.calls.antigravity, 3)
+
+    const fourthRound = probes.pair()
+    const retryAgain = await getOptions(OPTIONS_PATH + '?refresh=1')
+    assert.equal(retryAgain.body.pending, true, 'a later refresh can probe again after another final fallback')
+    assert.equal(retryAgain.body.harnesses.antigravity.source, 'fallback')
+    assert.equal(probes.calls.antigravity, 4)
+    assert.equal(probes.calls.codex, 4)
+    fourthRound.antigravity.resolve(probes.live('agy-final'))
+    fourthRound.codex.resolve(probes.live('codex-final'))
+    await new Promise(resolve => setImmediate(resolve))
+    const finalLive = await getOptions()
+    assert.equal(finalLive.body.pending, false)
+    assert.equal(finalLive.body.harnesses.antigravity.source, 'live')
+    assert.deepEqual(finalLive.body.harnesses.antigravity.models.map(model => model.id), ['agy-final'])
+    assert.deepEqual(finalLive.body.harnesses.codex.models.map(model => model.id), ['codex-final'])
+    assert.equal(probes.calls.antigravity, 4)
+    assert.equal(probes.calls.codex, 4)
   } finally {
     if (previousHome === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = previousHome

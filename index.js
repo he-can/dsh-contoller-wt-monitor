@@ -364,8 +364,9 @@ export function apply(ctx, config = {}) {
     const url = new URL(req.url ?? OPTIONS_PATH, 'http://localhost')
     const sessionId = url.searchParams.get('sessionId') ?? ''
     const cwd = sessionId ? monitor.sessionCwd(sessionId) : null
+    const refresh = url.searchParams.get('refresh') === '1'
     try {
-      const { options, pending } = launcher.getOptionsSnapshot({ cwd: cwd || undefined })
+      const { options, pending } = launcher.getOptionsSnapshot({ cwd: cwd || undefined, force: refresh })
       const saved = defaultsStore.read()
       sendJson(res, 200, {
         ...options,

@@ -370,6 +370,10 @@ test('client dictionaries include the auto-compaction limit note in zh and en', 
   assert.match(zh['defaults.error.invalidAutoCompactThreshold'], /10000–10000000/)
   assert.match(en['defaults.error.invalidAutoCompactThreshold'], /0/)
   assert.match(en['defaults.error.invalidAutoCompactThreshold'], /10000 and 10000000/)
+  assert.equal(zh['defaults.refresh'], '刷新模型列表')
+  assert.equal(en['defaults.refresh'], 'Refresh models')
+  assert.match(zh['defaults.refreshHint'], /重新探测可用模型.*跳过缓存/)
+  assert.match(en['defaults.refreshHint'], /Re-detect available models.*cache/i)
 })
 
 test('RunCard shows context usage with window, without window and hides it when missing in zh and en', () => {
@@ -472,6 +476,16 @@ test('client styles avoid hardcoded hex colors and use distinct non-clashing har
   assert.match(css, /\.agm-context-fill\s*\{[^\n]*var\(--dsw-alias-state-business-primary\)/)
   assert.match(css, /\.agm-context-fill\[data-nonzero='true'\]\s*\{[^\n]*min-width:/)
   assert.match(css, /\.agm-defaults-grid\[data-layout='harness'\]\s*\{[^\n]*grid-template-columns:\s*minmax\(0,\s*1fr\)/)
+  const defaultsHead = cssRuleDeclarations(css, '.agm-defaults-head')
+  assert.equal(defaultsHead.display, 'flex')
+  assert.equal(defaultsHead['flex-shrink'], '0', 'fixed header never shrinks or scrolls with the form')
+  const defaultsRefresh = cssRuleDeclarations(css, '.agm-defaults-refresh')
+  assert.equal(defaultsRefresh.flex, '0 0 auto', 'refresh button keeps its intrinsic width')
+  assert.equal(defaultsRefresh['white-space'], 'nowrap')
+  assert.match(css, /\.agm-defaults-head\[data-expanded='true'\]\s*\{[^\n]*box-shadow:\s*inset 0 -1px 0/)
+  assert.match(css, /\.agm-defaults-refresh\[data-busy='true'\] \.agm-defaults-refresh-icon\s*\{[^\n]*animation:\s*agm-spin/)
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{[^\n]*\.agm-defaults-refresh\[data-busy='true'\] \.agm-defaults-refresh-icon[^\n]*animation:\s*none/)
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{[^\n]*\.agm-defaults-head, \.agm-defaults-toggle, \.agm-defaults-toggle-caret, \.agm-defaults-refresh,[^\n]*transition:\s*none/)
   assert.equal(
     /\.agm-card\[data-harness='codex'\]\s+\.agm-harness[^\n]*state-success/.test(css),
     false,
@@ -1090,7 +1104,10 @@ html, body { margin: 0; padding: 0; }
                       <style>${pluginCss}</style>
                       <div class="agm-topbar"><div class="agm-meta"><span class="agm-meta-count">本会话 0 个运行</span><span class="agm-meta-sep">·</span><span class="agm-meta-time">更新于 17:18:28</span></div></div>
                       <div class="agm-defaults" data-expanded="true">
-                        <button type="button" class="agm-defaults-toggle" aria-expanded="true"><span class="agm-defaults-toggle-title">默认模型</span></button>
+                        <div class="agm-defaults-head" data-expanded="true">
+                          <button type="button" class="agm-defaults-toggle" aria-expanded="true"><span class="agm-defaults-toggle-title">默认模型</span></button>
+                          <button type="button" class="agm-defaults-refresh" title="重新探测可用模型（跳过缓存）" aria-busy="false" data-busy="false"><svg class="agm-defaults-refresh-icon" width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M13.5 8A5.5 5.5 0 1 1 11.89 4.11" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"></path><path d="M13.5 2.5V5.7H10.3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"></path></svg><span class="agm-defaults-refresh-label">刷新模型列表</span></button>
+                        </div>
                         <form class="agm-defaults-form" id="agm-defaults-form">
                           <div class="agm-note" data-kind="muted">AI 调用 <code class="agm-inline-code">run_external_agent</code> 时默认使用这里的模型、思考强度、权限与子代理限制；权限和子代理限制是用户级设置，AI 不能通过工具参数更改；对话中也可以让 AI 指定其他模型。</div>
                           <div class="agm-defaults-threshold">
@@ -1127,13 +1144,24 @@ html, body { margin: 0; padding: 0; }
   var tabBody = document.getElementById('host-tab-body')
   var section = document.getElementById('sidebar-section')
   var defaults = section.querySelector('.agm-defaults')
+  var head = section.querySelector('.agm-defaults-head')
   var toggle = section.querySelector('.agm-defaults-toggle')
+  var title = section.querySelector('.agm-defaults-toggle-title')
+  var refresh = section.querySelector('.agm-defaults-refresh')
   var form = document.getElementById('agm-defaults-form')
   var save = section.querySelector('.agm-defaults-save')
   var empty = section.querySelector('.agm-empty')
   var probe = document.getElementById('panel-probe')
   function round(n) { return Math.round(n * 100) / 100 }
   function rect(el) { var r = el.getBoundingClientRect(); return { top: round(r.top), bottom: round(r.bottom), height: round(r.height), width: round(r.width), left: round(r.left), right: round(r.right) } }
+  function headerMetrics() {
+    return {
+      head: rect(head), headClientWidth: head.clientWidth, headScrollWidth: head.scrollWidth,
+      toggle: rect(toggle), title: rect(title), titleClientWidth: title.clientWidth, titleScrollWidth: title.scrollWidth,
+      refresh: rect(refresh), refreshClientWidth: refresh.clientWidth, refreshScrollWidth: refresh.scrollWidth,
+      refreshLabel: rect(refresh.querySelector('.agm-defaults-refresh-label')),
+    }
+  }
   function measure(height, width) {
     app.style.height = height + 'px'
     panel.style.width = width + 'px'
@@ -1152,6 +1180,7 @@ html, body { margin: 0; padding: 0; }
       defaults: rect(defaults), toggle: rect(toggle), form: rect(form), save: rect(save), empty: rect(empty),
       sectionScrollTop: section.scrollTop, formScrollTop: form.scrollTop, hostScrollTop: hostBody.scrollTop,
     }
+    var header = headerMetrics()
     var formMetrics = {
       overflowY: formStyle.overflowY, overflowX: formStyle.overflowX,
       overscrollBehaviorY: formStyle.overscrollBehaviorY, overscrollBehavior: formStyle.overscrollBehavior,
@@ -1165,6 +1194,7 @@ html, body { margin: 0; padding: 0; }
     var formScrollMax = form.scrollTop
     var afterInner = {
       formScrollTop: form.scrollTop, save: rect(save), form: rect(form), toggle: rect(toggle), defaults: rect(defaults),
+      refresh: rect(refresh), head: rect(head),
       sectionScrollTop: section.scrollTop, hostScrollTop: hostBody.scrollTop,
     }
     form.scrollTop = 0
@@ -1174,7 +1204,7 @@ html, body { margin: 0; padding: 0; }
       var savedDisplays = originalChildren.map(function (el) { return el.style.display })
       function captureState(name, node) {
         states.push({
-          name: name, card: rect(defaults), toggle: rect(toggle), form: rect(form),
+          name: name, card: rect(defaults), toggle: rect(toggle), refresh: rect(refresh), head: rect(head), form: rect(form),
           sectionHeight: section.clientHeight, sectionScrollHeight: section.scrollHeight,
           formScrollHeight: form.scrollHeight, sectionScrollTop: section.scrollTop, formScrollTop: form.scrollTop,
         })
@@ -1217,7 +1247,7 @@ html, body { margin: 0; padding: 0; }
       height: height, width: width,
       section: { rect: sectionRect, clientHeight: section.clientHeight, scrollHeight: section.scrollHeight, clientWidth: section.clientWidth, scrollWidth: section.scrollWidth, overflowY: style.overflowY, overflowX: style.overflowX, scrollbarWidth: style.scrollbarWidth },
       defaults: { rect: before.defaults, clientHeight: defaults.clientHeight, scrollHeight: defaults.scrollHeight, overflowY: defaultsStyle.overflowY, dataExpanded: defaults.getAttribute('data-expanded') },
-      toggle: before.toggle, form: formMetrics, children: children, before: before, afterInner: afterInner, states: states,
+      toggle: before.toggle, form: formMetrics, children: children, before: before, header: header, afterInner: afterInner, states: states,
       rootOverflow: section.scrollHeight - section.clientHeight, formScrollMax: formScrollMax,
       innerOverflow: formMetrics.scrollHeight - formMetrics.clientHeight,
       outerAfterInnerScroll: outerAfterInnerScroll, outerScrollMax: outerScrollMax, outerOverflow: outerOverflow,
@@ -1245,16 +1275,24 @@ html, body { margin: 0; padding: 0; }
   app.style.removeProperty('--dsw-alias-border-l2')
   form.style.display = 'none'
   defaults.setAttribute('data-expanded', 'false')
+  head.setAttribute('data-expanded', 'false')
   var shortContent = measure(620, 313)
   form.style.display = ''
   defaults.setAttribute('data-expanded', 'true')
+  head.setAttribute('data-expanded', 'true')
   var probeStyle = getComputedStyle(probe)
   var panelSurface = {
     overflowY: probeStyle.overflowY, overflowX: probeStyle.overflowX,
     childFlexShrink: getComputedStyle(probe.querySelector('.agm-defaults')).flexShrink,
     height: probe.clientHeight, scrollHeight: probe.scrollHeight,
   }
-  document.getElementById('agm-layout-result').textContent = JSON.stringify({ results: results, darkThumb: darkThumb, shortContent: shortContent, panelSurface: panelSurface })
+  title.textContent = 'Default models'
+  refresh.querySelector('.agm-defaults-refresh-label').textContent = 'Refresh models'
+  refresh.title = 'Re-detect available models (skips the cache)'
+  var englishHeader = [measure(620, 300), measure(620, 313)].map(function (item) {
+    return { width: item.width, header: item.header, defaults: item.before.defaults, toggle: item.before.toggle, form: item.before.form }
+  })
+  document.getElementById('agm-layout-result').textContent = JSON.stringify({ results: results, darkThumb: darkThumb, shortContent: shortContent, panelSurface: panelSurface, englishHeader: englishHeader })
 })()
 </script></body></html>`
 }
@@ -1297,6 +1335,17 @@ test('expanded defaults is a fixed-height window whose form alone scrolls inside
       assert.equal(item.before.defaults.height, 360, label + ': expanded defaults window keeps its fixed 360px height')
       assert.ok(Math.abs(item.before.toggle.top - (item.before.defaults.top + 1)) <= 0.5, label + ': title bar stays at the top of the window')
       assert.ok(Math.abs(item.before.form.top - item.before.toggle.bottom) <= 0.5, label + ': scrolling viewport starts below the title bar')
+      const header = item.header
+      assert.ok(header.refresh.width > 0 && header.refresh.height > 0, label + ': refresh button is visible in the fixed header')
+      assert.ok(header.head.left >= item.before.defaults.left - 0.5 && header.head.right <= item.before.defaults.right + 0.5, label + ': header stays inside the card')
+      assert.ok(header.refresh.left >= item.before.toggle.right - 0.5, label + ': refresh button sits beside the toggle without overlapping it: ' + JSON.stringify(header))
+      assert.ok(header.refresh.right <= item.before.defaults.right - 0.5, label + ': refresh button stays inside the card right edge')
+      assert.ok(header.refresh.top >= item.before.defaults.top - 0.5 && header.refresh.bottom <= item.before.toggle.bottom + 0.5, label + ': refresh button stays within the fixed title bar')
+      assert.ok(header.title.right <= header.toggle.right + 0.5, label + ': title stays inside the toggle before the refresh button')
+      assert.ok(header.headScrollWidth <= header.headClientWidth + 1, label + ': header content does not overflow horizontally')
+      assert.ok(header.titleScrollWidth <= header.titleClientWidth + 1, label + ': title text is not truncated')
+      assert.ok(header.refreshScrollWidth <= header.refreshClientWidth + 1, label + ': refresh button label is not clipped')
+      assert.ok(header.refreshLabel.right <= header.refresh.right + 0.5, label + ': refresh label fits inside its button')
       assert.ok(Math.abs(item.before.form.bottom - (item.before.defaults.bottom - 1)) <= 0.5, label + ': scrolling viewport reaches the bottom border of the window')
       assert.ok(item.before.toggle.height > 0 && item.before.form.height > 0 && item.before.form.height < 360, label + ': title bar and scrolling body split the fixed window')
       assert.equal(item.before.formScrollTop, 0, label + ': form starts at its top')
@@ -1331,6 +1380,8 @@ test('expanded defaults is a fixed-height window whose form alone scrolls inside
       assert.ok(item.tabBodyClientHeight === item.section.clientHeight, label + ': host tab body height resolves to the pane body height')
 
       assert.deepEqual(item.afterInner.toggle, item.before.toggle, label + ': title bar does not move when the form scrolls')
+      assert.deepEqual(item.afterInner.refresh, item.header.refresh, label + ': refresh button does not move when the form scrolls')
+      assert.deepEqual(item.afterInner.head, item.header.head, label + ': fixed header rect stays stable when the form scrolls')
       assert.deepEqual(item.afterInner.defaults, item.before.defaults, label + ': window outer rect does not move when the form scrolls')
       assert.deepEqual(item.afterInner.form, item.before.form, label + ': form viewport rect stays fixed while its contents scroll')
       assert.equal(item.afterInner.sectionScrollTop, 0, label + ': scrolling the form leaves the sidebar root at the top')
@@ -1342,6 +1393,8 @@ test('expanded defaults is a fixed-height window whose form alone scrolls inside
         assert.equal(state.card.height, item.before.defaults.height, label + '/' + state.name + ': outer window height stays fixed across content states')
         assert.deepEqual(state.card, item.before.defaults, label + '/' + state.name + ': window rect stays stable across content states')
         assert.deepEqual(state.toggle, item.before.toggle, label + '/' + state.name + ': title bar stays fixed across content states')
+        assert.deepEqual(state.refresh, item.header.refresh, label + '/' + state.name + ': refresh button stays fixed across content states')
+        assert.deepEqual(state.head, item.header.head, label + '/' + state.name + ': fixed header stays stable across content states')
         assert.deepEqual(state.form, item.before.form, label + '/' + state.name + ': form viewport stays fixed across content states')
         assert.equal(state.sectionHeight, item.section.clientHeight, label + '/' + state.name + ': sidebar root height stays stable across content states')
         assert.equal(state.sectionScrollHeight, item.section.scrollHeight, label + '/' + state.name + ': sidebar root scroll extent stays stable across content states')
@@ -1361,7 +1414,24 @@ test('expanded defaults is a fixed-height window whose form alone scrolls inside
     assert.equal(layout.shortContent.defaults.dataExpanded, 'false', 'collapsed defaults card drops its fixed-height expanded state')
     assert.ok(layout.shortContent.defaults.rect.height > 0 && layout.shortContent.defaults.rect.height < 60, 'collapsed defaults card is only the title bar: ' + layout.shortContent.defaults.rect.height)
     assert.equal(layout.shortContent.before.form.height, 0, 'collapsed defaults card unmounts the form viewport')
+    assert.ok(layout.shortContent.header.refresh.width > 0 && layout.shortContent.header.refresh.height > 0, 'collapsed card keeps the refresh button visible')
+    assert.ok(layout.shortContent.header.refresh.left >= layout.shortContent.before.toggle.right - 0.5, 'collapsed refresh button does not overlap the toggle')
+    assert.ok(layout.shortContent.header.refresh.right <= layout.shortContent.before.defaults.right - 0.5, 'collapsed refresh button stays inside the card')
+    assert.ok(layout.shortContent.header.refresh.bottom <= layout.shortContent.before.defaults.bottom - 0.5, 'collapsed refresh button stays inside the header')
     assert.ok(layout.shortContent.rootOverflow <= 1, 'collapsed short content does not overflow the sidebar root: ' + layout.shortContent.rootOverflow)
+    assert.equal(layout.englishHeader.length, 2, 'measured English header at both narrow widths')
+    for (const item of layout.englishHeader) {
+      const label = 'en/' + item.width
+      const header = item.header
+      assert.ok(header.refresh.width > 0 && header.refresh.height > 0, label + ': refresh button visible')
+      assert.ok(header.refresh.left >= item.toggle.right - 0.5, label + ': English refresh button does not overlap the toggle: ' + JSON.stringify(header))
+      assert.ok(header.refresh.right <= item.defaults.right - 0.5, label + ': English refresh button stays inside the card')
+      assert.ok(header.title.right <= header.toggle.right + 0.5, label + ': English title stays inside the toggle')
+      assert.ok(header.headScrollWidth <= header.headClientWidth + 1, label + ': English header does not overflow horizontally')
+      assert.ok(header.titleScrollWidth <= header.titleClientWidth + 1, label + ': English title is not truncated')
+      assert.ok(header.refreshScrollWidth <= header.refreshClientWidth + 1, label + ': English refresh label is not clipped')
+      assert.ok(header.refreshLabel.width > 0 && header.refreshLabel.right <= header.refresh.right + 0.5, label + ': English refresh label stays inside its button')
+    }
     assert.equal(layout.shortContent.outerOverflow <= 1, true, 'collapsed short content keeps the host pane body non-scrollable')
     assert.equal(layout.panelSurface.overflowY, 'visible', 'non-sidebar panel surface keeps normal block overflow')
     assert.equal(layout.panelSurface.childFlexShrink, '1', 'non-sidebar panel surface children keep the default flex behavior')
@@ -1423,7 +1493,10 @@ html, body { margin: 0; padding: 0; }
             <style>${clientCssText()}</style>
             <div class="agm-topbar"><div class="agm-meta"><span class="agm-meta-count">本会话 0 个运行</span><span class="agm-meta-sep">·</span><span class="agm-meta-time">更新于 17:18:28</span></div><div class="agm-section-actions"><button type="button" class="agm-sidebar-open">在侧边栏打开</button></div></div>
             <div class="agm-defaults" data-expanded="true">
-              <button type="button" class="agm-defaults-toggle" aria-expanded="true"><span class="agm-defaults-toggle-title">默认模型</span></button>
+              <div class="agm-defaults-head" data-expanded="true">
+                <button type="button" class="agm-defaults-toggle" aria-expanded="true"><span class="agm-defaults-toggle-title">默认模型</span></button>
+                <button type="button" class="agm-defaults-refresh" title="重新探测可用模型（跳过缓存）" aria-busy="false" data-busy="false"><svg class="agm-defaults-refresh-icon" width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M13.5 8A5.5 5.5 0 1 1 11.89 4.11" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"></path><path d="M13.5 2.5V5.7H10.3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"></path></svg><span class="agm-defaults-refresh-label">刷新模型列表</span></button>
+              </div>
               <form class="agm-defaults-form" id="agm-defaults-form">
                 <div class="agm-note" data-kind="muted">AI 调用 <code class="agm-inline-code">run_external_agent</code> 时默认使用这里的模型、思考强度、权限与子代理限制；权限和子代理限制是用户级设置，AI 不能通过工具参数更改；对话中也可以让 AI 指定其他模型。</div>
                 <div class="agm-defaults-threshold">
@@ -1455,7 +1528,10 @@ html, body { margin: 0; padding: 0; }
   var root = document.getElementById('visible-panel')
   var form = document.getElementById('agm-defaults-form')
   var defaults = root.querySelector('.agm-defaults')
+  var head = root.querySelector('.agm-defaults-head')
   var toggle = root.querySelector('.agm-defaults-toggle')
+  var title = root.querySelector('.agm-defaults-toggle-title')
+  var refresh = root.querySelector('.agm-defaults-refresh')
   var save = root.querySelector('.agm-defaults-save')
   var empty = root.querySelector('.agm-empty')
   function round(n) { return Math.round(n * 100) / 100 }
@@ -1484,6 +1560,11 @@ html, body { margin: 0; padding: 0; }
       formScrollbarWidth: formStyle.scrollbarWidth, formWebkitScrollbarWidth: getComputedStyle(form, '::-webkit-scrollbar').width,
       formThumb: getComputedStyle(form, '::-webkit-scrollbar-thumb').backgroundColor,
       save: rect(save), empty: rect(empty),
+      head: rect(head), toggle: rect(toggle), title: rect(title), refresh: rect(refresh),
+      refreshLabel: rect(refresh.querySelector('.agm-defaults-refresh-label')),
+      headClientWidth: head.clientWidth, headScrollWidth: head.scrollWidth,
+      titleClientWidth: title.clientWidth, titleScrollWidth: title.scrollWidth,
+      refreshClientWidth: refresh.clientWidth, refreshScrollWidth: refresh.scrollWidth,
     }
     var available = Math.floor(aside.clientHeight - 8)
     root.style.maxHeight = available + 'px'
@@ -1501,13 +1582,13 @@ html, body { margin: 0; padding: 0; }
     var afterReveal = { root: rect(root), aside: rect(aside), asideScrollTop: aside.scrollTop, asideScrollMax: maxScroll, delta: delta, viewTop: viewTop, viewBottom: viewBottom }
     var beforeInner = {
       root: rect(root), rootScrollTop: root.scrollTop, asideScrollTop: aside.scrollTop,
-      defaults: rect(defaults), toggle: rect(toggle), form: rect(form), empty: rect(empty), save: rect(save),
+      defaults: rect(defaults), toggle: rect(toggle), refresh: rect(refresh), head: rect(head), form: rect(form), empty: rect(empty), save: rect(save),
     }
     form.scrollTop = form.scrollHeight
     var innerScrollMax = form.scrollTop
     var afterInner = {
       root: rect(root), rootScrollTop: root.scrollTop, asideScrollTop: aside.scrollTop,
-      defaults: rect(defaults), toggle: rect(toggle), form: rect(form), save: rect(save), empty: rect(empty),
+      defaults: rect(defaults), toggle: rect(toggle), refresh: rect(refresh), head: rect(head), form: rect(form), save: rect(save), empty: rect(empty),
       innerScrollMax: innerScrollMax, innerOverflow: form.scrollHeight - form.clientHeight,
       formClientHeight: form.clientHeight, formScrollHeight: form.scrollHeight,
     }
@@ -1527,6 +1608,7 @@ html, body { margin: 0; padding: 0; }
   host.style.removeProperty('--dsw-alias-border-l2')
   form.style.display = 'none'
   defaults.setAttribute('data-expanded', 'false')
+  head.setAttribute('data-expanded', 'false')
   root.style.maxHeight = ''
   aside.style.height = '626px'
   aside.style.width = '313px'
@@ -1535,10 +1617,11 @@ html, body { margin: 0; padding: 0; }
   aside.scrollTop = 0
   var shortContent = {
     clientHeight: root.clientHeight, scrollHeight: root.scrollHeight, asideOverflow: aside.scrollHeight - aside.clientHeight,
-    defaults: rect(defaults), toggle: rect(toggle), dataExpanded: defaults.getAttribute('data-expanded'),
+    defaults: rect(defaults), toggle: rect(toggle), refresh: rect(refresh), head: rect(head), dataExpanded: defaults.getAttribute('data-expanded'),
   }
   form.style.display = ''
   defaults.setAttribute('data-expanded', 'true')
+  head.setAttribute('data-expanded', 'true')
   document.getElementById('agm-panel-layout-result').textContent = JSON.stringify({ viewportHeight: innerHeight, cases: cases, darkThumb: darkThumb, shortContent: shortContent })
 })()
 </script></body></html>`
@@ -1581,6 +1664,15 @@ test('aside-hosted panel surface bounds the form to the host scrollport and can 
       assert.equal(css.scrollWidth <= css.clientWidth, true, label + ': no horizontal overflow in the panel')
       assert.equal(css.defaults.height, 360, label + ': expanded defaults window is fixed at 360px even under the CSS-only aside cap')
       assert.equal(css.defaultsOverflowY, 'hidden', label + ': fixed window still clips its rounded corners')
+      assert.ok(css.refresh.width > 0 && css.refresh.height > 0, label + ': refresh button is visible in the fixed header')
+      assert.ok(css.refresh.left >= css.toggle.right - 0.5, label + ': refresh button sits beside the toggle without overlapping it: ' + JSON.stringify(css))
+      assert.ok(css.refresh.right <= css.defaults.right - 0.5, label + ': refresh button stays inside the card')
+      assert.ok(css.refresh.top >= css.defaults.top - 0.5 && css.refresh.bottom <= css.toggle.bottom + 0.5, label + ': refresh button stays inside the fixed title bar')
+      assert.ok(css.title.right <= css.toggle.right + 0.5, label + ': title stays inside the toggle')
+      assert.ok(css.headScrollWidth <= css.headClientWidth + 1, label + ': header content does not overflow horizontally')
+      assert.ok(css.titleScrollWidth <= css.titleClientWidth + 1, label + ': title text is not truncated')
+      assert.ok(css.refreshScrollWidth <= css.refreshClientWidth + 1, label + ': refresh button label is not clipped')
+      assert.ok(css.refreshLabel.right <= css.refresh.right + 0.5, label + ': refresh label fits inside its button')
       assert.ok(css.defaults.top >= css.root.top - 0.5 && css.defaults.bottom <= css.root.bottom + 0.5, label + ': fixed card sits inside the panel root viewport')
       assert.ok(css.form.top >= css.defaults.top + 30 && css.form.bottom <= css.defaults.bottom - 0.5, label + ': form viewport occupies the body below the fixed title bar')
       assert.equal(css.formOverflowY, 'auto', label + ': form viewport owns the configuration scrolling')
@@ -1602,6 +1694,8 @@ test('aside-hosted panel surface bounds the form to the host scrollport and can 
       assert.ok(item.afterInner.root.top >= item.afterReveal.viewTop - 0.5 && item.afterInner.root.bottom <= item.afterReveal.viewBottom + 0.5, label + ': root stays visible in the host after inner scrolling')
       assert.deepEqual(item.afterInner.defaults, item.beforeInner.defaults, label + ': fixed window rect stays stable while the form scrolls')
       assert.deepEqual(item.afterInner.toggle, item.beforeInner.toggle, label + ': title bar stays pinned at the top of the fixed window')
+      assert.deepEqual(item.afterInner.refresh, item.beforeInner.refresh, label + ': refresh button stays pinned while the form scrolls')
+      assert.deepEqual(item.afterInner.head, item.beforeInner.head, label + ': fixed header rect stays stable while the form scrolls')
       assert.deepEqual(item.afterInner.form, item.beforeInner.form, label + ': form viewport rect stays stable while its contents scroll')
       assert.equal(item.afterInner.defaults.height, 360, label + ': window keeps its fixed height after scrolling')
       assert.ok(item.afterInner.save.top >= item.afterInner.form.top - 0.5 && item.afterInner.save.bottom <= item.afterInner.form.bottom + 0.5, label + ': save button is fully visible inside the form viewport at the bottom: ' + JSON.stringify(item.afterInner))
@@ -1615,6 +1709,10 @@ test('aside-hosted panel surface bounds the form to the host scrollport and can 
     assert.deepEqual(layout.darkThumb, { root: 'rgb(58, 65, 80)', form: 'rgb(58, 65, 80)' }, 'root and form scrollbar thumbs follow the host border token in dark theme')
     assert.equal(layout.shortContent.dataExpanded, 'false', 'collapsed card drops the expanded window state')
     assert.ok(layout.shortContent.defaults.height > 0 && layout.shortContent.defaults.height < 60, 'collapsed card shows only its title bar: ' + layout.shortContent.defaults.height)
+    assert.ok(layout.shortContent.refresh.width > 0 && layout.shortContent.refresh.height > 0, 'collapsed aside card keeps the refresh button visible')
+    assert.ok(layout.shortContent.refresh.left >= layout.shortContent.toggle.right - 0.5, 'collapsed aside refresh button does not overlap the toggle')
+    assert.ok(layout.shortContent.refresh.right <= layout.shortContent.defaults.right - 0.5, 'collapsed aside refresh button stays inside the card')
+    assert.ok(layout.shortContent.refresh.bottom <= layout.shortContent.defaults.bottom - 0.5, 'collapsed aside refresh button stays inside the header')
     assert.ok(layout.shortContent.scrollHeight <= layout.shortContent.clientHeight + 1, 'collapsed short content does not overflow inside the panel')
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })

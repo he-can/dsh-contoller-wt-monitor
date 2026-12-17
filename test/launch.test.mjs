@@ -1102,3 +1102,165 @@ test('Launcher.getOptionsSnapshot returns immediately, shares one background pro
     failing.stop()
   }
 })
+
+test('Launcher.getOptionsSnapshot force bypasses fresh live and fallback caches, keeps ordinary snapshots pending, and shares one probe', async () => {
+  let clock = 1000000
+  const queues = { antigravity: [], codex: [] }
+  const calls = { antigravity: 0, codex: 0 }
+  const liveModels = (id) => ({
+    models: [{ id, name: id, efforts: [{ id: 'low', name: 'Low' }], defaultEffort: 'low' }],
+    defaultModel: id,
+    defaultEffort: 'low',
+  })
+  const queue = (kind, id) => {
+    let resolve
+    let reject
+    const promise = new Promise((res, rej) => { resolve = res; reject = rej })
+    const entry = { kind, id, promise, resolve, reject }
+    queues[kind].push(entry)
+    return entry
+  }
+  const pair = (agyId, codexId) => ({ antigravity: queue('antigravity', agyId), codex: queue('codex', codexId) })
+  const resolvePair = (round) => {
+    round.antigravity.resolve(liveModels(round.antigravity.id))
+    round.codex.resolve(liveModels(round.codex.id))
+  }
+  const launcher = new Launcher({
+    monitor: {},
+    now: () => clock,
+    probe: {
+      antigravity: async () => {
+        calls.antigravity += 1
+        const next = queues.antigravity.shift()
+        assert.ok(next, 'unexpected antigravity probe')
+        return next.promise
+      },
+      codex: async () => {
+        calls.codex += 1
+        const next = queues.codex.shift()
+        assert.ok(next, 'unexpected codex probe')
+        return next.promise
+      },
+    },
+  })
+  try {
+    const first = pair('agy-v1', 'codex-v1')
+    const cold = launcher.getOptionsSnapshot()
+    assert.equal(cold.pending, true)
+    assert.equal(cold.options.harnesses.antigravity.source, 'pending')
+    assert.equal(calls.antigravity, 1)
+    assert.equal(calls.codex, 1)
+    resolvePair(first)
+    const liveV1 = await launcher.getOptions({ force: true })
+    assert.equal(liveV1.harnesses.antigravity.source, 'live')
+    assert.deepEqual(liveV1.harnesses.antigravity.models.map(model => model.id), ['agy-v1'])
+    assert.equal(calls.antigravity, 1)
+    assert.equal(calls.codex, 1)
+    assert.equal(launcher.getOptionsSnapshot().pending, false)
+    assert.equal(launcher.getOptionsSnapshot().options, liveV1)
+
+    const second = pair('agy-v2', 'codex-v2')
+    const forced = launcher.getOptionsSnapshot({ force: true })
+    assert.equal(forced.pending, true, 'force over a fresh live cache starts a background probe')
+    assert.equal(forced.options, liveV1, 'the old live cache is returned provisionally while probing')
+    assert.equal(calls.antigravity, 2)
+    assert.equal(calls.codex, 2)
+    const duringLive = launcher.getOptionsSnapshot()
+    assert.equal(duringLive.pending, true, 'normal snapshots stay pending during the forced probe even though the old live cache is still fresh')
+    assert.equal(duringLive.options, liveV1)
+    const repeated = launcher.getOptionsSnapshot({ force: true })
+    assert.equal(repeated.pending, true)
+    assert.equal(repeated.options, liveV1)
+    const waiting = launcher.getOptions({ force: true })
+    assert.equal(calls.antigravity, 2, 'repeated forced snapshots and blocking force share one in-flight probe')
+    assert.equal(calls.codex, 2)
+    resolvePair(second)
+    const liveV2 = await waiting
+    assert.equal(liveV2.harnesses.antigravity.source, 'live')
+    assert.equal(liveV2.harnesses.codex.source, 'live')
+    assert.deepEqual(liveV2.harnesses.antigravity.models.map(model => model.id), ['agy-v2'])
+    assert.deepEqual(liveV2.harnesses.codex.models.map(model => model.id), ['codex-v2'])
+    assert.equal(calls.antigravity, 2)
+    assert.equal(calls.codex, 2)
+    const settledLive = launcher.getOptionsSnapshot()
+    assert.equal(settledLive.pending, false)
+    assert.equal(settledLive.options, liveV2, 'the forced probe updates the cache once and normal snapshots see the final value')
+    assert.equal(await launcher.getOptions(), liveV2)
+    assert.equal(calls.antigravity, 2)
+
+    clock += 5 * 60 * 1000
+    const third = pair('agy-v3', 'codex-v3')
+    const fallbackPromise = launcher.getOptions()
+    third.antigravity.reject(new Error('agy offline'))
+    third.codex.reject(new Error('codex offline'))
+    const fallback = await fallbackPromise
+    assert.equal(fallback.harnesses.antigravity.source, 'fallback')
+    assert.equal(fallback.harnesses.codex.source, 'fallback')
+    assert.equal(calls.antigravity, 3)
+    assert.equal(calls.codex, 3)
+    const freshFallback = launcher.getOptionsSnapshot()
+    assert.equal(freshFallback.pending, false)
+    assert.equal(freshFallback.options, fallback)
+    clock += 30 * 1000 - 1
+    assert.equal(launcher.getOptionsSnapshot().pending, false, 'fallback cache remains fresh just before 30 seconds')
+    assert.equal(calls.antigravity, 3, 'normal snapshots reuse the fresh fallback cache')
+
+    const fourth = pair('agy-v4', 'codex-v4')
+    const forcedFallback = launcher.getOptionsSnapshot({ force: true })
+    assert.equal(forcedFallback.pending, true, 'force bypasses the fresh fallback cache')
+    assert.equal(forcedFallback.options, fallback, 'old fallback cache is returned provisionally while retrying')
+    assert.equal(calls.antigravity, 4)
+    assert.equal(calls.codex, 4)
+    const duringFallback = launcher.getOptionsSnapshot()
+    assert.equal(duringFallback.pending, true, 'normal snapshots stay pending during a forced retry over a fresh fallback cache')
+    assert.equal(duringFallback.options, fallback)
+    assert.equal(launcher.getOptionsSnapshot({ force: true }).pending, true)
+    const waitingFallback = launcher.getOptions({ force: true })
+    assert.equal(calls.antigravity, 4, 'forced retries share the single fallback probe')
+    resolvePair(fourth)
+    const liveV4 = await waitingFallback
+    assert.equal(liveV4.harnesses.antigravity.source, 'live')
+    assert.equal(liveV4.harnesses.codex.source, 'live')
+    assert.deepEqual(liveV4.harnesses.antigravity.models.map(model => model.id), ['agy-v4'])
+    assert.equal(calls.antigravity, 4)
+    assert.equal(calls.codex, 4)
+    const settledFallbackRetry = launcher.getOptionsSnapshot()
+    assert.equal(settledFallbackRetry.pending, false)
+    assert.equal(settledFallbackRetry.options, liveV4)
+
+    const fifth = pair('agy-v5', 'codex-v5')
+    const forcedFailure = launcher.getOptionsSnapshot({ force: true })
+    assert.equal(forcedFailure.pending, true)
+    assert.equal(forcedFailure.options, liveV4)
+    assert.equal(calls.antigravity, 5)
+    const waitingFailure = launcher.getOptions({ force: true })
+    fifth.antigravity.reject(new Error('agy gone'))
+    fifth.codex.reject(new Error('codex gone'))
+    const failedFinal = await waitingFailure
+    assert.equal(failedFinal.harnesses.antigravity.source, 'fallback')
+    assert.equal(failedFinal.harnesses.codex.source, 'fallback')
+    assert.equal(calls.antigravity, 5)
+    assert.equal(calls.codex, 5)
+    const settledFailure = launcher.getOptionsSnapshot()
+    assert.equal(settledFailure.pending, false)
+    assert.equal(settledFailure.options, failedFinal, 'a genuinely failed forced probe settles as final fallback options')
+
+    const sixth = pair('agy-v6', 'codex-v6')
+    const forcedAfterFailure = launcher.getOptionsSnapshot({ force: true })
+    assert.equal(forcedAfterFailure.pending, true, 'another refresh can probe again after the failed forced probe')
+    assert.equal(forcedAfterFailure.options, failedFinal)
+    assert.equal(calls.antigravity, 6)
+    assert.equal(calls.codex, 6)
+    resolvePair(sixth)
+    const liveV6 = await launcher.getOptions({ force: true })
+    assert.equal(liveV6.harnesses.antigravity.source, 'live')
+    assert.equal(liveV6.harnesses.codex.source, 'live')
+    assert.deepEqual(liveV6.harnesses.antigravity.models.map(model => model.id), ['agy-v6'])
+    assert.equal(calls.antigravity, 6)
+    assert.equal(calls.codex, 6)
+    assert.equal(launcher.getOptionsSnapshot().pending, false)
+    assert.equal(launcher.getOptionsSnapshot().options, liveV6)
+  } finally {
+    launcher.stop()
+  }
+})

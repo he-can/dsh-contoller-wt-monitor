@@ -62,6 +62,8 @@ window.__ModuleLoader__.load({
       'defaults.probing': '正在后台探测可用模型…',
       'defaults.loadFailed': '模型选项加载失败。',
       'defaults.retry': '重试',
+      'defaults.refresh': '刷新模型列表',
+      'defaults.refreshHint': '重新探测可用模型（跳过缓存）',
       'defaults.fallbackNote': '模型探测失败，当前显示内置回退列表；保存时不做模型校验。',
       'defaults.autoCompactNote': '自动压缩阈值：0 表示禁用；目前仅对 Codex 生效，Antigravity（agy acp 1.5.31）忽略该阈值，只显示上下文占用并使用默认压缩阈值。保存后对新启动的运行生效。',
       'defaults.autoCompactThreshold': '自动压缩阈值（token）',
@@ -171,6 +173,8 @@ window.__ModuleLoader__.load({
       'defaults.probing': 'Detecting available models in the background…',
       'defaults.loadFailed': 'Could not load model choices.',
       'defaults.retry': 'Retry',
+      'defaults.refresh': 'Refresh models',
+      'defaults.refreshHint': 'Re-detect available models (skips the cache)',
       'defaults.fallbackNote': 'Model detection failed; showing the built-in fallback list and saving without model validation.',
       'defaults.autoCompactNote': 'Auto-compaction threshold: 0 disables it; it currently applies only to Codex, while Antigravity (agy acp 1.5.31) ignores this threshold and only displays context usage using its default compaction threshold. Changes take effect for newly started runs.',
       'defaults.autoCompactThreshold': 'Auto-compaction threshold (tokens)',
@@ -360,14 +364,21 @@ window.__ModuleLoader__.load({
 .agm-empty-title { color: var(--dsw-alias-label-primary); font-weight: 500; font-size: 12px; }
 .agm-defaults { display: flex; flex-direction: column; gap: 0; border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--agm-radius-md); background: var(--dsw-alias-bg-layer-1); overflow: hidden; }
 .agm-defaults[data-expanded='true'] { height: 360px; }
-.agm-defaults-toggle { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 8px 10px; border: 0; background: transparent; color: var(--dsw-alias-label-primary); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; text-align: left; flex-shrink: 0; transition: background-color 140ms ease; }
-.agm-defaults-toggle:hover { background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2)); }
-.agm-defaults-toggle[aria-expanded='true'] { background: var(--dsw-alias-bg-layer-2, transparent); border-bottom: 1px solid var(--dsw-alias-border-l1); }
+.agm-defaults-head { display: flex; align-items: stretch; gap: 4px; flex-shrink: 0; min-width: 0; background: transparent; transition: background-color 140ms ease; }
+.agm-defaults-head[data-expanded='true'] { background: var(--dsw-alias-bg-layer-2, transparent); box-shadow: inset 0 -1px 0 var(--dsw-alias-border-l1); }
+.agm-defaults-head:hover { background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2)); }
+.agm-defaults-toggle { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: 1 1 auto; width: auto; min-width: 0; padding: 8px 2px 8px 10px; border: 0; background: transparent; color: var(--dsw-alias-label-primary); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; text-align: left; transition: background-color 140ms ease; }
 .agm-defaults-toggle:focus-visible { outline: 2px solid var(--agm-focus); outline-offset: -2px; }
-.agm-defaults-toggle-title { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
+.agm-defaults-toggle-title { display: inline-flex; align-items: center; gap: 7px; min-width: 0; white-space: nowrap; }
 .agm-defaults-toggle-icon { color: var(--dsw-alias-label-secondary); flex-shrink: 0; }
 .agm-defaults-toggle-caret { display: inline-flex; align-items: center; justify-content: center; color: var(--dsw-alias-label-tertiary); transition: transform 150ms ease; flex-shrink: 0; }
 .agm-defaults-toggle[aria-expanded='true'] .agm-defaults-toggle-caret { transform: rotate(180deg); }
+.agm-defaults-refresh { display: inline-flex; align-items: center; justify-content: center; gap: 4px; flex: 0 0 auto; align-self: center; min-height: 24px; padding: 2px 7px; margin-right: 6px; border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--agm-radius-sm); background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 11px; font-weight: 500; line-height: 1.2; white-space: nowrap; cursor: pointer; transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, opacity 140ms ease; }
+.agm-defaults-refresh:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-1, transparent); border-color: var(--dsw-alias-border-l3, var(--dsw-alias-border-l2)); color: var(--dsw-alias-label-primary); }
+.agm-defaults-refresh:disabled { opacity: 0.55; cursor: default; }
+.agm-defaults-refresh:focus-visible { outline: 2px solid var(--agm-focus); outline-offset: 2px; }
+.agm-defaults-refresh-icon { flex-shrink: 0; }
+.agm-defaults-refresh[data-busy='true'] .agm-defaults-refresh-icon { animation: agm-spin 900ms linear infinite; }
 .agm-defaults-form { display: flex; flex-direction: column; gap: 12px; padding: 11px 11px 12px; background: var(--dsw-alias-bg-layer-1); flex: 1 1 auto; min-height: 0; min-width: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-gutter: stable; }
 .agm-defaults-probing { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; padding: 0 2px; color: var(--dsw-alias-label-tertiary); font-size: 11px; line-height: 1.45; }
 .agm-defaults-probing::before { content: ''; display: inline-block; width: 5px; height: 5px; border-radius: 999px; background: var(--dsw-alias-state-business-primary); opacity: 0.65; animation: agm-pulse 1.5s ease-in-out infinite; flex-shrink: 0; }
@@ -415,7 +426,7 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
 .agm-section[data-agm-surface='sidebar']::-webkit-scrollbar, aside .agm-section[data-agm-surface='panel']::-webkit-scrollbar, .agm-defaults-form::-webkit-scrollbar, .agm-steps::-webkit-scrollbar, .agm-summary-text::-webkit-scrollbar { width: 6px; height: 6px; }
 .agm-section[data-agm-surface='sidebar']::-webkit-scrollbar-thumb, aside .agm-section[data-agm-surface='panel']::-webkit-scrollbar-thumb, .agm-defaults-form::-webkit-scrollbar-thumb, .agm-steps::-webkit-scrollbar-thumb, .agm-summary-text::-webkit-scrollbar-thumb { border-radius: 999px; background: var(--dsw-alias-border-l2); }
 .agm-section[data-agm-surface='sidebar']::-webkit-scrollbar-thumb:hover, aside .agm-section[data-agm-surface='panel']::-webkit-scrollbar-thumb:hover, .agm-defaults-form::-webkit-scrollbar-thumb:hover, .agm-steps::-webkit-scrollbar-thumb:hover, .agm-summary-text::-webkit-scrollbar-thumb:hover { background: var(--dsw-alias-border-l3, var(--dsw-alias-label-tertiary)); }
-@media (prefers-reduced-motion: reduce) { .agm-status[data-status='running']::before, .agm-spinner, .agm-defaults-probing::before, .agm-skeleton-bar, .agm-skeleton-input { animation: none; } .agm-card, .agm-caret, .agm-context-fill, .agm-defaults-toggle, .agm-defaults-toggle-caret, .agm-defaults-save, .agm-select, .agm-number, .agm-sidebar-open, .agm-stop, .agm-expand-btn, .agm-select-chevron { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .agm-status[data-status='running']::before, .agm-spinner, .agm-defaults-probing::before, .agm-defaults-refresh[data-busy='true'] .agm-defaults-refresh-icon, .agm-skeleton-bar, .agm-skeleton-input { animation: none; } .agm-card, .agm-caret, .agm-context-fill, .agm-defaults-head, .agm-defaults-toggle, .agm-defaults-toggle-caret, .agm-defaults-refresh, .agm-defaults-save, .agm-select, .agm-number, .agm-sidebar-open, .agm-stop, .agm-expand-btn, .agm-select-chevron { transition: none; } }
 `
     const DEFAULTS_ERROR_CODES = [
       'invalidBody', 'invalidDefaults', 'invalidHarness', 'invalidModel', 'invalidEffort', 'invalidPermission',
@@ -952,7 +963,7 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
       const savingRef = React.useRef(false)
       const cycleRef = React.useRef({
         active: false, generation: 0, seq: 0, inFlight: false, timer: null, timeoutTimer: null, abort: null,
-        retryCount: 0, reconcileAfterSeq: null, query: '', session: '',
+        retryCount: 0, reconcileAfterSeq: null, query: '', session: '', forceRefresh: false,
       })
       const harnesses = ['antigravity', 'codex']
       const clearTimer = (timer) => {
@@ -966,6 +977,7 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
         cycle.inFlight = false
         cycle.retryCount = 0
         cycle.reconcileAfterSeq = null
+        cycle.forceRefresh = false
         clearTimer(cycle.timer)
         cycle.timer = null
         clearTimer(cycle.timeoutTimer)
@@ -1053,9 +1065,11 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
         const init = { credentials: 'same-origin', cache: 'no-store' }
         if (aborter) init.signal = aborter.signal
         let timeoutTimer = null
+        const force = cycle.forceRefresh === true
         try {
           const request = (async () => {
-            const response = await fetch('/antigravity-monitor/options' + cycle.query, init)
+            const refreshQuery = force ? (cycle.query ? '&' : '?') + 'refresh=1' : ''
+            const response = await fetch('/antigravity-monitor/options' + cycle.query + refreshQuery, init)
             if (!response.ok) throw new Error('HTTP ' + response.status)
             const data = await response.json()
             if (!data || typeof data !== 'object') throw new Error('invalid options response')
@@ -1077,6 +1091,7 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
             data = await request
           }
           if (!cycle.active || cycle.generation !== generation || cycle.seq !== seq) return
+          if (force) cycle.forceRefresh = false
           const heldCommitted = applySnapshot(data, seq)
           if (!cycle.active || cycle.generation !== generation || cycle.seq !== seq) return
           if (cycle.reconcileAfterSeq !== null && seq > cycle.reconcileAfterSeq) cycle.reconcileAfterSeq = null
@@ -1109,7 +1124,7 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
           }
         }
       }
-      const startCycle = () => {
+      const startCycle = ({ refresh = false } = {}) => {
         const cycle = cycleRef.current
         if (cycle.active) return
         cycle.active = true
@@ -1121,6 +1136,7 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
         cycle.abort = null
         cycle.retryCount = 0
         cycle.reconcileAfterSeq = null
+        cycle.forceRefresh = Boolean(refresh)
         cycle.session = monitorSessionId === undefined || monitorSessionId === null ? '' : String(monitorSessionId)
         cycle.query = monitorSessionId ? '?sessionId=' + encodeURIComponent(String(monitorSessionId)) : ''
         optionsRef.current = null
@@ -1166,6 +1182,30 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
           setPending(false)
           setSaving(false)
         }
+      }
+      const refreshModels = () => {
+        if (savingRef.current || saving) return
+        const cycle = cycleRef.current
+        if (pending || loading || cycle.inFlight) return
+        if (!open || !cycle.active) {
+          if (!open) {
+            setOpen(true)
+            if (typeof onOpenChange === 'function') onOpenChange(true)
+          }
+          if (cycle.active) stopCycle()
+          startCycle({ refresh: true })
+          return
+        }
+        cycle.forceRefresh = true
+        cycle.retryCount = 0
+        clearTimer(cycle.timer)
+        cycle.timer = null
+        if (optionsRef.current === null) {
+          setLoadFailed(false)
+        } else {
+          setPending(true)
+        }
+        fetchOptions(cycle.generation)
       }
       const changeModel = (harness) => (event) => {
         if (savingRef.current) return
@@ -1351,6 +1391,8 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
         }
       }
       const busy = saving
+      const refreshBusy = Boolean(pending || loading)
+      const refreshDisabled = busy || refreshBusy
       const anyFallback = Boolean(options && !pending && harnesses.some(name => {
         const harnessOptions = harnessOf(options, name)
         return harnessOptions && harnessOptions.source === 'fallback'
@@ -1511,35 +1553,61 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
         if (failure) body.push(h('div', { className: 'agm-error', key: 'failure' }, defaultsErrorText(t, failure)))
       }
       return h('div', { className: 'agm-defaults', 'data-expanded': open ? 'true' : 'false' }, [
-        h('button', {
-          key: 'toggle',
-          type: 'button',
-          className: 'agm-defaults-toggle',
-          'aria-expanded': open,
-          'aria-controls': formId,
-          onClick: toggle,
-        }, [
-          h('span', { key: 'label', className: 'agm-defaults-toggle-title' }, [
+        h('div', { key: 'head', className: 'agm-defaults-head', 'data-expanded': open ? 'true' : 'false' }, [
+          h('button', {
+            key: 'toggle',
+            type: 'button',
+            className: 'agm-defaults-toggle',
+            'aria-expanded': open,
+            'aria-controls': formId,
+            onClick: toggle,
+          }, [
+            h('span', { key: 'label', className: 'agm-defaults-toggle-title' }, [
+              h('svg', {
+                key: 'icon',
+                className: 'agm-defaults-toggle-icon',
+                width: 13,
+                height: 13,
+                viewBox: '0 0 16 16',
+                fill: 'none',
+                'aria-hidden': 'true',
+              }, [
+                h('path', { d: 'M2.5 4.5H13.5M2.5 8H13.5M2.5 11.5H13.5', stroke: 'currentColor', strokeWidth: '1.3', strokeLinecap: 'round' }),
+                h('circle', { cx: '5.5', cy: '4.5', r: '1.5', fill: 'var(--dsw-alias-bg-layer-1)', stroke: 'currentColor', strokeWidth: '1.3' }),
+                h('circle', { cx: '10.5', cy: '8', r: '1.5', fill: 'var(--dsw-alias-bg-layer-1)', stroke: 'currentColor', strokeWidth: '1.3' }),
+                h('circle', { cx: '6.5', cy: '11.5', r: '1.5', fill: 'var(--dsw-alias-bg-layer-1)', stroke: 'currentColor', strokeWidth: '1.3' }),
+              ]),
+              h('span', { key: 'text' }, t('defaults.title')),
+            ]),
+            h('span', { key: 'caret', className: 'agm-defaults-toggle-caret', 'aria-hidden': 'true' }, [
+              h('svg', { width: 12, height: 12, viewBox: '0 0 12 12', fill: 'none' }, [
+                h('path', { d: 'M3 4.5L6 7.5L9 4.5', stroke: 'currentColor', strokeWidth: '1.4', strokeLinecap: 'round', strokeLinejoin: 'round' }),
+              ]),
+            ]),
+          ]),
+          h('button', {
+            key: 'refresh',
+            type: 'button',
+            className: 'agm-defaults-refresh',
+            onClick: refreshModels,
+            disabled: refreshDisabled,
+            'aria-busy': refreshBusy ? 'true' : 'false',
+            'data-busy': refreshBusy ? 'true' : 'false',
+            title: t('defaults.refreshHint'),
+          }, [
             h('svg', {
               key: 'icon',
-              className: 'agm-defaults-toggle-icon',
-              width: 13,
-              height: 13,
+              className: 'agm-defaults-refresh-icon',
+              width: 12,
+              height: 12,
               viewBox: '0 0 16 16',
               fill: 'none',
               'aria-hidden': 'true',
             }, [
-              h('path', { d: 'M2.5 4.5H13.5M2.5 8H13.5M2.5 11.5H13.5', stroke: 'currentColor', strokeWidth: '1.3', strokeLinecap: 'round' }),
-              h('circle', { cx: '5.5', cy: '4.5', r: '1.5', fill: 'var(--dsw-alias-bg-layer-1)', stroke: 'currentColor', strokeWidth: '1.3' }),
-              h('circle', { cx: '10.5', cy: '8', r: '1.5', fill: 'var(--dsw-alias-bg-layer-1)', stroke: 'currentColor', strokeWidth: '1.3' }),
-              h('circle', { cx: '6.5', cy: '11.5', r: '1.5', fill: 'var(--dsw-alias-bg-layer-1)', stroke: 'currentColor', strokeWidth: '1.3' }),
+              h('path', { d: 'M13.5 8A5.5 5.5 0 1 1 11.89 4.11', stroke: 'currentColor', strokeWidth: '1.4', strokeLinecap: 'round' }),
+              h('path', { d: 'M13.5 2.5V5.7H10.3', stroke: 'currentColor', strokeWidth: '1.4', strokeLinecap: 'round', strokeLinejoin: 'round' }),
             ]),
-            h('span', { key: 'text' }, t('defaults.title')),
-          ]),
-          h('span', { key: 'caret', className: 'agm-defaults-toggle-caret', 'aria-hidden': 'true' }, [
-            h('svg', { width: 12, height: 12, viewBox: '0 0 12 12', fill: 'none' }, [
-              h('path', { d: 'M3 4.5L6 7.5L9 4.5', stroke: 'currentColor', strokeWidth: '1.4', strokeLinecap: 'round', strokeLinejoin: 'round' }),
-            ]),
+            h('span', { key: 'label', className: 'agm-defaults-refresh-label' }, t('defaults.refresh')),
           ]),
         ]),
         !open ? null : h('form', { key: 'form', className: 'agm-defaults-form', id: formId, onSubmit: submit }, body),
