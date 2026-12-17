@@ -455,3 +455,344 @@ test('RunCard resets stopRequested when the run stops running', async () => {
   harness.render({ ...run, status: 'failed', errorCode: 'cancelled', cancellable: false, launchId: undefined }, t)
   assert.equal(harness.stateValues[stopRequestedIndex], false, 'leaving running resets stopRequested')
 })
+
+test('client styles avoid hardcoded hex colors and use distinct non-clashing harness tokens', () => {
+  const cssStart = source.indexOf('const CSS = `')
+  const cssEnd = source.indexOf('`', cssStart + 13)
+  const css = source.slice(cssStart, cssEnd)
+  assert.equal(/#[0-9a-fA-F]{3,8}|%23[0-9a-fA-F]{3,8}|rgba?\(/.test(css), false, 'CSS has no hardcoded colors')
+  assert.equal(source.includes('#1f2329'), false, 'SVG icons have no hardcoded dark fill')
+  assert.equal(source.includes('#ffffff'), false, 'no hardcoded white fallback')
+  assert.match(css, /--agm-ag:\s*var\(--dsw-alias-state-business-primary\)/)
+  assert.match(css, /\.agm-context-fill\s*\{[^\n]*var\(--dsw-alias-state-business-primary\)/)
+  assert.match(css, /\.agm-context-fill\[data-nonzero='true'\]\s*\{[^\n]*min-width:/)
+  assert.match(css, /\.agm-defaults-grid\[data-layout='harness'\]\s*\{[^\n]*grid-template-columns:\s*minmax\(0,\s*1fr\)/)
+  assert.equal(
+    /\.agm-card\[data-harness='codex'\]\s+\.agm-harness[^\n]*state-success/.test(css),
+    false,
+    'Codex badge does not reuse success green',
+  )
+})
+
+test('RunCard cleans AGENTS.md boilerplate titles, recovers real prompt, and allows expanding raw text', () => {
+  const harness = runCardHarness()
+  const { zh } = clientDictionaries()
+  const t = translate(zh)
+  const rawBoilerplate = '# AGENTS.md instructions for C:\\Users\\had\\Desktop\\project\\dsh-contoller <INSTRUCTIONS> # dsh-contoller 项目指令 - 本仓库是 DSH Desktop 插件…'
+
+  const withoutRealStep = {
+    key: 'codex:bp1', harness: 'codex', shortId: 'bp1', status: 'running',
+    title: rawBoilerplate, steps: [], tokens: {},
+  }
+  let tree = harness.render(withoutRealStep, t)
+  let titleNode = harness.findAll(tree, node => node.props && node.props.className === 'agm-title')[0]
+  assert.ok(titleNode)
+  assert.equal(titleNode.props['data-boilerplate'], 'true')
+  assert.equal(titleNode.props.title, rawBoilerplate)
+  assert.match(nodeText(titleNode), /AGENTS\.md/)
+  assert.match(nodeText(titleNode), /dsh-contoller/)
+  assert.equal(nodeText(titleNode).includes('<INSTRUCTIONS>'), false)
+
+  const expandBtn = harness.findAll(titleNode, node => node.props && node.props.className === 'agm-expand-btn')[0]
+  assert.ok(expandBtn)
+  assert.equal(expandBtn.props['aria-expanded'], false)
+  expandBtn.props.onClick()
+  tree = harness.render(withoutRealStep, t)
+  titleNode = harness.findAll(tree, node => node.props && node.props.className === 'agm-title')[0]
+  assert.equal(nodeText(titleNode), rawBoilerplate)
+
+  const harness2 = runCardHarness()
+  const withRealStep = {
+    key: 'codex:bp2', harness: 'codex', shortId: 'bp2', status: 'running',
+    title: rawBoilerplate,
+    steps: [
+      { index: 0, kind: 'user', status: 'done', text: rawBoilerplate },
+      { index: 1, kind: 'user', status: 'done', text: '修复侧边栏思考强度下拉截断问题' },
+      { index: 2, kind: 'tool_call', status: 'done', tools: [{ name: 'read_file', args: 'client.js', status: 'done' }] },
+    ],
+    tokens: {},
+  }
+  const tree2 = harness2.render(withRealStep, t)
+  const recoveredTitle = harness2.findAll(tree2, node => node.props && node.props.className === 'agm-title')[0]
+  assert.equal(recoveredTitle.props['data-boilerplate'], undefined)
+  assert.match(nodeText(recoveredTitle), /修复侧边栏思考强度下拉截断问题/)
+
+  const stepElements = harness2.findAll(tree2, node => typeof node.type === 'function' && node.type.name === 'StepItem')
+  assert.equal(stepElements.length, 3)
+  assert.equal(stepElements[0].props.step.index, 2, 'newest step rendered first')
+  assert.equal(stepElements[0].props.isLatest, true)
+  assert.equal(stepElements[2].props.step.index, 0)
+})
+
+test('StepItem collapses boilerplate user steps and clamps/expands long text', () => {
+  const start = source.indexOf('    const DEFAULTS_ERROR_CODES = [')
+  const end = source.indexOf('    function DefaultsForm(', start)
+  const h = (type, props, ...children) => ({ type, props: props || {}, children })
+  let hookIndex = 0
+  const stateValues = []
+  const React = {
+    createElement: h,
+    useState(initial) {
+      const index = hookIndex++
+      if (!(index in stateValues)) stateValues[index] = initial
+      return [stateValues[index], (value) => {
+        stateValues[index] = typeof value === 'function' ? value(stateValues[index]) : value
+      }]
+    },
+    useRef(initial) { return { current: initial } },
+    useEffect() {},
+  }
+  const ctx = vm.createContext({ React, h, console, fetch: async () => ({ ok: true, status: 200, json: async () => ({}) }) })
+  vm.runInContext(source.slice(start, end) + '\n;globalThis.__StepItem = StepItem', ctx)
+  const findAll = (node, predicate, found = []) => {
+    if (!node || typeof node !== 'object') return found
+    if (Array.isArray(node)) {
+      for (const item of node) findAll(item, predicate, found)
+      return found
+    }
+    if (predicate(node)) found.push(node)
+    findAll(node.children || [], predicate, found)
+    return found
+  }
+  const { zh } = clientDictionaries()
+  const t = translate(zh)
+  const raw = '# AGENTS.md instructions for C:\\Users\\had\\Desktop\\project\\dsh-contoller <INSTRUCTIONS> long body'
+  const step = { index: 0, kind: 'user', status: 'done', at: Date.now(), text: raw }
+
+  hookIndex = 0
+  let tree = ctx.__StepItem({ step, t, isLatest: false })
+  let textNode = findAll(tree, node => node.props && node.props.className === 'agm-text')[0]
+  assert.equal(textNode.props['data-boilerplate'], 'true')
+  assert.equal(textNode.props['data-clamped'], 'true')
+  assert.equal(nodeText(textNode), 'dsh-contoller')
+  assert.equal(findAll(tree, node => node.props && node.props.className === 'agm-prompt-tag').length, 1)
+
+  const expandBtn = findAll(tree, node => node.props && node.props.className === 'agm-expand-btn')[0]
+  expandBtn.props.onClick()
+  hookIndex = 0
+  tree = ctx.__StepItem({ step, t, isLatest: false })
+  textNode = findAll(tree, node => node.props && node.props.className === 'agm-text')[0]
+  assert.equal(textNode.props['data-clamped'], undefined)
+  assert.equal(nodeText(textNode), raw)
+})
+
+test('RunCard highlights warning summaries, shows waiting state for zero-token runs, and marks tiny context bars nonzero', () => {
+  const harness = runCardHarness()
+  const { zh } = clientDictionaries()
+  const t = translate(zh)
+
+  const warnDone = {
+    key: 'codex:w1', harness: 'codex', shortId: '6f4effbf', status: 'done',
+    title: 'Check quota', summary: '⚠ FAILED_PRECONDITION (code 400): quota exhausted',
+    steps: [], tokens: { input: 1200, cacheRead: 800, output: 150, total: 1350 },
+    context: { used: 6116, window: 380000, percent: 2 },
+    updatedAt: Date.now(),
+  }
+  let tree = harness.render(warnDone, t)
+  const headSummary = harness.findAll(tree, node => node.props && node.props.className === 'agm-head-summary')[0]
+  assert.equal(headSummary.props['data-tone'], 'warn')
+  const expandedSummary = harness.findAll(tree, node => node.props && node.props.className === 'agm-summary')[0]
+  assert.equal(expandedSummary.props['data-tone'], 'warn')
+  const stats = harness.findAll(tree, node => node.props && node.props.className === 'agm-stats-grid')
+  assert.equal(stats.length, 1)
+  const fill = harness.findAll(tree, node => node.props && node.props.className === 'agm-context-fill')[0]
+  assert.equal(fill.props.style.width, '2%')
+  assert.equal(fill.props['data-nonzero'], 'true')
+
+  const waitingHarness = runCardHarness()
+  const earlyRunning = {
+    key: 'ag:r1', harness: 'antigravity', shortId: 'r1', status: 'running',
+    title: 'Run task', steps: [], tokens: { input: 0, cacheRead: 0, output: 0, total: 0 },
+    context: { used: 0, window: 380000, percent: 0 },
+  }
+  const runningTree = waitingHarness.render(earlyRunning, t)
+  assert.equal(waitingHarness.findAll(runningTree, node => node.props && node.props.className === 'agm-stats-grid').length, 0)
+  assert.equal(waitingHarness.findAll(runningTree, node => node.props && node.props['data-state'] === 'waiting').length, 1)
+  const zeroFill = waitingHarness.findAll(runningTree, node => node.props && node.props.className === 'agm-context-fill')[0]
+  assert.equal(zeroFill.props['data-nonzero'], 'false')
+})
+
+test('DefaultsForm formats effort options cleanly, shows loading skeleton, and highlights inline identifiers', async () => {
+  const start = source.indexOf('    const DEFAULTS_ERROR_CODES')
+  const end = source.indexOf('    function MonitorSection(', start)
+  const h = (type, props, ...children) => ({ type, props: props || {}, children })
+  let hookIndex = 0
+  let effectIndex = 0
+  const stateValues = []
+  const refs = []
+  const effects = []
+  const React = {
+    createElement: h,
+    useState(initial) {
+      const index = hookIndex++
+      if (!(index in stateValues)) stateValues[index] = initial
+      return [stateValues[index], (value) => {
+        stateValues[index] = typeof value === 'function' ? value(stateValues[index]) : value
+      }]
+    },
+    useRef(initial) {
+      const index = hookIndex++
+      if (!(index in refs)) refs[index] = { current: initial }
+      return refs[index]
+    },
+    useEffect(effect, deps) {
+      const index = effectIndex++
+      if (!effects[index]) effects[index] = { deps, pending: effect }
+    },
+  }
+  let resolveOptions
+  const fetchImpl = () => new Promise(resolve => { resolveOptions = resolve })
+  const context = vm.createContext({ React, h, console, fetch: fetchImpl })
+  vm.runInContext(source.slice(start, end) + '\n;globalThis.__DefaultsForm = DefaultsForm', context)
+  const { zh } = clientDictionaries()
+  const t = translate(zh)
+  const render = () => {
+    hookIndex = 0
+    effectIndex = 0
+    return context.__DefaultsForm({ monitorSessionId: 's1', t })
+  }
+  const findAll = (node, predicate, found = []) => {
+    if (!node || typeof node !== 'object') return found
+    if (Array.isArray(node)) {
+      for (const item of node) findAll(item, predicate, found)
+      return found
+    }
+    if (predicate(node)) found.push(node)
+    findAll(node.children || [], predicate, found)
+    return found
+  }
+
+  let tree = render()
+  findAll(tree, node => node.props && node.props.className === 'agm-defaults-toggle')[0].props.onClick()
+  tree = render()
+  assert.equal(findAll(tree, node => node.props && node.props.className === 'agm-defaults-loading').length, 1)
+  assert.equal(findAll(tree, node => node.props && node.props.className === 'agm-spinner').length, 1)
+
+  resolveOptions({
+    ok: true,
+    status: 200,
+    json: async () => ({
+      defaultPermission: 'readonly',
+      autoCompactThresholdTokens: 320000,
+      harnesses: {
+        antigravity: {
+          source: 'live', defaultModel: 'g4', defaultEffort: 'medium',
+          models: [{
+            id: 'g4', name: 'Gemini 4', defaultEffort: 'medium',
+            efforts: [
+              { id: 'low', name: 'Low' },
+              { id: 'medium', name: 'Medium' },
+              { id: 'high', name: 'High (model default)' },
+              { id: 'xhigh', name: 'Extra' },
+            ],
+          }],
+        },
+        codex: {
+          source: 'live', defaultModel: 'c1', defaultEffort: 'high',
+          models: [{ id: 'c1', name: 'c1', defaultEffort: 'high', efforts: [{ id: 'low' }, { id: 'high' }] }],
+        },
+      },
+      defaults: {},
+    }),
+  })
+  await flush()
+  tree = render()
+
+  const effortOptions = findAll(tree, node => node.type === 'option' && ['low', 'medium', 'high', 'xhigh'].includes(node.props.value))
+  const labelsByValue = new Map()
+  for (const opt of effortOptions) {
+    if (!labelsByValue.has(opt.props.value)) labelsByValue.set(opt.props.value, nodeText(opt))
+  }
+  assert.equal(labelsByValue.get('low'), 'Low')
+  assert.equal(labelsByValue.get('medium'), 'Medium')
+  assert.equal(labelsByValue.get('high'), 'High (model default)')
+  assert.equal(labelsByValue.get('xhigh'), 'Extra (xhigh)')
+
+  const inlineCodes = findAll(tree, node => node.props && node.props.className === 'agm-inline-code').map(nodeText)
+  assert.ok(inlineCodes.includes('agents.max_depth'))
+  assert.ok(inlineCodes.includes('agy acp 1.5.31'))
+})
+
+test('MonitorSection consolidates polling and session stats into topbar tooltip and only warns when session log is missing', async () => {
+  const start = source.indexOf('    function MonitorSection(')
+  const end = source.indexOf('    function MonitorSidebarTab(', start)
+  const h = (type, props, ...children) => ({ type, props: props || {}, children })
+  const findAll = (node, predicate, found = []) => {
+    if (!node || typeof node !== 'object') return found
+    if (Array.isArray(node)) {
+      for (const item of node) findAll(item, predicate, found)
+      return found
+    }
+    if (predicate(node)) found.push(node)
+    findAll(node.children || [], predicate, found)
+    return found
+  }
+  const { zh } = clientDictionaries()
+  const t = translate(zh)
+
+  const runWithPayload = async (payload) => {
+    let hookIndex = 0
+    let effectIndex = 0
+    const stateValues = []
+    const effects = []
+    const React = {
+      createElement: h,
+      useState(initial) {
+        const index = hookIndex++
+        if (!(index in stateValues)) stateValues[index] = initial
+        return [stateValues[index], (value) => {
+          stateValues[index] = typeof value === 'function' ? value(stateValues[index]) : value
+        }]
+      },
+      useRef(initial) { return { current: initial } },
+      useEffect(effect, deps) {
+        const index = effectIndex++
+        if (!effects[index]) effects[index] = { deps, pending: effect }
+      },
+    }
+    const ctx = vm.createContext({
+      React, h, console,
+      fetch: async () => ({ ok: true, status: 200, headers: { get: () => '' }, json: async () => payload }),
+      setTimeout: () => 1, clearTimeout: () => {},
+      document: undefined, CSS: '', clock: () => '15:58:26', DefaultsForm: () => null, RunCard: () => null,
+    })
+    vm.runInContext(source.slice(start, end) + '\n;globalThis.__MonitorSection = MonitorSection', ctx)
+    const render = () => {
+      hookIndex = 0
+      effectIndex = 0
+      return ctx.__MonitorSection({ monitorSessionId: 's1', t, surface: 'panel', openInSidebar: () => {}, canOpenInSidebar: () => true })
+    }
+    render()
+    const cleanup = effects[0].pending()
+    await flush()
+    const tree = render()
+    if (typeof cleanup === 'function') cleanup()
+    return tree
+  }
+
+  const matchedTree = await runWithPayload({
+    generatedAt: Date.now(),
+    runs: [{ key: 'r1' }, { key: 'r2' }],
+    poll: { intervalMs: 1000, pollCount: 884 },
+    session: { id: 's1', logFound: true, promptCount: 11, matchedCount: 2 },
+  })
+  const meta = findAll(matchedTree, node => node.props && node.props.className === 'agm-meta')[0]
+  assert.ok(meta)
+  assert.match(nodeText(meta), /本会话 2 个运行/)
+  assert.match(nodeText(meta), /更新于 15:58:26/)
+  assert.equal(nodeText(meta).includes('轮询 #884'), false, 'poll count demoted out of visible text')
+  assert.match(meta.props.title, /轮询 #884/)
+  assert.match(meta.props.title, /11 次外部 agent 调用/)
+  assert.equal(findAll(matchedTree, node => node.props && typeof node.props.className === 'string' && node.props.className.includes('agm-session-note')).length, 0)
+
+  const missingTree = await runWithPayload({
+    generatedAt: Date.now(),
+    runs: [],
+    poll: { intervalMs: 1000, pollCount: 3 },
+    session: { id: 's1', logFound: false, promptCount: 0, matchedCount: 0 },
+  })
+  const warnNotes = findAll(missingTree, node => node.props && typeof node.props.className === 'string' && node.props.className.includes('agm-session-note'))
+  assert.equal(warnNotes.length, 1)
+  assert.equal(warnNotes[0].props['data-kind'], 'warn')
+  assert.match(nodeText(warnNotes[0]), /未找到本会话日志/)
+})

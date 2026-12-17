@@ -223,135 +223,190 @@ window.__ModuleLoader__.load({
       'cancel.error.generic': 'Could not stop the run (HTTP {status}).',
     }
     const CSS = `
-@keyframes agm-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.45; transform: scale(0.82); } }
-.agm-section { display: flex; flex-direction: column; gap: 10px; padding: 4px 2px 12px; color: var(--dsw-alias-label-primary); font-family: var(--dsw-font-family, inherit); font-size: 12px; line-height: 1.45; min-width: 0; }
+@keyframes agm-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.4; transform: scale(0.8); } }
+@keyframes agm-spin { to { transform: rotate(360deg); } }
+@keyframes agm-shimmer { 0%, 100% { opacity: 0.45; } 50% { opacity: 0.85; } }
+.agm-section { --agm-radius-sm: var(--dsw-radius-sm, 6px); --agm-radius-md: var(--dsw-radius-md, 8px); --agm-ag: var(--dsw-alias-state-business-primary); --agm-codex: var(--dsw-alias-state-purple-primary, color-mix(in srgb, var(--dsw-alias-state-business-primary) 48%, var(--dsw-alias-state-error-primary))); --agm-focus: var(--dsw-alias-state-focus-ring, var(--dsw-alias-state-business-primary)); display: flex; flex-direction: column; gap: 10px; padding: 2px 2px 14px; color: var(--dsw-alias-label-primary); font-family: var(--dsw-font-family, inherit); font-size: 12px; line-height: 1.45; min-width: 0; }
 .agm-section *, .agm-section *::before, .agm-section *::after { box-sizing: border-box; }
-.agm-topbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; min-width: 0; }
-.agm-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px; flex: 1 1 auto; min-width: 0; padding: 4px 8px; border-radius: var(--dsw-radius-sm, 7px); background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-1)); border: 1px solid var(--dsw-alias-border-l1); color: var(--dsw-alias-label-tertiary); font-size: 11px; font-variant-numeric: tabular-nums; }
-.agm-error { padding: 6px 9px; border-radius: var(--dsw-radius-sm, 7px); border: 1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary) 35%, transparent); background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent); color: var(--dsw-alias-state-error-primary); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
-.agm-note { color: var(--dsw-alias-label-tertiary); font-size: 11px; line-height: 1.45; }
-.agm-session-note { padding: 0 2px; color: var(--dsw-alias-label-tertiary); font-size: 11px; }
-.agm-runs-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-.agm-card { position: relative; display: flex; flex-direction: column; gap: 7px; padding: 10px 11px 10px 13px; border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md, 10px); background: var(--dsw-alias-bg-layer-1); min-width: 0; contain: layout style; transition: border-color 150ms ease, background-color 150ms ease; }
-.agm-card::before { content: ''; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px; border-radius: 0 3px 3px 0; background: transparent; transition: background-color 150ms ease; }
-.agm-card:hover { border-color: var(--dsw-alias-border-l3, var(--dsw-alias-border-l2)); }
-.agm-card[data-status='running'] { border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 55%, var(--dsw-alias-border-l2)); }
+.agm-spinner { display: inline-block; width: 12px; height: 12px; border: 1.5px solid var(--dsw-alias-border-l2); border-top-color: var(--dsw-alias-state-business-primary); border-radius: 999px; animation: agm-spin 720ms linear infinite; flex-shrink: 0; }
+.agm-topbar { display: flex; align-items: center; justify-content: space-between; gap: 6px 8px; flex-wrap: wrap; min-width: 0; padding: 0 2px; }
+.agm-meta { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; flex: 1 1 130px; min-width: 0; color: var(--dsw-alias-label-tertiary); font-size: 11px; font-variant-numeric: tabular-nums; line-height: 1.4; }
+.agm-meta-count { color: var(--dsw-alias-label-secondary); font-weight: 500; }
+.agm-meta-sep { opacity: 0.6; }
+.agm-meta-time { white-space: nowrap; }
+.agm-section-actions { display: flex; align-items: center; justify-content: flex-end; margin-left: auto; flex-shrink: 0; }
+.agm-sidebar-open { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px; border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--agm-radius-sm); background: var(--dsw-alias-button-floating-fill, transparent); color: var(--dsw-alias-label-secondary); font: inherit; font-size: 11px; font-weight: 500; white-space: nowrap; cursor: pointer; transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease; }
+.agm-sidebar-open:hover { background: var(--dsw-alias-button-floating-hover, var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2))); color: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-border-l3, var(--dsw-alias-border-l2)); }
+.agm-sidebar-open:focus-visible { outline: 2px solid var(--agm-focus); outline-offset: 2px; }
+.agm-error { padding: 6px 9px; border-radius: var(--agm-radius-sm); border: 1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary) 32%, transparent); background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 9%, transparent); color: var(--dsw-alias-state-error-primary); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
+.agm-note { color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 1.5; }
+.agm-note[data-kind='muted'] { color: var(--dsw-alias-label-tertiary); }
+.agm-note[data-kind='callout'] { padding: 6px 8px; border-radius: var(--agm-radius-sm); background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-3)); color: var(--dsw-alias-label-secondary); }
+.agm-note[data-kind='warn'] { padding: 6px 9px; border-radius: var(--agm-radius-sm); border: 1px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-error-primary)) 32%, transparent); background: var(--dsw-alias-state-warn-tertiary, color-mix(in srgb, var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-error-primary)) 10%, transparent)); color: var(--dsw-alias-state-warn-label, var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-error-primary))); }
+.agm-note[data-kind='saved'] { color: var(--dsw-alias-state-success-primary); font-weight: 500; text-align: center; }
+.agm-inline-code { font-family: var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); font-size: 10.5px; padding: 0.5px 4px; border-radius: 4px; background: var(--dsw-alias-bg-layer-3, var(--dsw-alias-bg-layer-2)); color: var(--dsw-alias-label-primary); overflow-wrap: anywhere; }
+.agm-session-note { margin: 0; }
+.agm-loading-row { display: inline-flex; align-items: center; gap: 7px; padding: 4px 2px; color: var(--dsw-alias-label-tertiary); font-size: 11.5px; }
+.agm-runs-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 7px; }
+.agm-card { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 8px 10px 8px 12px; border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--agm-radius-md); background: var(--dsw-alias-bg-layer-1); min-width: 0; contain: layout style; transition: border-color 140ms ease, background-color 140ms ease; }
+.agm-card::before { content: ''; position: absolute; left: 0; top: 7px; bottom: 7px; width: 2.5px; border-radius: 0 3px 3px 0; background: transparent; transition: background-color 140ms ease; }
+.agm-card:hover { border-color: var(--dsw-alias-border-l2); }
+.agm-card[data-status='running'] { border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 42%, var(--dsw-alias-border-l1)); background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 2.5%, var(--dsw-alias-bg-layer-1)); }
 .agm-card[data-status='running']::before { background: var(--dsw-alias-state-business-primary); }
-.agm-card[data-status='done']::before { background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 60%, transparent); }
-.agm-card[data-status='failed'] { border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 55%, var(--dsw-alias-border-l2)); }
+.agm-card[data-status='done']::before { background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 55%, transparent); }
+.agm-card[data-status='failed'] { border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 42%, var(--dsw-alias-border-l1)); }
 .agm-card[data-status='failed']::before { background: var(--dsw-alias-state-error-primary); }
-.agm-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
-.agm-card-head { display: flex; flex-direction: column; gap: 5px; width: 100%; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; font: inherit; cursor: pointer; }
-.agm-card-head:focus-visible { outline: 2px solid var(--dsw-alias-state-focus-ring, var(--dsw-alias-brand-primary)); outline-offset: 3px; border-radius: 6px; }
+.agm-card-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.agm-card-head { display: flex; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 0; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; font: inherit; cursor: pointer; }
+.agm-card-head:focus-visible { outline: 2px solid var(--agm-focus); outline-offset: 3px; border-radius: 5px; }
 .agm-head-top { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; width: 100%; }
-.agm-caret { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 4px; color: var(--dsw-alias-label-tertiary); font-size: 10px; transition: transform 160ms ease, background-color 150ms ease, color 150ms ease; flex-shrink: 0; }
+.agm-card-sub { display: flex; flex-direction: column; gap: 5px; min-width: 0; cursor: pointer; }
+.agm-caret { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 4px; color: var(--dsw-alias-label-tertiary); transition: transform 150ms ease, background-color 140ms ease, color 140ms ease; flex-shrink: 0; }
 .agm-card-head:hover .agm-caret { background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-3)); color: var(--dsw-alias-label-primary); }
 .agm-card-head[aria-expanded='true'] .agm-caret { transform: rotate(90deg); }
-.agm-harness { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-3); color: var(--dsw-alias-label-secondary); font-size: 10px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; line-height: 1.5; }
-.agm-card[data-harness='antigravity'] .agm-harness { border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 28%, transparent); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 13%, transparent); color: var(--dsw-alias-brand-primary); }
-.agm-card[data-harness='codex'] .agm-harness { border-color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 28%, transparent); background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 12%, transparent); color: var(--dsw-alias-state-success-primary); }
-.agm-id { font-family: var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); font-size: 11px; color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; }
-.agm-status { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; padding: 1px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 600; line-height: 1.5; }
-.agm-status::before { content: ''; width: 6px; height: 6px; border-radius: 999px; background: currentColor; flex-shrink: 0; }
+.agm-harness { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-3)); color: var(--dsw-alias-label-secondary); font-size: 10px; font-weight: 600; letter-spacing: 0.03em; text-transform: uppercase; line-height: 1.5; flex-shrink: 0; }
+.agm-harness::before { content: ''; width: 5px; height: 5px; border-radius: 999px; background: currentColor; flex-shrink: 0; }
+.agm-card[data-harness='antigravity'] .agm-harness { border-color: color-mix(in srgb, var(--agm-ag) 26%, transparent); background: color-mix(in srgb, var(--agm-ag) 9%, transparent); color: var(--agm-ag); }
+.agm-card[data-harness='codex'] .agm-harness { border-color: color-mix(in srgb, var(--agm-codex) 26%, transparent); background: color-mix(in srgb, var(--agm-codex) 9%, transparent); color: var(--agm-codex); }
+.agm-id { font-family: var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); font-size: 10.5px; color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; flex-shrink: 0; }
+.agm-status { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; padding: 1px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 600; line-height: 1.5; flex-shrink: 0; }
+.agm-status::before { content: ''; width: 5.5px; height: 5.5px; border-radius: 999px; background: currentColor; flex-shrink: 0; }
 .agm-status[data-status='running'] { background: var(--dsw-alias-state-business-tertiary, color-mix(in srgb, var(--dsw-alias-state-business-primary) 14%, transparent)); color: var(--dsw-alias-state-business-primary); }
 .agm-status[data-status='running']::before { animation: agm-pulse 1.5s ease-in-out infinite; }
 .agm-status[data-status='done'] { background: var(--dsw-alias-state-success-tertiary, color-mix(in srgb, var(--dsw-alias-state-success-primary) 14%, transparent)); color: var(--dsw-alias-state-success-primary); }
-.agm-status[data-status='failed'] { background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 14%, transparent); color: var(--dsw-alias-state-error-primary); }
-.agm-run-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; padding-top: 2px; }
-.agm-stop { display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px; border: 1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary) 55%, transparent); border-radius: 6px; background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 8%, transparent); color: var(--dsw-alias-state-error-primary); font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; transition: background-color 150ms ease, border-color 150ms ease; }
-.agm-stop:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover-danger, color-mix(in srgb, var(--dsw-alias-state-error-primary) 18%, transparent)); border-color: var(--dsw-alias-state-error-primary); }
+.agm-status[data-status='failed'] { background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 13%, transparent); color: var(--dsw-alias-state-error-primary); }
+.agm-run-actions { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; flex-shrink: 0; min-width: 0; }
+.agm-run-actions[data-wide='true'] { flex: 1 0 100%; }
+.agm-stop { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border: 1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary) 45%, transparent); border-radius: var(--agm-radius-sm); background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 8%, transparent); color: var(--dsw-alias-state-error-primary); font: inherit; font-size: 11px; font-weight: 600; line-height: 1; white-space: nowrap; cursor: pointer; transition: background-color 140ms ease, border-color 140ms ease; }
+.agm-stop:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover-danger, color-mix(in srgb, var(--dsw-alias-state-error-primary) 16%, transparent)); border-color: var(--dsw-alias-state-error-primary); }
 .agm-stop:disabled { opacity: 0.5; cursor: default; }
-.agm-stop:focus-visible { outline: 2px solid var(--dsw-alias-state-focus-ring, var(--dsw-alias-brand-primary)); outline-offset: 2px; }
+.agm-stop:focus-visible { outline: 2px solid var(--agm-focus); outline-offset: 2px; }
 .agm-warnings { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.agm-warning { padding: 5px 9px; border: 1px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-error-primary)) 35%, transparent); border-left: 3px solid var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-error-primary)); border-radius: 7px; background: var(--dsw-alias-state-warn-tertiary, color-mix(in srgb, var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-error-primary)) 12%, transparent)); color: var(--dsw-alias-state-warn-label, var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-error-primary))); font-size: 11px; font-weight: 600; overflow-wrap: anywhere; }
-.agm-model { color: var(--dsw-alias-label-secondary); font-size: 11px; overflow-wrap: anywhere; }
+.agm-warning { padding: 5px 8px; border: 1px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-error-primary)) 32%, transparent); border-left: 3px solid var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-error-primary)); border-radius: var(--agm-radius-sm); background: var(--dsw-alias-state-warn-tertiary, color-mix(in srgb, var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-error-primary)) 10%, transparent)); color: var(--dsw-alias-state-warn-label, var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-error-primary))); font-size: 11px; font-weight: 600; overflow-wrap: anywhere; }
+.agm-sub-meta { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; min-width: 0; font-size: 11px; color: var(--dsw-alias-label-secondary); }
+.agm-model { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; color: var(--dsw-alias-label-secondary); font-size: 11px; min-width: 0; overflow-wrap: anywhere; }
+.agm-chip { display: inline-flex; align-items: center; padding: 0 5px; border-radius: 4px; background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-3)); color: var(--dsw-alias-label-secondary); font-size: 10.5px; line-height: 1.55; max-width: 100%; overflow-wrap: anywhere; }
+.agm-chip[data-kind='effort'] { color: var(--dsw-alias-label-tertiary); }
+.agm-sub-time { margin-left: auto; color: var(--dsw-alias-label-tertiary); font-size: 10.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .agm-head-summary { color: var(--dsw-alias-label-tertiary); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
-.agm-head-summary[data-kind='summary'] { padding: 4px 8px; border-left: 2px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l2)); border-radius: 0 6px 6px 0; background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-3)); color: var(--dsw-alias-label-secondary); white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
-.agm-body { display: flex; flex-direction: column; gap: 7px; padding-top: 6px; border-top: 1px solid var(--dsw-alias-border-l1); min-width: 0; }
+.agm-head-summary[data-kind='summary'] { padding: 4px 7px; border-left: 2px solid var(--dsw-alias-border-l2); border-radius: 0 var(--agm-radius-sm) var(--agm-radius-sm) 0; background: var(--dsw-alias-bg-layer-2, transparent); color: var(--dsw-alias-label-secondary); font-size: 11.5px; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+.agm-head-summary[data-tone='warn'] { border-left-color: var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-error-primary)); background: var(--dsw-alias-state-warn-tertiary, color-mix(in srgb, var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-error-primary)) 9%, transparent)); color: var(--dsw-alias-state-warn-label, var(--dsw-alias-state-warn-primary, var(--dsw-alias-label-primary))); }
+.agm-body { display: flex; flex-direction: column; gap: 7px; padding-top: 7px; border-top: 1px solid var(--dsw-alias-border-l1); min-width: 0; }
 .agm-body[hidden] { display: none; }
-.agm-summary { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 7px 9px; border: 1px solid var(--dsw-alias-border-l1); border-left: 2px solid var(--dsw-alias-brand-primary); border-radius: 8px; background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-3)); }
-.agm-summary .agm-label { font-size: 10.5px; font-weight: 600; letter-spacing: 0.03em; color: var(--dsw-alias-label-tertiary); }
-.agm-summary-text { color: var(--dsw-alias-label-primary); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 200px; overflow-y: auto; scrollbar-width: thin; }
-.agm-title { color: var(--dsw-alias-label-primary); font-weight: 500; line-height: 1.45; overflow-wrap: anywhere; }
-.agm-line { color: var(--dsw-alias-label-secondary); font-size: 11.5px; overflow-wrap: anywhere; }
+.agm-summary { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 6px 8px; border-left: 2.5px solid color-mix(in srgb, var(--dsw-alias-state-business-primary) 55%, var(--dsw-alias-border-l2)); border-radius: 0 var(--agm-radius-sm) var(--agm-radius-sm) 0; background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-3)); }
+.agm-summary[data-tone='warn'] { border-left-color: var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-error-primary)); background: var(--dsw-alias-state-warn-tertiary, color-mix(in srgb, var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-error-primary)) 9%, transparent)); }
+.agm-summary .agm-label { font-size: 10.5px; font-weight: 600; letter-spacing: 0.02em; color: var(--dsw-alias-label-tertiary); }
+.agm-summary[data-tone='warn'] .agm-label { color: var(--dsw-alias-state-warn-label, var(--dsw-alias-state-warn-primary, var(--dsw-alias-label-tertiary))); }
+.agm-summary-text { color: var(--dsw-alias-label-primary); font-size: 11.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 200px; overflow-y: auto; scrollbar-width: thin; }
+.agm-title { display: flex; align-items: flex-start; gap: 5px; color: var(--dsw-alias-label-primary); font-size: 12px; font-weight: 500; line-height: 1.45; min-width: 0; overflow-wrap: anywhere; }
+.agm-title-main { flex: 1 1 auto; min-width: 0; display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 6px; }
+.agm-title-text { min-width: 0; overflow-wrap: anywhere; }
+.agm-title[data-clamped='true'] .agm-title-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.agm-title[data-boilerplate='true'] .agm-title-text { color: var(--dsw-alias-label-secondary); font-weight: 400; font-size: 11.5px; }
+.agm-prompt-tag { display: inline-flex; align-items: center; padding: 0 5px; border-radius: 4px; background: var(--dsw-alias-bg-layer-3, var(--dsw-alias-bg-layer-2)); color: var(--dsw-alias-label-tertiary); font-family: var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); font-size: 10px; font-weight: 500; line-height: 1.6; flex-shrink: 0; }
+.agm-expand-btn { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--dsw-alias-label-tertiary); cursor: pointer; flex-shrink: 0; transition: background-color 140ms ease, color 140ms ease, transform 140ms ease; }
+.agm-expand-btn:hover { background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-3)); color: var(--dsw-alias-label-primary); }
+.agm-expand-btn[aria-expanded='true'] svg { transform: rotate(180deg); }
+.agm-expand-btn:focus-visible { outline: 2px solid var(--agm-focus); outline-offset: 1px; }
+.agm-line { color: var(--dsw-alias-label-secondary); font-size: 11.5px; line-height: 1.4; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 .agm-label { color: var(--dsw-alias-label-tertiary); }
 .agm-usage { color: var(--dsw-alias-label-tertiary); font-size: 11px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.agm-metrics { display: flex; flex-direction: column; gap: 5px; padding: 6px 8px; border-radius: 7px; background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-3)); border: 1px solid var(--dsw-alias-border-l1); }
-.agm-context { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.agm-context-bar { width: 100%; height: 4px; border-radius: 999px; background: var(--dsw-alias-border-l1); overflow: hidden; }
-.agm-context-fill { height: 100%; border-radius: 999px; background: var(--dsw-alias-brand-primary); transition: width 240ms ease, background-color 240ms ease; }
-.agm-context-fill[data-level='warn'] { background: var(--dsw-alias-state-warn-primary, var(--dsw-alias-brand-primary)); }
+.agm-metrics { display: flex; flex-direction: column; gap: 6px; padding: 7px 9px; border-radius: var(--agm-radius-sm); background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-3)); }
+.agm-stats-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px 10px; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--dsw-alias-label-secondary); }
+.agm-stat { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.agm-stat[data-kind='total'] { color: var(--dsw-alias-label-primary); font-weight: 500; }
+.agm-metrics-waiting { display: flex; align-items: center; gap: 6px; color: var(--dsw-alias-label-tertiary); font-size: 11px; }
+.agm-metrics-footer { display: flex; align-items: center; justify-content: flex-end; color: var(--dsw-alias-label-tertiary); font-size: 10.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.agm-context { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding-top: 5px; border-top: 1px solid var(--dsw-alias-border-l1); }
+.agm-context[data-alone='true'] { padding-top: 0; border-top: 0; }
+.agm-context-label { color: var(--dsw-alias-label-secondary); font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.agm-context-label[data-level='warn'] { color: var(--dsw-alias-state-warn-label, var(--dsw-alias-state-warn-primary)); }
+.agm-context-label[data-level='high'] { color: var(--dsw-alias-state-error-primary); }
+.agm-context-bar { width: 100%; height: 6px; border-radius: 999px; background: color-mix(in srgb, var(--dsw-alias-border-l2) 72%, transparent); overflow: hidden; }
+.agm-context-fill { height: 100%; border-radius: 999px; background: var(--dsw-alias-state-business-primary); transition: width 220ms ease, background-color 220ms ease; }
+.agm-context-fill[data-nonzero='true'] { min-width: 6px; }
+.agm-context-fill[data-level='warn'] { background: var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-business-primary)); }
 .agm-context-fill[data-level='high'] { background: var(--dsw-alias-state-error-primary); }
-.agm-steps { display: flex; flex-direction: column; gap: 6px; max-height: 260px; overflow-y: auto; margin: 0; padding: 8px 2px 2px 10px; border-top: 1px solid var(--dsw-alias-border-l1); list-style: none; scrollbar-width: thin; }
+.agm-steps { display: flex; flex-direction: column; gap: 6px; max-height: 280px; overflow-y: auto; margin: 0; padding: 7px 2px 2px 9px; border-top: 1px solid var(--dsw-alias-border-l1); list-style: none; scrollbar-width: thin; }
 .agm-steps-hint { color: var(--dsw-alias-label-tertiary); font-size: 10.5px; padding-bottom: 2px; }
-.agm-step { position: relative; display: flex; flex-direction: column; gap: 3px; padding: 0 0 6px 10px; border-left: 1px solid var(--dsw-alias-border-l2); min-width: 0; }
+.agm-step { position: relative; display: flex; flex-direction: column; gap: 3px; padding: 0 0 6px 10px; border-left: 1px solid var(--dsw-alias-border-l1); min-width: 0; }
 .agm-step:last-child { padding-bottom: 0; border-left-color: transparent; }
-.agm-step::before { content: ''; position: absolute; left: -3.5px; top: 5px; width: 6px; height: 6px; border-radius: 999px; background: var(--dsw-alias-border-l3, var(--dsw-alias-label-tertiary)); }
+.agm-step::before { content: ''; position: absolute; left: -3px; top: 5px; width: 5px; height: 5px; border-radius: 999px; background: var(--dsw-alias-border-l3, var(--dsw-alias-label-tertiary)); }
+.agm-step[data-latest='true']::before { background: var(--dsw-alias-state-business-primary); }
 .agm-step[data-status='failed']::before { background: var(--dsw-alias-state-error-primary); }
-.agm-step-head { display: flex; align-items: baseline; gap: 6px; color: var(--dsw-alias-label-secondary); }
-.agm-step-kind { font-size: 11.5px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+.agm-step-head { display: flex; align-items: center; gap: 6px; color: var(--dsw-alias-label-secondary); min-width: 0; }
+.agm-step-kind { font-size: 11px; font-weight: 600; color: var(--dsw-alias-label-primary); flex-shrink: 0; }
 .agm-step[data-status='failed'] .agm-step-kind { color: var(--dsw-alias-state-error-primary); }
 .agm-step-meta { margin-left: auto; color: var(--dsw-alias-label-tertiary); font-size: 10.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .agm-text, .agm-think, .agm-tool, .agm-step-error { overflow-wrap: anywhere; }
-.agm-text { color: var(--dsw-alias-label-primary); font-size: 11.5px; line-height: 1.45; }
-.agm-think { padding-left: 7px; border-left: 2px solid var(--dsw-alias-border-l2); color: var(--dsw-alias-label-tertiary); font-size: 11px; font-style: italic; line-height: 1.4; }
+.agm-step-text-wrap { display: flex; align-items: flex-start; gap: 4px; min-width: 0; }
+.agm-text { flex: 1 1 auto; min-width: 0; color: var(--dsw-alias-label-primary); font-size: 11.5px; line-height: 1.45; }
+.agm-text[data-clamped='true'] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+.agm-text[data-boilerplate='true'] { color: var(--dsw-alias-label-tertiary); font-size: 11px; -webkit-line-clamp: 1; line-clamp: 1; }
+.agm-think { flex: 1 1 auto; min-width: 0; padding-left: 7px; border-left: 2px solid var(--dsw-alias-border-l2); color: var(--dsw-alias-label-tertiary); font-size: 11px; font-style: italic; line-height: 1.4; }
+.agm-think[data-clamped='true'] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 .agm-step-error { color: var(--dsw-alias-state-error-primary); font-size: 11px; }
-.agm-tool { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; padding: 3px 6px; border-radius: 6px; background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-3)); border: 1px solid var(--dsw-alias-border-l1); }
+.agm-tool { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; padding: 3px 6px; border-radius: var(--agm-radius-sm); background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-3)); }
 .agm-tool-name { font-family: var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); font-size: 11px; font-weight: 600; color: var(--dsw-alias-label-primary); }
 .agm-tool-args { font-family: var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); font-size: 10.5px; color: var(--dsw-alias-label-secondary); }
 .agm-tool-status { padding: 0 5px; border-radius: 999px; background: var(--dsw-alias-bg-layer-3); color: var(--dsw-alias-label-tertiary); font-size: 10px; font-weight: 500; line-height: 1.6; }
 .agm-tool-status[data-status='running'] { background: var(--dsw-alias-state-business-tertiary, color-mix(in srgb, var(--dsw-alias-state-business-primary) 14%, transparent)); color: var(--dsw-alias-state-business-primary); }
 .agm-tool-status[data-status='done'] { background: var(--dsw-alias-state-success-tertiary, color-mix(in srgb, var(--dsw-alias-state-success-primary) 12%, transparent)); color: var(--dsw-alias-state-success-primary); }
 .agm-tool-status[data-status='failed'] { background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 14%, transparent); color: var(--dsw-alias-state-error-primary); }
-.agm-empty { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 6px; padding: 20px 14px; border: 1px dashed var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md, 10px); background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-1)); }
-.agm-empty-icon { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 8px; background: var(--dsw-alias-bg-layer-3); color: var(--dsw-alias-label-tertiary); }
+.agm-empty { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 6px; padding: 20px 14px; border: 1px dashed var(--dsw-alias-border-l2); border-radius: var(--agm-radius-md); background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-1)); }
+.agm-empty-icon { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: var(--agm-radius-md); background: var(--dsw-alias-bg-layer-3); color: var(--dsw-alias-label-tertiary); }
 .agm-empty-title { color: var(--dsw-alias-label-primary); font-weight: 500; font-size: 12px; }
-.agm-defaults { display: flex; flex-direction: column; gap: 6px; }
-.agm-defaults-toggle { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px; border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md, 10px); background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-1)); color: var(--dsw-alias-label-primary); font: inherit; font-weight: 600; cursor: pointer; text-align: left; transition: background-color 150ms ease, border-color 150ms ease; }
-.agm-defaults-toggle:hover { background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-3)); border-color: var(--dsw-alias-border-l3, var(--dsw-alias-border-l2)); }
-.agm-defaults-toggle[aria-expanded='true'] { border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 45%, var(--dsw-alias-border-l2)); background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-1)); }
-.agm-defaults-toggle:focus-visible { outline: 2px solid var(--dsw-alias-state-focus-ring, var(--dsw-alias-brand-primary)); outline-offset: 2px; }
-.agm-defaults-toggle-title { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.agm-defaults { display: flex; flex-direction: column; gap: 0; border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--agm-radius-md); background: var(--dsw-alias-bg-layer-1); overflow: hidden; }
+.agm-defaults-toggle { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 8px 10px; border: 0; background: transparent; color: var(--dsw-alias-label-primary); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; text-align: left; transition: background-color 140ms ease; }
+.agm-defaults-toggle:hover { background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2)); }
+.agm-defaults-toggle[aria-expanded='true'] { background: var(--dsw-alias-bg-layer-2, transparent); border-bottom: 1px solid var(--dsw-alias-border-l1); }
+.agm-defaults-toggle:focus-visible { outline: 2px solid var(--agm-focus); outline-offset: -2px; }
+.agm-defaults-toggle-title { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
 .agm-defaults-toggle-icon { color: var(--dsw-alias-label-secondary); flex-shrink: 0; }
-.agm-defaults-toggle-caret { display: inline-flex; align-items: center; justify-content: center; color: var(--dsw-alias-label-tertiary); transition: transform 160ms ease; flex-shrink: 0; }
+.agm-defaults-toggle-caret { display: inline-flex; align-items: center; justify-content: center; color: var(--dsw-alias-label-tertiary); transition: transform 150ms ease; flex-shrink: 0; }
 .agm-defaults-toggle[aria-expanded='true'] .agm-defaults-toggle-caret { transform: rotate(180deg); }
-.agm-defaults-form { display: flex; flex-direction: column; gap: 10px; padding: 10px 11px; border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md, 10px); background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-1)); }
-.agm-defaults-row { display: flex; flex-direction: column; gap: 7px; min-width: 0; padding: 9px 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-sm, 8px); background: var(--dsw-alias-bg-layer-1); }
-.agm-defaults-harness { display: inline-flex; align-items: center; gap: 6px; color: var(--dsw-alias-label-primary); font-size: 12px; font-weight: 600; letter-spacing: 0.01em; }
+.agm-defaults-form { display: flex; flex-direction: column; gap: 12px; padding: 11px 11px 12px; background: var(--dsw-alias-bg-layer-1); }
+.agm-defaults-loading { display: flex; flex-direction: column; gap: 10px; min-height: 156px; padding: 4px 0; }
+.agm-skeleton-group { display: flex; flex-direction: column; gap: 7px; }
+.agm-skeleton-bar { height: 10px; width: 42%; border-radius: 4px; background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-3)); animation: agm-shimmer 1.4s ease-in-out infinite; }
+.agm-skeleton-input { height: 30px; width: 100%; border-radius: var(--agm-radius-sm); background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-3)); animation: agm-shimmer 1.4s ease-in-out infinite; }
+.agm-defaults-threshold { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding-top: 10px; border-top: 1px solid var(--dsw-alias-border-l1); }
+.agm-defaults-row { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding-top: 12px; border-top: 1px solid var(--dsw-alias-border-l1); }
+.agm-defaults-harness { display: inline-flex; align-items: center; gap: 7px; color: var(--dsw-alias-label-primary); font-size: 12px; font-weight: 600; letter-spacing: 0.01em; }
 .agm-defaults-harness::before { content: ''; width: 7px; height: 7px; border-radius: 999px; background: var(--dsw-alias-label-tertiary); flex-shrink: 0; }
-.agm-defaults-row[data-harness='antigravity'] .agm-defaults-harness::before { background: var(--dsw-alias-brand-primary); }
-.agm-defaults-row[data-harness='codex'] .agm-defaults-harness::before { background: var(--dsw-alias-state-success-primary); }
-.agm-defaults-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: 7px; }
-.agm-defaults-grid[data-layout='harness'] > .agm-field:first-child { grid-column: 1 / -1; }
-.agm-defaults-threshold { display: flex; flex-direction: column; gap: 5px; min-width: 0; padding: 9px 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-sm, 8px); background: var(--dsw-alias-bg-layer-1); }
-.agm-subagent { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding-top: 8px; border-top: 1px solid var(--dsw-alias-border-l1); }
-.agm-subagent .agm-field-label { font-size: 10.5px; line-height: 1.3; }
+.agm-defaults-row[data-harness='antigravity'] .agm-defaults-harness::before { background: var(--agm-ag); }
+.agm-defaults-row[data-harness='codex'] .agm-defaults-harness::before { background: var(--agm-codex); }
+.agm-defaults-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: 8px; }
+.agm-defaults-grid[data-layout='harness'] { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.agm-field-inline { display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
+.agm-field-inline .agm-select-wrap { width: 112px; flex-shrink: 0; }
+.agm-subagent { display: flex; flex-direction: column; gap: 7px; min-width: 0; padding-top: 8px; border-top: 1px dashed var(--dsw-alias-border-l1); }
+.agm-subagent .agm-field-label { font-size: 11px; line-height: 1.35; }
 .agm-checkbox { display: inline-flex; align-items: center; gap: 7px; color: var(--dsw-alias-label-primary); font-size: 11.5px; font-weight: 500; cursor: pointer; user-select: none; }
-.agm-checkbox input { width: 14px; height: 14px; margin: 0; accent-color: var(--dsw-alias-brand-primary); cursor: pointer; }
-.agm-defaults-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding-top: 2px; }
-.agm-defaults-actions .agm-note { color: var(--dsw-alias-state-success-primary); font-weight: 500; }
-.agm-defaults-save { padding: 5px 14px; border: 1px solid var(--dsw-alias-button-primary-fill, var(--dsw-alias-brand-primary)); border-radius: 7px; background: var(--dsw-alias-button-primary-fill, var(--dsw-alias-brand-primary)); color: var(--dsw-alias-label-primary-foreground, #ffffff); font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer; transition: background-color 150ms ease, border-color 150ms ease, opacity 150ms ease; }
+.agm-checkbox input { width: 14px; height: 14px; margin: 0; accent-color: var(--dsw-alias-state-business-primary); cursor: pointer; }
+.agm-defaults-actions { display: flex; flex-direction: column; align-items: stretch; gap: 6px; padding-top: 10px; border-top: 1px solid var(--dsw-alias-border-l1); }
+.agm-defaults-save { display: inline-flex; align-items: center; justify-content: center; width: 100%; height: 32px; padding: 0 14px; border: 1px solid var(--dsw-alias-button-primary-fill, var(--dsw-alias-brand-primary)); border-radius: var(--agm-radius-sm); background: var(--dsw-alias-button-primary-fill, var(--dsw-alias-brand-primary)); color: var(--dsw-alias-button-primary-label, var(--dsw-alias-label-primary-foreground, var(--dsw-alias-bg-layer-1))); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; transition: background-color 140ms ease, border-color 140ms ease, opacity 140ms ease; }
 .agm-defaults-save:hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover, var(--dsw-alias-brand-primary)); border-color: var(--dsw-alias-button-primary-hover, var(--dsw-alias-brand-primary)); }
 .agm-defaults-save:disabled { opacity: 0.5; cursor: default; }
-.agm-defaults-save:focus-visible { outline: 2px solid var(--dsw-alias-state-focus-ring, var(--dsw-alias-brand-primary)); outline-offset: 2px; }
-.agm-field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.agm-field-label { color: var(--dsw-alias-label-secondary); font-size: 11px; font-weight: 500; }
-.agm-select, .agm-number { width: 100%; height: 29px; padding: 4px 8px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 7px; background-color: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-1)); color: var(--dsw-alias-label-primary); font: inherit; font-size: 11.5px; transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease; }
-.agm-select { appearance: none; -webkit-appearance: none; padding-right: 24px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%238c939d' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 7px center; cursor: pointer; text-overflow: ellipsis; }
+.agm-defaults-save:focus-visible { outline: 2px solid var(--agm-focus); outline-offset: 2px; }
+.agm-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.agm-field-label { color: var(--dsw-alias-label-secondary); font-size: 11.5px; font-weight: 500; }
+.agm-select-wrap { position: relative; display: flex; align-items: center; width: 100%; min-width: 0; }
+.agm-select-chevron { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); display: inline-flex; color: var(--dsw-alias-label-tertiary); pointer-events: none; transition: color 140ms ease; }
+.agm-select-wrap:hover .agm-select-chevron { color: var(--dsw-alias-label-secondary); }
+.agm-select:disabled + .agm-select-chevron { opacity: 0.45; }
+.agm-select, .agm-number { width: 100%; height: 30px; padding: 4px 9px; border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--agm-radius-sm); background-color: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-1)); color: var(--dsw-alias-label-primary); font: inherit; font-size: 11.5px; transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease; }
+.agm-select { appearance: none; -webkit-appearance: none; padding-right: 26px; cursor: pointer; text-overflow: ellipsis; }
 .agm-number { font-variant-numeric: tabular-nums; }
 .agm-select:hover:not(:disabled), .agm-number:hover:not(:disabled) { border-color: var(--dsw-alias-border-l3, var(--dsw-alias-border-l2)); }
 .agm-select:disabled, .agm-number:disabled { opacity: 0.48; cursor: default; }
-.agm-select:focus-visible, .agm-number:focus-visible { outline: none; border-color: var(--dsw-alias-brand-primary); box-shadow: 0 0 0 2px var(--dsw-alias-state-focus-ring, color-mix(in srgb, var(--dsw-alias-brand-primary) 28%, transparent)); }
-.agm-link-button { padding: 0; border: 0; background: transparent; color: var(--dsw-alias-link, var(--dsw-alias-brand-primary)); font: inherit; font-weight: 600; cursor: pointer; text-decoration: underline; }
-.agm-section-actions { display: flex; justify-content: flex-end; margin-left: auto; flex-shrink: 0; }
-.agm-sidebar-open { display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 7px; background: var(--dsw-alias-button-floating-fill, var(--dsw-alias-bg-layer-2, transparent)); color: var(--dsw-alias-label-secondary); font: inherit; font-size: 11px; font-weight: 500; cursor: pointer; transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease; }
-.agm-sidebar-open:hover { background: var(--dsw-alias-button-floating-hover, var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-3))); color: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-border-l3, var(--dsw-alias-border-l2)); }
-.agm-sidebar-open:focus-visible { outline: 2px solid var(--dsw-alias-state-focus-ring, var(--dsw-alias-brand-primary)); outline-offset: 2px; }
-.agm-section[data-agm-surface='sidebar'] { height: 100%; min-height: 0; box-sizing: border-box; overflow-y: auto; overflow-x: hidden; padding: 12px 14px 20px; gap: 10px; scrollbar-width: thin; }
+.agm-select:focus-visible, .agm-number:focus-visible { outline: none; border-color: var(--dsw-alias-state-business-primary); box-shadow: 0 0 0 2px color-mix(in srgb, var(--agm-focus) 28%, transparent); }
+.agm-link-button { padding: 0; border: 0; background: transparent; color: var(--dsw-alias-link, var(--dsw-alias-state-business-primary)); font: inherit; font-weight: 600; cursor: pointer; text-decoration: underline; }
+.agm-section[data-agm-surface='sidebar'] { height: 100%; min-height: 0; box-sizing: border-box; overflow-y: auto; overflow-x: hidden; padding: 10px 12px 24px; gap: 10px; scrollbar-width: thin; }
 .agm-section[data-agm-surface='sidebar']::-webkit-scrollbar, .agm-steps::-webkit-scrollbar, .agm-summary-text::-webkit-scrollbar { width: 6px; height: 6px; }
 .agm-section[data-agm-surface='sidebar']::-webkit-scrollbar-thumb, .agm-steps::-webkit-scrollbar-thumb, .agm-summary-text::-webkit-scrollbar-thumb { border-radius: 999px; background: var(--dsw-alias-border-l2); }
 .agm-section[data-agm-surface='sidebar']::-webkit-scrollbar-thumb:hover, .agm-steps::-webkit-scrollbar-thumb:hover, .agm-summary-text::-webkit-scrollbar-thumb:hover { background: var(--dsw-alias-border-l3, var(--dsw-alias-label-tertiary)); }
-@media (prefers-reduced-motion: reduce) { .agm-status[data-status='running']::before { animation: none; } .agm-card, .agm-caret, .agm-context-fill, .agm-defaults-toggle, .agm-defaults-toggle-caret, .agm-defaults-save, .agm-select, .agm-number, .agm-sidebar-open, .agm-stop { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .agm-status[data-status='running']::before, .agm-spinner, .agm-skeleton-bar, .agm-skeleton-input { animation: none; } .agm-card, .agm-caret, .agm-context-fill, .agm-defaults-toggle, .agm-defaults-toggle-caret, .agm-defaults-save, .agm-select, .agm-number, .agm-sidebar-open, .agm-stop, .agm-expand-btn, .agm-select-chevron { transition: none; } }
 `
     const DEFAULTS_ERROR_CODES = [
       'invalidBody', 'invalidDefaults', 'invalidHarness', 'invalidModel', 'invalidEffort', 'invalidPermission',
@@ -451,6 +506,93 @@ window.__ModuleLoader__.load({
       if (effort) return t('run.effort', { effort })
       return ''
     }
+    function formatEffortLabel(item) {
+      const id = item && typeof item.id === 'string' ? item.id.trim() : ''
+      const name = item && typeof item.name === 'string' ? item.name.trim() : ''
+      if (!name) return id
+      if (!id) return name
+      const lowerName = name.toLowerCase()
+      const lowerId = id.toLowerCase()
+      if (lowerName === lowerId || lowerName.startsWith(lowerId + ' ') || lowerName.includes('(' + lowerId + ')')) return name
+      return name + ' (' + id + ')'
+    }
+    const INLINE_CODE_RE = /(agents\.max_depth|max_concurrent_threads_per_session|agy acp [0-9.]+|run_external_agent|subagent_antigravity|subagent_codex)/g
+    function renderNoteContent(text) {
+      if (typeof text !== 'string' || !text) return text
+      INLINE_CODE_RE.lastIndex = 0
+      if (!INLINE_CODE_RE.test(text)) return text
+      INLINE_CODE_RE.lastIndex = 0
+      const parts = []
+      let lastIndex = 0
+      let match
+      while ((match = INLINE_CODE_RE.exec(text)) !== null) {
+        if (match.index > lastIndex) parts.push(text.slice(lastIndex, match.index))
+        parts.push(h('code', { className: 'agm-inline-code', key: 'c-' + match.index }, match[0]))
+        lastIndex = match.index + match[0].length
+      }
+      if (lastIndex < text.length) parts.push(text.slice(lastIndex))
+      return parts
+    }
+    function hasWarningTone(text) {
+      if (typeof text !== 'string' || !text) return false
+      return text.includes('\u26A0') || /^\s*(?:Warning:|FAILED_PRECONDITION\b|ERROR:)/i.test(text)
+    }
+    function pathTail(rawPath) {
+      const cleaned = String(rawPath || '').replace(/[<>'"`,;:]+$/g, '').replace(/[\\/]+$/, '')
+      const parts = cleaned.split(/[\\/]/).filter(Boolean)
+      return parts.length ? parts[parts.length - 1] : cleaned
+    }
+    function cleanPromptText(raw) {
+      const source = typeof raw === 'string' ? raw.trim() : ''
+      if (!source) return { display: '', raw: '', tag: '', hadBoilerplate: false, boilerplateOnly: false }
+      let text = source
+      let tag = ''
+      let fallbackLabel = ''
+      let hadBoilerplate = false
+      const agentsMatch = text.match(/^#\s*AGENTS\.md instructions for\s+([^\s<]+)/i)
+      if (agentsMatch) {
+        hadBoilerplate = true
+        tag = 'AGENTS.md'
+        fallbackLabel = pathTail(agentsMatch[1])
+      }
+      const next = text
+        .replace(/<!--\s*antigravity-monitor:subagent-policy:start\s*-->[\s\S]*?<!--\s*antigravity-monitor:subagent-policy:end\s*-->/gi, ' ')
+        .replace(/\[Subagent policy[^\]]*\][\s\S]*?\[End of subagent policy\]/gi, ' ')
+        .replace(/^#\s*AGENTS\.md instructions for\s+[^\s<]+\s*<INSTRUCTIONS\b[^>]*>[\s\S]*?<\/INSTRUCTIONS>/i, ' ')
+        .replace(/<(INSTRUCTIONS|environment_context|user_instructions|permissions instructions|collaboration_mode|skills_instructions)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+        .replace(/^#\s*AGENTS\.md instructions for\s+[^\s<]+\s*<INSTRUCTIONS\b[\s\S]*$/i, ' ')
+        .replace(/^#\s*AGENTS\.md instructions for\s+[^\s<]+(?:\s+|$)/i, ' ')
+        .trim()
+      if (next !== text) {
+        hadBoilerplate = true
+        text = next
+      }
+      if (/^<(INSTRUCTIONS|environment_context|user_instructions|permissions instructions|collaboration_mode|skills_instructions)\b/i.test(text)) {
+        hadBoilerplate = true
+        if (!tag) tag = /^<environment_context\b/i.test(text) ? 'env' : 'system'
+        const cwdMatch = text.match(/<cwd>([^<]+)<\/cwd>/i)
+        if (!fallbackLabel && cwdMatch) fallbackLabel = pathTail(cwdMatch[1])
+        text = ''
+      } else if (/^\[Subagent policy\b/i.test(text) || /^<!--\s*antigravity-monitor:subagent-policy:start\s*-->/i.test(text)) {
+        hadBoilerplate = true
+        if (!tag) tag = 'policy'
+        text = ''
+      }
+      text = text.replace(/\s+/g, ' ').trim()
+      if (text) return { display: text, raw: source, tag: '', hadBoilerplate, boilerplateOnly: false }
+      return {
+        display: fallbackLabel || source.replace(/\s+/g, ' ').slice(0, 72),
+        raw: source,
+        tag: tag || 'system',
+        hadBoilerplate: true,
+        boilerplateOnly: true,
+      }
+    }
+    function ChevronIcon({ size = 12 }) {
+      return h('svg', { width: size, height: size, viewBox: '0 0 12 12', fill: 'none', 'aria-hidden': 'true' }, [
+        h('path', { d: 'M3 4.5L6 7.5L9 4.5', stroke: 'currentColor', strokeWidth: '1.4', strokeLinecap: 'round', strokeLinejoin: 'round' }),
+      ])
+    }
     function runErrorText(t, run) {
       if (run.errorCode && RUN_ERROR_CODES.includes(run.errorCode)) return t('run.error.' + run.errorCode)
       return run.error || ''
@@ -480,21 +622,51 @@ window.__ModuleLoader__.load({
         h('span', { className: 'agm-tool-status', 'data-status': tool.status }, toolStatusLabel(t, tool.status)),
       ])
     }
-    function StepItem({ step, t }) {
+    function StepItem({ step, t, isLatest }) {
+      const [expanded, setExpanded] = React.useState(false)
       const meta = [clock(step.at), duration(step.durationMs)].filter(Boolean).join(' · ')
       const tokens = step.tokens && step.tokens.input + step.tokens.cacheRead + step.tokens.output > 0
         ? t('step.tokenLine', {
           input: number(step.tokens.input), cache: number(step.tokens.cacheRead), output: number(step.tokens.output),
         })
         : ''
-      return h('li', { className: 'agm-step', 'data-status': step.status }, [
+      const isUserOrSystem = step.kind === 'user' || step.kind === 'system'
+      const cleaned = step.text && isUserOrSystem ? cleanPromptText(step.text) : null
+      const displayText = cleaned && !expanded ? cleaned.display : (step.text || '')
+      const textBoilerplate = Boolean(cleaned && cleaned.boilerplateOnly && !expanded)
+      const textExpandable = Boolean(step.text && (step.text.length > 130 || (cleaned && cleaned.hadBoilerplate)))
+      const thinkExpandable = Boolean(step.think && step.think.length > 110)
+      const toggleExpand = () => setExpanded(prev => !prev)
+      return h('li', { className: 'agm-step', 'data-status': step.status, 'data-latest': isLatest ? 'true' : undefined }, [
         h('div', { className: 'agm-step-head' }, [
           h('span', { className: 'agm-step-kind' }, stepKindLabel(t, step)),
+          cleaned && cleaned.tag && !expanded ? h('span', { className: 'agm-prompt-tag' }, cleaned.tag) : null,
           h('span', { className: 'agm-step-meta' }, meta),
         ]),
-        step.think ? h('div', { className: 'agm-think' }, step.think) : null,
+        step.think ? h('div', { className: 'agm-step-text-wrap' }, [
+          h('div', { className: 'agm-think', 'data-clamped': thinkExpandable && !expanded ? 'true' : undefined }, step.think),
+          thinkExpandable && !textExpandable ? h('button', {
+            type: 'button',
+            className: 'agm-expand-btn',
+            'aria-expanded': expanded,
+            onClick: toggleExpand,
+          }, h(ChevronIcon, { size: 11 })) : null,
+        ]) : null,
         (step.tools || []).map((tool, index) => h(ToolLine, { key: index, tool, t })),
-        step.text ? h('div', { className: 'agm-text' }, step.text) : null,
+        step.text ? h('div', { className: 'agm-step-text-wrap' }, [
+          h('div', {
+            className: 'agm-text',
+            'data-clamped': textExpandable && !expanded ? 'true' : undefined,
+            'data-boilerplate': textBoilerplate ? 'true' : undefined,
+            title: textExpandable && !expanded ? step.text : undefined,
+          }, displayText),
+          textExpandable ? h('button', {
+            type: 'button',
+            className: 'agm-expand-btn',
+            'aria-expanded': expanded,
+            onClick: toggleExpand,
+          }, h(ChevronIcon, { size: 11 })) : null,
+        ]) : null,
         step.error ? h('div', { className: 'agm-step-error' }, step.error) : null,
         tokens ? h('div', { className: 'agm-usage' }, tokens) : null,
       ])
@@ -504,7 +676,10 @@ window.__ModuleLoader__.load({
       if (!last) return ''
       const parts = [stepKindLabel(t, last)]
       if (last.tools && last.tools.length) parts.push(last.tools.join(', '))
-      if (last.text) parts.push(last.text)
+      if (last.text) {
+        const cleaned = last.kind === 'user' || last.kind === 'system' ? cleanPromptText(last.text) : null
+        parts.push(cleaned ? (cleaned.tag ? '[' + cleaned.tag + '] ' + cleaned.display : cleaned.display) : last.text)
+      }
       return parts.join(' · ')
     }
     function RunCard({ run, t, monitorSessionId }) {
@@ -517,6 +692,7 @@ window.__ModuleLoader__.load({
       const [stopping, setStopping] = React.useState(false)
       const [stopRequested, setStopRequested] = React.useState(false)
       const [stopFailure, setStopFailure] = React.useState(null)
+      const [titleExpanded, setTitleExpanded] = React.useState(false)
       const bodyId = 'agm-run-' + String(run.key || '').replace(/[^A-Za-z0-9_-]/g, '-')
       React.useEffect(() => {
         if (previousStatus.current === 'running' && status !== 'running' && !touched.current) setOpen(false)
@@ -573,11 +749,28 @@ window.__ModuleLoader__.load({
           })
           : t('context.noWindow', { used: number(context.used) }))
         : ''
+      const modelName = run.modelFamily || run.model || ''
+      const effortName = run.effort || ''
       const modelText = runModelText(t, run)
       const summary = lastStepText(t, run)
       const runSummary = typeof run.summary === 'string' ? run.summary.trim() : ''
+      const summaryWarn = hasWarningTone(runSummary)
       const errorText = runErrorText(t, run)
       const last = run.lastStep
+      const rawTitle = typeof run.title === 'string' ? run.title.trim() : ''
+      let titleInfo = cleanPromptText(rawTitle)
+      if (titleInfo.boilerplateOnly && steps.length) {
+        const realUserStep = steps.find(step => step && step.kind === 'user' && step.text && !cleanPromptText(step.text).boilerplateOnly)
+        if (realUserStep) {
+          const recovered = cleanPromptText(realUserStep.text)
+          titleInfo = { display: recovered.display, raw: rawTitle, tag: '', hadBoilerplate: true, boilerplateOnly: false }
+        }
+      }
+      const titleDisplay = titleExpanded && rawTitle ? rawTitle : (titleInfo.display || t('untitled'))
+      const titleExpandable = Boolean(rawTitle && (rawTitle.length > 96 || titleInfo.hadBoilerplate))
+      const hasTokens = (tokens.input || 0) + (tokens.cacheRead || 0) + (tokens.output || 0) + (tokens.total || 0) > 0
+      const updatedTime = clock(run.updatedAt, true)
+      const shortTime = clock(run.updatedAt, false)
       const warnings = Array.isArray(run.warnings) ? run.warnings : []
       const warningItems = warnings.map((warning, index) => {
         const text = warningText(t, warning)
@@ -592,73 +785,122 @@ window.__ModuleLoader__.load({
       const warningList = warningItems.some(Boolean)
         ? h('div', { className: 'agm-warnings', key: 'warnings', role: 'status' }, warningItems)
         : null
+      const actionsWide = Boolean(stopRequested || stopFailure)
+      const orderedSteps = steps.length > 1 ? [...steps].reverse() : steps
+      const showSubRow = Boolean(run.shortId || modelName || effortName || shortTime || (!open && (runSummary || summary)))
       return h('li', { className: 'agm-card', 'data-status': status, 'data-harness': run.harness }, [
-        h('button', {
-          key: 'head',
-          type: 'button',
-          className: 'agm-card-head',
-          'aria-expanded': open,
-          'aria-controls': bodyId,
-          onClick: toggle,
-        }, [
-          h('span', { className: 'agm-head-top', key: 'top' }, [
-            h('span', { className: 'agm-harness' }, harnessName(run.harness)),
-            h('span', { className: 'agm-id' }, run.shortId),
-            h('span', { className: 'agm-status', 'data-status': status }, t('status.' + status)),
-            h('span', { className: 'agm-caret', 'aria-hidden': 'true' }, [
-              h('svg', { width: 12, height: 12, viewBox: '0 0 12 12', fill: 'none' }, [
-                h('path', { d: 'M4.5 3L7.5 6L4.5 9', stroke: 'currentColor', strokeWidth: '1.4', strokeLinecap: 'round', strokeLinejoin: 'round' }),
+        h('div', { className: 'agm-card-bar', key: 'bar' }, [
+          h('button', {
+            key: 'head',
+            type: 'button',
+            className: 'agm-card-head',
+            'aria-expanded': open,
+            'aria-controls': bodyId,
+            onClick: toggle,
+          }, [
+            h('span', { className: 'agm-head-top', key: 'top' }, [
+              h('span', { className: 'agm-caret', 'aria-hidden': 'true' }, [
+                h('svg', { width: 12, height: 12, viewBox: '0 0 12 12', fill: 'none' }, [
+                  h('path', { d: 'M4.5 3L7.5 6L4.5 9', stroke: 'currentColor', strokeWidth: '1.4', strokeLinecap: 'round', strokeLinejoin: 'round' }),
+                ]),
               ]),
+              h('span', { className: 'agm-harness' }, harnessName(run.harness)),
+              h('span', { className: 'agm-status', 'data-status': status }, t('status.' + status)),
             ]),
           ]),
-          modelText ? h('span', { className: 'agm-model', key: 'model', title: run.model || '' }, modelText) : null,
-          !open && (runSummary || summary)
-            ? h('span', { className: 'agm-head-summary', 'data-kind': runSummary ? 'summary' : 'last', key: 'summary' }, runSummary || summary)
-            : null,
+          canCancel ? h('div', { className: 'agm-run-actions', 'data-wide': actionsWide ? 'true' : undefined, key: 'actions' }, [
+            stopRequested
+              ? h('span', { className: 'agm-note', key: 'requested' }, t('run.stopRequested'))
+              : h('button', {
+                type: 'button',
+                className: 'agm-stop',
+                onClick: stop,
+                disabled: stopping,
+              }, [
+                !stopping ? h('svg', { key: 'icon', width: 8, height: 8, viewBox: '0 0 8 8', fill: 'none', 'aria-hidden': 'true' }, [
+                  h('rect', { x: '1', y: '1', width: '6', height: '6', rx: '1.2', fill: 'currentColor' }),
+                ]) : null,
+                stopping ? t('run.stopping') : t('run.stop'),
+              ]),
+            stopFailure ? h('span', { className: 'agm-error', key: 'failure' }, cancelErrorText(t, stopFailure)) : null,
+          ]) : null,
         ]),
-        warningList,
-        canCancel ? h('div', { className: 'agm-run-actions', key: 'actions' }, [
-          stopRequested
-            ? h('span', { className: 'agm-note', key: 'requested' }, t('run.stopRequested'))
-            : h('button', {
-              type: 'button',
-              className: 'agm-stop',
-              onClick: stop,
-              disabled: stopping,
-            }, stopping ? t('run.stopping') : t('run.stop')),
-          stopFailure ? h('span', { className: 'agm-error', key: 'failure' }, cancelErrorText(t, stopFailure)) : null,
+        showSubRow ? h('div', { className: 'agm-card-sub', key: 'sub', onClick: toggle }, [
+          (run.shortId || modelName || effortName || shortTime) ? h('div', { className: 'agm-sub-meta', key: 'meta' }, [
+            run.shortId ? h('span', { className: 'agm-id', key: 'id' }, run.shortId) : null,
+            (modelName || effortName) ? h('span', { className: 'agm-model', key: 'model', title: modelText || run.model || '' }, [
+              modelName ? h('span', { className: 'agm-chip', 'data-kind': 'model', key: 'm' }, modelName) : null,
+              effortName ? h('span', { className: 'agm-chip', 'data-kind': 'effort', key: 'e' }, effortName) : null,
+            ]) : null,
+            !open && shortTime ? h('span', { className: 'agm-sub-time', key: 'time', title: updatedTime || undefined }, shortTime) : null,
+          ]) : null,
+          !open && (runSummary || summary)
+            ? h('span', {
+              className: 'agm-head-summary',
+              'data-kind': runSummary ? 'summary' : 'last',
+              'data-tone': runSummary && summaryWarn ? 'warn' : undefined,
+              key: 'summary',
+            }, runSummary || summary)
+            : null,
         ]) : null,
+        warningList,
         h('div', { className: 'agm-body', key: 'body', id: bodyId, hidden: !open }, [
-          runSummary ? h('div', { className: 'agm-summary', key: 'summary' }, [
+          runSummary ? h('div', { className: 'agm-summary', 'data-tone': summaryWarn ? 'warn' : undefined, key: 'summary' }, [
             h('div', { className: 'agm-label', key: 'label' }, t('summary')),
             h('div', { className: 'agm-summary-text', key: 'text' }, runSummary),
           ]) : null,
-          h('div', { className: 'agm-title', key: 'title' }, run.title || t('untitled')),
+          h('div', {
+            className: 'agm-title',
+            'data-clamped': titleExpandable && !titleExpanded ? 'true' : undefined,
+            'data-boilerplate': titleInfo.boilerplateOnly && !titleExpanded ? 'true' : undefined,
+            title: titleExpandable && !titleExpanded ? rawTitle : undefined,
+            key: 'title',
+          }, [
+            h('span', { className: 'agm-title-main', key: 'main' }, [
+              titleInfo.tag && !titleExpanded ? h('span', { className: 'agm-prompt-tag', key: 'tag' }, titleInfo.tag) : null,
+              h('span', { className: 'agm-title-text', key: 'text' }, titleDisplay),
+            ]),
+            titleExpandable ? h('button', {
+              type: 'button',
+              className: 'agm-expand-btn',
+              'aria-expanded': titleExpanded,
+              onClick: () => setTitleExpanded(prev => !prev),
+              key: 'expand',
+            }, h(ChevronIcon, { size: 11 })) : null,
+          ]),
           last ? h('div', { className: 'agm-line', key: 'last' }, [
             h('span', { className: 'agm-label' }, t('lastStep') + ': '),
             summary,
           ]) : null,
-          h('div', { className: 'agm-metrics', key: 'metrics' }, [
-            h('div', { className: 'agm-usage', key: 'usage' }, [
-              t('tokens.input', { n: number(tokens.input) }), ' · ',
-              t('tokens.cache', { n: number(tokens.cacheRead) }), ' · ',
-              t('tokens.output', { n: number(tokens.output) }), ' · ',
-              t('tokens.total', { n: number(tokens.total) }),
-              ' · ', clock(run.updatedAt, true),
-            ].join('')),
-            contextText ? h('div', { className: 'agm-context', key: 'context-wrap' }, [
-              h('div', { className: 'agm-usage', 'data-field': 'context', key: 'context' }, contextText),
+          (hasTokens || contextText || status === 'running' || updatedTime) ? h('div', { className: 'agm-metrics', key: 'metrics' }, [
+            hasTokens ? h('div', { className: 'agm-stats-grid', key: 'usage' }, [
+              h('span', { className: 'agm-stat', key: 'in' }, t('tokens.input', { n: number(tokens.input) })),
+              h('span', { className: 'agm-stat', key: 'cache' }, t('tokens.cache', { n: number(tokens.cacheRead) })),
+              h('span', { className: 'agm-stat', key: 'out' }, t('tokens.output', { n: number(tokens.output) })),
+              h('span', { className: 'agm-stat', 'data-kind': 'total', key: 'total' }, t('tokens.total', { n: number(tokens.total) })),
+            ]) : (status === 'running' ? h('div', { className: 'agm-metrics-waiting', 'data-state': 'waiting', key: 'waiting' }, [
+              h('span', { className: 'agm-spinner', 'aria-hidden': 'true', key: 'spin' }),
+              h('span', { key: 'label' }, t('refresh.loading')),
+            ]) : null),
+            contextText ? h('div', { className: 'agm-context', 'data-alone': !hasTokens && status !== 'running' ? 'true' : undefined, key: 'context-wrap' }, [
+              h('div', { className: 'agm-context-label', 'data-field': 'context', 'data-level': contextLevel || undefined, key: 'context' }, contextText),
               contextPercentClamped !== null ? h('div', { className: 'agm-context-bar', key: 'bar', 'aria-hidden': 'true' }, [
-                h('div', { className: 'agm-context-fill', 'data-level': contextLevel, style: { width: contextPercentClamped + '%' } }),
+                h('div', {
+                  className: 'agm-context-fill',
+                  'data-level': contextLevel,
+                  'data-nonzero': contextPercentClamped > 0 ? 'true' : 'false',
+                  style: { width: contextPercentClamped + '%' },
+                }),
               ]) : null,
             ]) : null,
-          ]),
+            updatedTime ? h('div', { className: 'agm-metrics-footer', key: 'time' }, updatedTime) : null,
+          ]) : null,
           errorText ? h('div', { className: 'agm-error', key: 'error' }, errorText) : null,
-          steps.length > 0 ? h('ol', { className: 'agm-steps', key: 'steps' }, [
+          orderedSteps.length > 0 ? h('ol', { className: 'agm-steps', key: 'steps' }, [
             run.stepCount > steps.length
               ? h('li', { className: 'agm-steps-hint', key: 'hint' }, t('step.showing', { shown: steps.length, total: run.stepCount }))
               : null,
-            ...steps.map((step, index) => h(StepItem, { key: step.index + '-' + index, step, t })),
+            ...orderedSteps.map((step, index) => h(StepItem, { key: step.index + '-' + index, step, t, isLatest: index === 0 })),
           ]) : null,
         ]),
       ])
@@ -846,14 +1088,35 @@ window.__ModuleLoader__.load({
         return harnessOptions && harnessOptions.source === 'fallback'
       }))
       const body = []
-      if (loading) body.push(h('div', { className: 'agm-note', key: 'loading' }, t('defaults.loading')))
+      if (loading && !options) {
+        body.push(h('div', { className: 'agm-defaults-loading', key: 'loading', role: 'status' }, [
+          h('div', { className: 'agm-loading-row', key: 'label' }, [
+            h('span', { className: 'agm-spinner', 'aria-hidden': 'true', key: 'spin' }),
+            h('span', { className: 'agm-note', key: 'text' }, t('defaults.loading')),
+          ]),
+          h('div', { className: 'agm-skeleton-group', 'aria-hidden': 'true', key: 'sk1' }, [
+            h('div', { className: 'agm-skeleton-bar', key: 'b' }),
+            h('div', { className: 'agm-skeleton-input', key: 'i' }),
+          ]),
+          h('div', { className: 'agm-skeleton-group', 'aria-hidden': 'true', key: 'sk2' }, [
+            h('div', { className: 'agm-skeleton-bar', key: 'b' }),
+            h('div', { className: 'agm-skeleton-input', key: 'i' }),
+          ]),
+        ]))
+      } else if (loading) {
+        body.push(h('div', { className: 'agm-loading-row', key: 'loading', role: 'status' }, [
+          h('span', { className: 'agm-spinner', 'aria-hidden': 'true', key: 'spin' }),
+          h('span', { className: 'agm-note', key: 'text' }, t('defaults.loading')),
+        ]))
+      }
       if (loadFailed) body.push(h('div', { className: 'agm-error', key: 'load-failed' }, [
         t('defaults.loadFailed'), ' ',
         h('button', { type: 'button', className: 'agm-link-button', onClick: loadOptions, disabled: loading }, t('defaults.retry')),
       ]))
+      const selectChevron = () => h('span', { className: 'agm-select-chevron', 'aria-hidden': 'true' }, h(ChevronIcon, { size: 12 }))
       if (options) {
-        body.push(h('div', { className: 'agm-note', key: 'hint' }, t('defaults.hint')))
-        if (anyFallback) body.push(h('div', { className: 'agm-note', key: 'fallback' }, t('defaults.fallbackNote')))
+        body.push(h('div', { className: 'agm-note', 'data-kind': 'muted', key: 'hint' }, renderNoteContent(t('defaults.hint'))))
+        if (anyFallback) body.push(h('div', { className: 'agm-note', 'data-kind': 'warn', key: 'fallback' }, renderNoteContent(t('defaults.fallbackNote'))))
         body.push(h('div', { className: 'agm-defaults-threshold', key: 'threshold' }, [
           h('label', { className: 'agm-field', key: 'field' }, [
             h('span', { className: 'agm-field-label' }, t('defaults.autoCompactThreshold')),
@@ -866,7 +1129,7 @@ window.__ModuleLoader__.load({
               disabled: busy,
             }),
           ]),
-          h('div', { className: 'agm-note', key: 'auto-compact-note' }, t('defaults.autoCompactNote')),
+          h('div', { className: 'agm-note', 'data-kind': 'callout', key: 'auto-compact-note' }, renderNoteContent(t('defaults.autoCompactNote'))),
         ]))
         for (const name of harnesses) {
           const harnessOptions = harnessOf(options, name)
@@ -878,45 +1141,58 @@ window.__ModuleLoader__.load({
           if (selection.model && !models.some(item => item.id === selection.model)) {
             modelItems.unshift(h('option', { key: selection.model, value: selection.model }, selection.model))
           }
-          const effortItems = efforts.map(item => h('option', { key: item.id, value: item.id }, item.name && item.name !== item.id ? item.name + ' (' + item.id + ')' : item.id))
+          const effortItems = efforts.map(item => h('option', { key: item.id, value: item.id }, formatEffortLabel(item)))
           if (selection.effort && !efforts.some(item => item.id === selection.effort)) {
             effortItems.unshift(h('option', { key: selection.effort, value: selection.effort }, selection.effort))
           }
+          const selectedModelOption = models.find(item => item.id === selection.model)
+          const selectedEffortOption = efforts.find(item => item.id === selection.effort)
           body.push(h('div', { className: 'agm-defaults-row', 'data-harness': name, key: name }, [
             h('div', { className: 'agm-defaults-harness' }, harnessName(name)),
             h('div', { className: 'agm-defaults-grid', 'data-layout': 'harness' }, [
               h('label', { className: 'agm-field', key: 'model' }, [
                 h('span', { className: 'agm-field-label' }, t('defaults.model')),
-                h('select', {
-                  className: 'agm-select',
-                  value: selection.model,
-                  onChange: changeModel(name),
-                  disabled: busy || !models.length,
-                }, modelItems),
+                h('span', { className: 'agm-select-wrap' }, [
+                  h('select', {
+                    className: 'agm-select',
+                    value: selection.model,
+                    title: selectedModelOption ? (selectedModelOption.name || selectedModelOption.id) : selection.model,
+                    onChange: changeModel(name),
+                    disabled: busy || !models.length,
+                  }, modelItems),
+                  selectChevron(),
+                ]),
               ]),
               h('label', { className: 'agm-field', key: 'effort' }, [
                 h('span', { className: 'agm-field-label' }, t('defaults.effort')),
-                h('select', {
-                  className: 'agm-select',
-                  value: selection.effort,
-                  onChange: changeEffort(name),
-                  disabled: busy || !efforts.length,
-                }, effortItems),
+                h('span', { className: 'agm-select-wrap' }, [
+                  h('select', {
+                    className: 'agm-select',
+                    value: selection.effort,
+                    title: selectedEffortOption ? formatEffortLabel(selectedEffortOption) : selection.effort,
+                    onChange: changeEffort(name),
+                    disabled: busy || !efforts.length,
+                  }, effortItems),
+                  selectChevron(),
+                ]),
               ]),
-              h('label', { className: 'agm-field', key: 'permission' }, [
+              h('label', { className: 'agm-field agm-field-inline', key: 'permission' }, [
                 h('span', { className: 'agm-field-label' }, t('defaults.permission')),
-                h('select', {
-                  className: 'agm-select',
-                  value: selection.permission === 'allow' ? 'allow' : 'readonly',
-                  onChange: changePermission(name),
-                  disabled: busy,
-                }, [
-                  h('option', { key: 'readonly', value: 'readonly' }, t('defaults.permission.readonly')),
-                  h('option', { key: 'allow', value: 'allow' }, t('defaults.permission.allow')),
+                h('span', { className: 'agm-select-wrap' }, [
+                  h('select', {
+                    className: 'agm-select',
+                    value: selection.permission === 'allow' ? 'allow' : 'readonly',
+                    onChange: changePermission(name),
+                    disabled: busy,
+                  }, [
+                    h('option', { key: 'readonly', value: 'readonly' }, t('defaults.permission.readonly')),
+                    h('option', { key: 'allow', value: 'allow' }, t('defaults.permission.allow')),
+                  ]),
+                  selectChevron(),
                 ]),
               ]),
             ]),
-            h('div', { className: 'agm-note', key: 'permission-note' }, t('defaults.permissionNote')),
+            h('div', { className: 'agm-note', 'data-kind': 'muted', key: 'permission-note' }, renderNoteContent(t('defaults.permissionNote'))),
             h('div', { className: 'agm-subagent', key: 'subagent' }, [
               h('label', { className: 'agm-checkbox', key: 'allow' }, [
                 h('input', {
@@ -957,14 +1233,14 @@ window.__ModuleLoader__.load({
                   }),
                 ]),
               ]),
-              h('div', { className: 'agm-note', key: 'note' }, t(name === 'antigravity' ? 'defaults.subagents.antigravityNote' : 'defaults.subagents.codexNote')),
+              h('div', { className: 'agm-note', 'data-kind': 'callout', key: 'note' }, renderNoteContent(t(name === 'antigravity' ? 'defaults.subagents.antigravityNote' : 'defaults.subagents.codexNote'))),
             ]),
           ]))
         }
         body.push(h('div', { className: 'agm-defaults-actions', key: 'actions' }, [
           h('button', { type: 'submit', className: 'agm-defaults-save', disabled: busy },
             saving ? t('defaults.saving') : t('defaults.save')),
-          notice ? h('div', { className: 'agm-note', key: 'notice' }, notice) : null,
+          notice ? h('div', { className: 'agm-note', 'data-kind': 'saved', key: 'notice' }, notice) : null,
         ]))
         if (failure) body.push(h('div', { className: 'agm-error', key: 'failure' }, defaultsErrorText(t, failure)))
       }
@@ -988,9 +1264,9 @@ window.__ModuleLoader__.load({
               'aria-hidden': 'true',
             }, [
               h('path', { d: 'M2.5 4.5H13.5M2.5 8H13.5M2.5 11.5H13.5', stroke: 'currentColor', strokeWidth: '1.3', strokeLinecap: 'round' }),
-              h('circle', { cx: '5.5', cy: '4.5', r: '1.5', fill: 'var(--dsw-alias-bg-layer-2, #1f2329)', stroke: 'currentColor', strokeWidth: '1.3' }),
-              h('circle', { cx: '10.5', cy: '8', r: '1.5', fill: 'var(--dsw-alias-bg-layer-2, #1f2329)', stroke: 'currentColor', strokeWidth: '1.3' }),
-              h('circle', { cx: '6.5', cy: '11.5', r: '1.5', fill: 'var(--dsw-alias-bg-layer-2, #1f2329)', stroke: 'currentColor', strokeWidth: '1.3' }),
+              h('circle', { cx: '5.5', cy: '4.5', r: '1.5', fill: 'var(--dsw-alias-bg-layer-1)', stroke: 'currentColor', strokeWidth: '1.3' }),
+              h('circle', { cx: '10.5', cy: '8', r: '1.5', fill: 'var(--dsw-alias-bg-layer-1)', stroke: 'currentColor', strokeWidth: '1.3' }),
+              h('circle', { cx: '6.5', cy: '11.5', r: '1.5', fill: 'var(--dsw-alias-bg-layer-1)', stroke: 'currentColor', strokeWidth: '1.3' }),
             ]),
             h('span', { key: 'text' }, t('defaults.title')),
           ]),
@@ -1069,32 +1345,38 @@ window.__ModuleLoader__.load({
           }
         }
       }, [monitorSessionId])
-      const header = []
-      if (snapshot) {
-        header.push(h('span', { key: 'updated' }, t('meta.updated', { time: clock(snapshot.generatedAt) })))
-        header.push(h('span', { key: 'count' }, [
-          t('meta.count', { count: (snapshot.runs || []).length }),
-          snapshot.poll ? ' · ' + t('meta.polling', { count: snapshot.poll.pollCount }) : '',
-        ].join('')))
-      }
       const runs = snapshot && Array.isArray(snapshot.runs) ? snapshot.runs : []
       const session = snapshot && snapshot.session ? snapshot.session : null
-      let sessionNote = null
+      let sessionWarning = null
+      let sessionDetail = ''
       if (session && session.id) {
-        if (!session.logFound) sessionNote = t('meta.sessionMissing')
-        else if (!session.promptCount && !runs.length) sessionNote = t('meta.noDispatch')
+        if (!session.logFound) sessionWarning = t('meta.sessionMissing')
+        else if (!session.promptCount && !runs.length) sessionDetail = t('meta.noDispatch')
         else if (session.promptCount) {
-          sessionNote = t('meta.sessionMatched', {
+          sessionDetail = t('meta.sessionMatched', {
             prompts: session.promptCount,
             matched: session.matchedCount ?? runs.length,
           })
-        } else sessionNote = t('meta.sessionBound', { matched: session.matchedCount ?? runs.length })
+        } else sessionDetail = t('meta.sessionBound', { matched: session.matchedCount ?? runs.length })
+      }
+      const metaTooltip = snapshot ? [
+        sessionDetail,
+        snapshot.poll ? t('meta.polling', { count: snapshot.poll.pollCount }) : '',
+      ].filter(Boolean).join(' · ') : ''
+      const header = []
+      if (snapshot) {
+        header.push(h('span', { key: 'count', className: 'agm-meta-count' }, t('meta.count', { count: runs.length })))
+        const updatedText = clock(snapshot.generatedAt)
+        if (updatedText) {
+          header.push(h('span', { key: 'sep', className: 'agm-meta-sep', 'aria-hidden': 'true' }, '·'))
+          header.push(h('span', { key: 'updated', className: 'agm-meta-time' }, t('meta.updated', { time: updatedText })))
+        }
       }
       const canOpenSidebar = typeof canOpenInSidebar === 'function' ? canOpenInSidebar() : Boolean(openInSidebar)
       return h('div', { className: 'agm-section', 'data-agm-section': '', 'data-agm-surface': surface || 'panel' }, [
         h('style', { key: 'style' }, CSS),
         (canOpenSidebar || header.length) ? h('div', { className: 'agm-topbar', key: 'topbar' }, [
-          header.length ? h('div', { className: 'agm-meta', key: 'meta' }, header) : null,
+          header.length ? h('div', { className: 'agm-meta', key: 'meta', title: metaTooltip || undefined }, header) : null,
           canOpenSidebar ? h('div', { className: 'agm-section-actions', key: 'open-sidebar' }, [
             h('button', {
               key: 'button',
@@ -1119,9 +1401,12 @@ window.__ModuleLoader__.load({
           ]) : null,
         ]) : null,
         h(DefaultsForm, { key: 'defaults', monitorSessionId, t }),
-        sessionNote ? h('div', { className: 'agm-note agm-session-note', key: 'session' }, sessionNote) : null,
+        sessionWarning ? h('div', { className: 'agm-note agm-session-note', 'data-kind': 'warn', key: 'session' }, sessionWarning) : null,
         failure ? h('div', { className: 'agm-error', key: 'failure' }, t('error.title', { message: failure })) : null,
-        !snapshot && !failure ? h('div', { className: 'agm-note', key: 'loading' }, t('refresh.loading')) : null,
+        !snapshot && !failure ? h('div', { className: 'agm-loading-row', key: 'loading', role: 'status' }, [
+          h('span', { className: 'agm-spinner', 'aria-hidden': 'true', key: 'spin' }),
+          h('span', { className: 'agm-note', key: 'text' }, t('refresh.loading')),
+        ]) : null,
         snapshot && runs.length === 0 ? h('div', { className: 'agm-empty', key: 'empty' }, [
           h('span', { className: 'agm-empty-icon', key: 'icon', 'aria-hidden': 'true' }, [
             h('svg', { width: 15, height: 15, viewBox: '0 0 16 16', fill: 'none' }, [
@@ -1130,12 +1415,12 @@ window.__ModuleLoader__.load({
             ]),
           ]),
           h('div', { className: 'agm-empty-title', key: 'title' }, t('empty.title')),
-          h('div', { className: 'agm-note', key: 'hint' }, t('empty.hint')),
+          h('div', { className: 'agm-note', 'data-kind': 'muted', key: 'hint' }, t('empty.hint')),
         ]) : null,
         runs.length ? h('ul', { key: 'runs', className: 'agm-runs-list' },
           runs.map(run => h(RunCard, { key: run.key, run, t, monitorSessionId }))) : null,
         snapshot && snapshot.diagnostics && snapshot.diagnostics.length
-          ? h('div', { className: 'agm-note', key: 'diag' }, snapshot.diagnostics.join(' | '))
+          ? h('div', { className: 'agm-note', 'data-kind': 'muted', key: 'diag' }, snapshot.diagnostics.join(' | '))
           : null,
       ])
     }
