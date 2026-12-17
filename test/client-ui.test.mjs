@@ -333,6 +333,30 @@ test('RunCard shows context usage with window, without window and hides it when 
   }
 })
 
+test('RunCard renders context progress bar with clamped width and severity levels', () => {
+  const harness = runCardHarness()
+  const { zh } = clientDictionaries()
+  const t = translate(zh)
+  const base = { key: 'launch:l2', harness: 'codex', shortId: 'l2', status: 'running', title: 'Task', steps: [], tokens: {} }
+  const fills = tree => harness.findAll(tree, node => node.props && node.props.className === 'agm-context-fill')
+
+  let nodes = fills(harness.render({ ...base, context: { used: 38000, window: 380000, percent: 10 } }, t))
+  assert.equal(nodes.length, 1)
+  assert.equal(nodes[0].props['data-level'], 'normal')
+  assert.equal(nodes[0].props.style.width, '10%')
+
+  nodes = fills(harness.render({ ...base, context: { used: 280000, window: 380000, percent: 74 } }, t))
+  assert.equal(nodes[0].props['data-level'], 'warn')
+  assert.equal(nodes[0].props.style.width, '74%')
+
+  nodes = fills(harness.render({ ...base, context: { used: 420000, window: 380000, percent: 111 } }, t))
+  assert.equal(nodes[0].props['data-level'], 'high')
+  assert.equal(nodes[0].props.style.width, '100%')
+
+  nodes = fills(harness.render({ ...base, context: { used: 16629, window: null, percent: null } }, t))
+  assert.equal(nodes.length, 0)
+})
+
 test('RunCard resets stopRequested when the run stops running', async () => {
   let resolveFetch
   const fetchImpl = () => new Promise(resolve => { resolveFetch = resolve })
