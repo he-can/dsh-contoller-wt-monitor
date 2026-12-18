@@ -6,6 +6,7 @@ import path from 'node:path'
 import {
   createExternalToolDefinitions, formatModelList, listGitWorktrees, LIST_TOOL_NAME, LIST_RUNS_TOOL_NAME,
   parseWorktreeList, resolveWorktreeDirectory, RUN_TOOL_NAME, START_TOOL_NAME, STOP_TOOL_NAME, WAIT_TOOL_NAME,
+  STEER_TOOL_NAME, CONTINUE_TOOL_NAME,
 } from '../lib/ai-tools.js'
 import { Launcher, LaunchError } from '../lib/launcher.js'
 import { LaunchFailure } from '../lib/failure.js'
@@ -159,6 +160,7 @@ test('tool schemas expose no permission parameter and require agent and prompt',
   const { definitions, list, run, start, wait, listRuns, stop } = createDefinitions()
   assert.deepEqual(definitions.map(item => item.name), [
     LIST_TOOL_NAME, RUN_TOOL_NAME, START_TOOL_NAME, WAIT_TOOL_NAME, LIST_RUNS_TOOL_NAME, STOP_TOOL_NAME,
+    STEER_TOOL_NAME, CONTINUE_TOOL_NAME,
   ])
   for (const definition of definitions) {
     assert.equal(definition.parameters.type, 'object')

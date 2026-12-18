@@ -63,3 +63,36 @@ test('spawnRpc completes a JSON-RPC roundtrip through a local .cmd shim', { skip
     fs.rmSync(temp, { recursive: true, force: true })
   }
 })
+
+test('JsonRpcLineClient.dispose returns the same cleanup promise to repeated callers until the child exits', async () => {
+  const temp = tempDir()
+  try {
+    const script = path.join(temp, 'stubborn-child.mjs')
+    fs.writeFileSync(script, [
+      'process.stdin.resume()',
+      "process.stdin.on('end', () => {})",
+      'setInterval(() => {}, 1000)',
+      '',
+    ].join('\n'))
+    const child = spawnRpc({ command: script, args: [], cwd: temp, env: { ...process.env } })
+    let exited = false
+    child.once('exit', () => { exited = true })
+    const client = new JsonRpcLineClient(child)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    const first = client.dispose(80)
+    const second = client.dispose(80)
+    assert.equal(second, first, 'repeated dispose calls share the same cleanup promise')
+    assert.equal(client.disposed, true)
+    const early = await Promise.race([
+      second.then(() => 'settled'),
+      new Promise((resolve) => setTimeout(() => resolve('pending'), 20)),
+    ])
+    assert.equal(early, 'pending', 'a second dispose does not return before cleanup completes')
+    await second
+    assert.equal(exited, true, 'the child exited before dispose resolved')
+    assert.equal(client.closed, true)
+    assert.equal(client.dispose(80), first, 'dispose after completion returns the settled cleanup promise')
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true })
+  }
+})

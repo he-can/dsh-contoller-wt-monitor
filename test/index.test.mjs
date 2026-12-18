@@ -125,6 +125,7 @@ test('Host registers state, options, defaults and cancel routes plus optional AI
     assert.deepEqual(host.registered.map(definition => definition.name), [
       'list_external_agent_models', 'run_external_agent', 'start_external_agent',
       'wait_external_agent', 'list_external_agent_runs', 'stop_external_agent',
+      'steer_external_agent', 'continue_external_agent',
     ])
   } finally {
     host.dispose()
