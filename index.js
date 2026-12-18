@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto'
 import { Monitor, normalizeConfig } from './lib/monitor.js'
 import { Launcher, LaunchError, validateCancelInput } from './lib/launcher.js'
+import { InteractionError } from './lib/interactions.js'
 import {
   DefaultsStore, defaultsFilePath, resolveDefaults, validateDefaultsInput, validateSelections, mergeDefaults,
 } from './lib/defaults.js'
@@ -19,10 +20,14 @@ export const STATE_PATH = '/antigravity-monitor/state'
 export const OPTIONS_PATH = '/antigravity-monitor/options'
 export const DEFAULTS_PATH = '/antigravity-monitor/defaults'
 export const CANCEL_PATH = '/antigravity-monitor/cancel'
+export const ANSWER_PATH = '/antigravity-monitor/answer'
 
 const MAX_BODY_BYTES = 64 * 1024
+const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,128}$/
+const ANSWER_ALLOWED_KEYS = new Set(['sessionId', 'runId', 'requestId', 'decision'])
 const WATCHDOG_MESSAGE_SOURCE = 'antigravity-monitor'
 export const COMPLETION_MESSAGE_SOURCE = 'antigravity-monitor-completion'
+export const INTERACTION_MESSAGE_SOURCE = 'antigravity-monitor-interaction'
 
 function followupToSession(ctx, sessionId, text, kind) {
   if (typeof sessionId !== 'string' || !sessionId) throw new Error('missing session id')
@@ -55,6 +60,52 @@ export function createWatchdogNotifier(ctx) {
 /** Queue a background-run completion notice in the session that started the run. */
 export function createCompletionNotifier(ctx) {
   return (sessionId, text) => followupToSession(ctx, sessionId, text, COMPLETION_MESSAGE_SOURCE)
+}
+
+/** Queue a pending-interaction notice in the session that started the run. */
+export function createInteractionNotifier(ctx) {
+  return (sessionId, text) => followupToSession(ctx, sessionId, text, INTERACTION_MESSAGE_SOURCE)
+}
+
+function isPlainObject(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const proto = Object.getPrototypeOf(value)
+  return proto === Object.prototype || proto === null
+}
+
+/** Strictly validate the POST /answer payload without altering or guessing any decision fields. */
+export function validateAnswerInput(body) {
+  if (!isPlainObject(body) || Object.getOwnPropertySymbols(body).length > 0) {
+    return { error: 'invalidBody' }
+  }
+  const keys = Object.getOwnPropertyNames(body)
+  for (let i = 0; i < keys.length; i += 1) {
+    if (!ANSWER_ALLOWED_KEYS.has(keys[i])) return { error: 'invalidBody' }
+  }
+  const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : ''
+  if (!SAFE_ID_RE.test(sessionId)) return { error: 'invalidSession' }
+  const runId = typeof body.runId === 'string' ? body.runId.trim() : ''
+  if (!SAFE_ID_RE.test(runId)) return { error: 'invalidRun' }
+  const requestId = typeof body.requestId === 'string' ? body.requestId.trim() : ''
+  if (!SAFE_ID_RE.test(requestId)) return { error: 'invalidRequest' }
+  if (!isPlainObject(body.decision) || Object.getOwnPropertySymbols(body.decision).length > 0) {
+    return { error: 'invalidDecision' }
+  }
+  return {
+    value: {
+      sessionId,
+      runId,
+      requestId,
+      decision: body.decision,
+    },
+  }
+}
+
+function interactionErrorStatus(code) {
+  if (code === 'notFound') return 404
+  if (code === 'invalidDecision') return 400
+  if (code === 'alreadyAnswered' || code === 'expired' || code === 'cancelled') return 409
+  return 400
 }
 
 function messageText(content) {
@@ -222,6 +273,7 @@ export function apply(ctx, config = {}) {
     defaultsStore,
     notify: createWatchdogNotifier(ctx),
     notifyCompletion: createCompletionNotifier(ctx),
+    notifyInteraction: createInteractionNotifier(ctx),
   })
   ctx.effect(() => {
     monitor.start()
@@ -473,6 +525,47 @@ export function apply(ctx, config = {}) {
       sendJson(res, 400, { error: code })
     })
   }, 'antigravity-monitor: cancel route')
+
+  register(ANSWER_PATH, (req, res, peer) => {
+    if (!isOwner(peer)) {
+      sendJson(res, 403, { error: 'forbidden' })
+      return
+    }
+    if (req.method !== 'POST') {
+      methodNotAllowed(res, 'POST')
+      return
+    }
+    readJsonBody(req, MAX_BODY_BYTES).then((body) => {
+      const parsed = validateAnswerInput(body)
+      if (parsed.error) {
+        sendJson(res, 400, { error: parsed.error })
+        return
+      }
+      try {
+        const request = launcher.answerRequest(
+          parsed.value.runId,
+          parsed.value.sessionId,
+          parsed.value.requestId,
+          parsed.value.decision,
+        )
+        sendJson(res, 200, { ok: true, request })
+      } catch (error) {
+        if (error instanceof LaunchError) {
+          sendJson(res, error.status, { error: error.code })
+          return
+        }
+        if (error instanceof InteractionError) {
+          sendJson(res, interactionErrorStatus(error.code), { error: error.code })
+          return
+        }
+        launcher.diag('answer route: ' + String(error?.message ?? error).slice(0, 200))
+        sendJson(res, 500, { error: 'answerFailed' })
+      }
+    }).catch((error) => {
+      const code = error?.code === 'bodyTooLarge' ? 'bodyTooLarge' : 'invalidJson'
+      sendJson(res, 400, { error: code })
+    })
+  }, 'antigravity-monitor: answer route')
 
   // Optional: profiles without the tools service still keep monitoring and settings.
   ctx.inject(['tools'], (toolCtx) => {

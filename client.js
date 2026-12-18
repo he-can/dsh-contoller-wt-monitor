@@ -116,6 +116,61 @@ window.__ModuleLoader__.load({
       'cancel.error.bodyTooLarge': '请求过大。',
       'cancel.error.network': '网络错误。',
       'cancel.error.generic': '停止失败（HTTP {status}）。',
+      'interaction.awaitingApproval': '等待审批',
+      'interaction.awaitingAnswer': '等待回答',
+      'interaction.awaitingCount': '{label} ({count})',
+      'interaction.pendingHeadSummary': '{kind}：{title}',
+      'interaction.type.approval': '审批',
+      'interaction.type.question': '提问',
+      'interaction.choice.accept': '批准一次',
+      'interaction.choice.acceptForSession': '本会话内允许',
+      'interaction.choice.decline': '拒绝',
+      'interaction.choice.cancel': '取消',
+      'interaction.choice.approved': '批准一次',
+      'interaction.choice.approvedForSession': '本会话内允许',
+      'interaction.choice.abort': '拒绝并中止',
+      'interaction.choice.allowOnce': '允许一次',
+      'interaction.choice.allowAlways': '始终允许',
+      'interaction.choice.rejectOnce': '拒绝一次',
+      'interaction.choice.rejectAlways': '始终拒绝',
+      'interaction.submitting': '提交中…',
+      'interaction.submitAnswers': '提交回答',
+      'interaction.delivered': '已送达，外部运行继续…',
+      'interaction.otherLabel': '其他（请填写）',
+      'interaction.otherPlaceholder': '请输入其他回答…',
+      'interaction.answerPlaceholder': '请输入回答…',
+      'interaction.secretHint': '敏感输入（提交后隐藏）',
+      'interaction.secretHidden': '已隐藏（敏感答案）',
+      'interaction.validation.required': '请先选择或填写此问题的答案。',
+      'interaction.status.answered': '已回答',
+      'interaction.status.expired': '已过期',
+      'interaction.status.cancelled': '已取消',
+      'interaction.history.heading': '交互记录',
+      'interaction.history.choiceLabel': '已选：',
+      'interaction.reason.timeout': '超时未响应',
+      'interaction.reason.roundEnded': '当前轮次已结束',
+      'interaction.reason.roundCancelled': '当前轮次已取消',
+      'interaction.reason.cancelled': '已取消',
+      'interaction.reason.protocol': '协议连接中断',
+      'interaction.reason.shutdown': '插件已关闭',
+      'interaction.reason.warningTimeout': '告警提醒超时未响应',
+      'interaction.reason.runDropped': '运行已结束',
+      'answer.error.invalidBody': '请求无效。',
+      'answer.error.invalidSession': '会话无效。',
+      'answer.error.invalidRun': '运行标识无效。',
+      'answer.error.invalidRequest': '交互请求标识无效。',
+      'answer.error.invalidDecision': '提交的选项或回答无效，请检查后重试。',
+      'answer.error.invalidJson': '请求格式无效。',
+      'answer.error.bodyTooLarge': '请求过大。',
+      'answer.error.forbidden': '没有权限。',
+      'answer.error.notFound': '找不到该交互请求，或它不属于当前会话。',
+      'answer.error.alreadyAnswered': '该交互已被处理，正在等待状态刷新…',
+      'answer.error.expired': '该交互已过期。',
+      'answer.error.cancelled': '该交互已取消。',
+      'answer.error.unavailable': '交互通道不可用，请稍后重试。',
+      'answer.error.answerFailed': '提交回答失败，请重试。',
+      'answer.error.network': '网络错误，请重试。',
+      'answer.error.generic': '提交失败（HTTP {status}）。',
     }
     const en = {
       'section.title': 'External runs',
@@ -227,6 +282,61 @@ window.__ModuleLoader__.load({
       'cancel.error.bodyTooLarge': 'Request is too large.',
       'cancel.error.network': 'Network error.',
       'cancel.error.generic': 'Could not stop the run (HTTP {status}).',
+      'interaction.awaitingApproval': 'Awaiting approval',
+      'interaction.awaitingAnswer': 'Awaiting answer',
+      'interaction.awaitingCount': '{label} ({count})',
+      'interaction.pendingHeadSummary': '{kind}: {title}',
+      'interaction.type.approval': 'Approval',
+      'interaction.type.question': 'Question',
+      'interaction.choice.accept': 'Approve once',
+      'interaction.choice.acceptForSession': 'Approve for this session',
+      'interaction.choice.decline': 'Decline',
+      'interaction.choice.cancel': 'Cancel',
+      'interaction.choice.approved': 'Approve once',
+      'interaction.choice.approvedForSession': 'Approve for this session',
+      'interaction.choice.abort': 'Decline & abort',
+      'interaction.choice.allowOnce': 'Allow once',
+      'interaction.choice.allowAlways': 'Allow always',
+      'interaction.choice.rejectOnce': 'Reject once',
+      'interaction.choice.rejectAlways': 'Reject always',
+      'interaction.submitting': 'Submitting…',
+      'interaction.submitAnswers': 'Submit answers',
+      'interaction.delivered': 'Delivered; the external run is continuing…',
+      'interaction.otherLabel': 'Other (please specify)',
+      'interaction.otherPlaceholder': 'Enter your answer…',
+      'interaction.answerPlaceholder': 'Enter your answer…',
+      'interaction.secretHint': 'Sensitive input (hidden after submit)',
+      'interaction.secretHidden': 'Hidden (sensitive answer)',
+      'interaction.validation.required': 'Please select or enter an answer for this question.',
+      'interaction.status.answered': 'Answered',
+      'interaction.status.expired': 'Expired',
+      'interaction.status.cancelled': 'Cancelled',
+      'interaction.history.heading': 'Interaction history',
+      'interaction.history.choiceLabel': 'Choice: ',
+      'interaction.reason.timeout': 'Timed out',
+      'interaction.reason.roundEnded': 'Turn ended',
+      'interaction.reason.roundCancelled': 'Turn cancelled',
+      'interaction.reason.cancelled': 'Cancelled',
+      'interaction.reason.protocol': 'Protocol disconnected',
+      'interaction.reason.shutdown': 'Plugin shut down',
+      'interaction.reason.warningTimeout': 'Stopped after warning timeout',
+      'interaction.reason.runDropped': 'Run ended',
+      'answer.error.invalidBody': 'Invalid request.',
+      'answer.error.invalidSession': 'Invalid session.',
+      'answer.error.invalidRun': 'Invalid run identifier.',
+      'answer.error.invalidRequest': 'Invalid request identifier.',
+      'answer.error.invalidDecision': 'Invalid choice or answer. Check your input and try again.',
+      'answer.error.invalidJson': 'Malformed request.',
+      'answer.error.bodyTooLarge': 'Request is too large.',
+      'answer.error.forbidden': 'Permission denied.',
+      'answer.error.notFound': 'Interaction not found, or it does not belong to this session.',
+      'answer.error.alreadyAnswered': 'This interaction has already been answered; waiting for status refresh…',
+      'answer.error.expired': 'This interaction has expired.',
+      'answer.error.cancelled': 'This interaction was cancelled.',
+      'answer.error.unavailable': 'Interaction channel is unavailable. Try again shortly.',
+      'answer.error.answerFailed': 'Could not deliver the answer. Try again.',
+      'answer.error.network': 'Network error. Try again.',
+      'answer.error.generic': 'Could not submit answer (HTTP {status}).',
     }
     const CSS = `
 @keyframes agm-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.4; transform: scale(0.8); } }
@@ -423,10 +533,70 @@ window.__ModuleLoader__.load({
 aside .agm-section[data-agm-surface='panel'] { box-sizing: border-box; max-height: calc(100dvh - 300px); min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; }
 aside .agm-section[data-agm-surface='panel'] > * { flex-shrink: 0; }
 aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscroll-behavior: contain; }
-.agm-section[data-agm-surface='sidebar']::-webkit-scrollbar, aside .agm-section[data-agm-surface='panel']::-webkit-scrollbar, .agm-defaults-form::-webkit-scrollbar, .agm-steps::-webkit-scrollbar, .agm-summary-text::-webkit-scrollbar { width: 6px; height: 6px; }
-.agm-section[data-agm-surface='sidebar']::-webkit-scrollbar-thumb, aside .agm-section[data-agm-surface='panel']::-webkit-scrollbar-thumb, .agm-defaults-form::-webkit-scrollbar-thumb, .agm-steps::-webkit-scrollbar-thumb, .agm-summary-text::-webkit-scrollbar-thumb { border-radius: 999px; background: var(--dsw-alias-border-l2); }
-.agm-section[data-agm-surface='sidebar']::-webkit-scrollbar-thumb:hover, aside .agm-section[data-agm-surface='panel']::-webkit-scrollbar-thumb:hover, .agm-defaults-form::-webkit-scrollbar-thumb:hover, .agm-steps::-webkit-scrollbar-thumb:hover, .agm-summary-text::-webkit-scrollbar-thumb:hover { background: var(--dsw-alias-border-l3, var(--dsw-alias-label-tertiary)); }
-@media (prefers-reduced-motion: reduce) { .agm-status[data-status='running']::before, .agm-spinner, .agm-defaults-probing::before, .agm-defaults-refresh[data-busy='true'] .agm-defaults-refresh-icon, .agm-skeleton-bar, .agm-skeleton-input { animation: none; } .agm-card, .agm-caret, .agm-context-fill, .agm-defaults-head, .agm-defaults-toggle, .agm-defaults-toggle-caret, .agm-defaults-refresh, .agm-defaults-save, .agm-select, .agm-number, .agm-sidebar-open, .agm-stop, .agm-expand-btn, .agm-select-chevron { transition: none; } }
+.agm-card[data-awaiting] { border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-error-primary)) 55%, var(--dsw-alias-border-l1)); }
+.agm-awaiting { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-width: 0; padding: 1px 7px; border: 1px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-error-primary)) 38%, transparent); border-radius: 999px; background: var(--dsw-alias-state-warn-tertiary, color-mix(in srgb, var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-error-primary)) 13%, transparent)); color: var(--dsw-alias-state-warn-label, var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-error-primary))); font-size: 10.5px; font-weight: 600; line-height: 1.45; white-space: normal; overflow-wrap: anywhere; }
+.agm-awaiting::before { content: ''; width: 5.5px; height: 5.5px; border-radius: 999px; background: currentColor; flex-shrink: 0; animation: agm-pulse 1.5s ease-in-out infinite; }
+.agm-interactions { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+.agm-interaction { display: flex; flex-direction: column; gap: 7px; min-width: 0; padding: 8px 9px; border: 1px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-business-primary)) 38%, var(--dsw-alias-border-l1)); border-left: 3px solid var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-business-primary)); border-radius: var(--agm-radius-sm); background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-1)); }
+.agm-interaction-head { display: flex; align-items: flex-start; gap: 5px 6px; flex-wrap: wrap; min-width: 0; }
+.agm-interaction-kind { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 999px; background: var(--dsw-alias-state-warn-tertiary, color-mix(in srgb, var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-business-primary)) 14%, transparent)); color: var(--dsw-alias-state-warn-label, var(--dsw-alias-state-warn-primary, var(--dsw-alias-label-primary))); font-size: 10px; font-weight: 600; line-height: 1.5; flex-shrink: 0; }
+.agm-interaction-title { flex: 1 1 140px; min-width: 0; color: var(--dsw-alias-label-primary); font-size: 12px; font-weight: 600; line-height: 1.4; white-space: normal; overflow-wrap: anywhere; word-break: break-word; }
+.agm-interaction-summary { margin: 0; padding: 5px 7px; border-left: 2px solid var(--dsw-alias-border-l2); border-radius: 0 var(--agm-radius-sm) var(--agm-radius-sm) 0; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; max-height: 160px; overflow-y: auto; scrollbar-width: thin; }
+.agm-interaction-details { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 4px 7px; border-radius: var(--agm-radius-sm); background: var(--dsw-alias-bg-layer-1); font-size: 11px; line-height: 1.4; }
+.agm-interaction-detail { display: flex; flex-wrap: wrap; gap: 2px 5px; min-width: 0; }
+.agm-interaction-detail-key { color: var(--dsw-alias-label-tertiary); font-weight: 500; flex-shrink: 0; }
+.agm-interaction-detail-val { color: var(--dsw-alias-label-secondary); min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
+.agm-interaction-options { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.agm-choice-btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; max-width: 100%; min-width: 0; min-height: 28px; padding: 5px 10px; border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--agm-radius-sm); background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font: inherit; font-size: 11.5px; font-weight: 600; line-height: 1.35; text-align: center; white-space: normal; overflow-wrap: anywhere; word-break: break-word; cursor: pointer; transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, opacity 140ms ease; }
+.agm-choice-btn:hover:not(:disabled) { border-color: var(--dsw-alias-border-l3, var(--dsw-alias-border-l2)); background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-3)); }
+.agm-choice-btn[data-tone='allow'] { border-color: var(--dsw-alias-button-primary-fill, var(--dsw-alias-brand-primary, var(--dsw-alias-state-business-primary))); background: var(--dsw-alias-button-primary-fill, var(--dsw-alias-brand-primary, var(--dsw-alias-state-business-primary))); color: var(--dsw-alias-button-primary-label, var(--dsw-alias-label-primary-foreground, var(--dsw-alias-bg-layer-1))); }
+.agm-choice-btn[data-tone='allow']:hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover, var(--dsw-alias-brand-primary, var(--dsw-alias-state-business-primary))); border-color: var(--dsw-alias-button-primary-hover, var(--dsw-alias-brand-primary, var(--dsw-alias-state-business-primary))); }
+.agm-choice-btn[data-tone='deny'] { border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 42%, transparent); background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 9%, var(--dsw-alias-bg-layer-1)); color: var(--dsw-alias-state-error-primary); }
+.agm-choice-btn[data-tone='deny']:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover-danger, color-mix(in srgb, var(--dsw-alias-state-error-primary) 16%, var(--dsw-alias-bg-layer-1))); border-color: var(--dsw-alias-state-error-primary); }
+.agm-choice-btn:disabled { opacity: 0.5; cursor: default; }
+.agm-choice-btn:focus-visible { outline: 2px solid var(--agm-focus); outline-offset: 2px; }
+.agm-q-form { display: flex; flex-direction: column; gap: 9px; min-width: 0; }
+.agm-q-item { display: flex; flex-direction: column; gap: 5px; min-width: 0; padding-top: 6px; border-top: 1px dashed var(--dsw-alias-border-l1); }
+.agm-q-item:first-child { padding-top: 0; border-top: 0; }
+.agm-q-header { color: var(--dsw-alias-label-secondary); font-size: 11px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; word-break: break-word; }
+.agm-q-prompt { color: var(--dsw-alias-label-primary); font-size: 11.5px; font-weight: 500; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
+.agm-q-secret-hint { color: var(--dsw-alias-label-tertiary); font-size: 10.5px; line-height: 1.35; overflow-wrap: anywhere; }
+.agm-q-options { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.agm-q-option { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; max-width: 100%; min-width: 0; padding: 6px 8px; border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--agm-radius-sm); background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font: inherit; text-align: left; white-space: normal; overflow-wrap: anywhere; word-break: break-word; cursor: pointer; transition: background-color 140ms ease, border-color 140ms ease, opacity 140ms ease; }
+.agm-q-option:hover:not(:disabled) { border-color: var(--dsw-alias-border-l3, var(--dsw-alias-border-l2)); background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-3)); }
+.agm-q-option[aria-pressed='true'] { border-color: var(--dsw-alias-state-business-primary); background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 11%, var(--dsw-alias-bg-layer-1)); }
+.agm-q-option:disabled { opacity: 0.5; cursor: default; }
+.agm-q-option:focus-visible { outline: 2px solid var(--agm-focus); outline-offset: 1px; }
+.agm-q-option-label { font-size: 11.5px; font-weight: 600; line-height: 1.35; min-width: 0; max-width: 100%; overflow-wrap: anywhere; word-break: break-word; }
+.agm-q-option-desc { color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 1.4; min-width: 0; max-width: 100%; overflow-wrap: anywhere; word-break: break-word; }
+.agm-q-other { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.agm-input, .agm-textarea { width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; padding: 5px 8px; border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--agm-radius-sm); background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font: inherit; font-size: 11.5px; line-height: 1.4; transition: border-color 140ms ease, box-shadow 140ms ease; }
+.agm-textarea { resize: vertical; min-height: 52px; }
+.agm-input:disabled, .agm-textarea:disabled { opacity: 0.5; cursor: default; }
+.agm-input:focus-visible, .agm-textarea:focus-visible { outline: none; border-color: var(--dsw-alias-state-business-primary); box-shadow: 0 0 0 2px color-mix(in srgb, var(--agm-focus) 28%, transparent); }
+.agm-q-submit { display: inline-flex; align-items: center; justify-content: center; width: 100%; max-width: 100%; min-width: 0; min-height: 30px; padding: 5px 12px; border: 1px solid var(--dsw-alias-button-primary-fill, var(--dsw-alias-brand-primary, var(--dsw-alias-state-business-primary))); border-radius: var(--agm-radius-sm); background: var(--dsw-alias-button-primary-fill, var(--dsw-alias-brand-primary, var(--dsw-alias-state-business-primary))); color: var(--dsw-alias-button-primary-label, var(--dsw-alias-label-primary-foreground, var(--dsw-alias-bg-layer-1))); font: inherit; font-size: 11.5px; font-weight: 600; line-height: 1.35; white-space: normal; overflow-wrap: anywhere; cursor: pointer; transition: background-color 140ms ease, border-color 140ms ease, opacity 140ms ease; }
+.agm-q-submit:hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover, var(--dsw-alias-brand-primary, var(--dsw-alias-state-business-primary))); border-color: var(--dsw-alias-button-primary-hover, var(--dsw-alias-brand-primary, var(--dsw-alias-state-business-primary))); }
+.agm-q-submit:disabled { opacity: 0.5; cursor: default; }
+.agm-q-submit:focus-visible { outline: 2px solid var(--agm-focus); outline-offset: 2px; }
+.agm-delivered { padding: 5px 8px; border-radius: var(--agm-radius-sm); border: 1px solid color-mix(in srgb, var(--dsw-alias-state-success-primary) 32%, transparent); background: var(--dsw-alias-state-success-tertiary, color-mix(in srgb, var(--dsw-alias-state-success-primary) 10%, transparent)); color: var(--dsw-alias-state-success-primary); font-size: 11px; font-weight: 500; line-height: 1.4; overflow-wrap: anywhere; }
+.agm-history-list { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.agm-history-heading { color: var(--dsw-alias-label-tertiary); font-size: 10.5px; font-weight: 600; line-height: 1.35; }
+.agm-history-item { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 6px 8px; border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--agm-radius-sm); background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-1)); }
+.agm-history-head { display: flex; align-items: center; justify-content: space-between; gap: 4px 6px; flex-wrap: wrap; min-width: 0; }
+.agm-history-title { flex: 1 1 120px; min-width: 0; color: var(--dsw-alias-label-primary); font-size: 11.5px; font-weight: 500; line-height: 1.4; white-space: normal; overflow-wrap: anywhere; word-break: break-word; }
+.agm-interaction-status { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 999px; font-size: 10px; font-weight: 600; line-height: 1.45; flex-shrink: 0; }
+.agm-interaction-status[data-status='answered'] { background: var(--dsw-alias-state-success-tertiary, color-mix(in srgb, var(--dsw-alias-state-success-primary) 13%, transparent)); color: var(--dsw-alias-state-success-primary); }
+.agm-interaction-status[data-status='expired'] { background: var(--dsw-alias-state-warn-tertiary, color-mix(in srgb, var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-error-primary)) 12%, transparent)); color: var(--dsw-alias-state-warn-label, var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-error-primary))); }
+.agm-interaction-status[data-status='cancelled'] { background: var(--dsw-alias-bg-layer-3, var(--dsw-alias-bg-layer-2)); color: var(--dsw-alias-label-tertiary); }
+.agm-history-answer, .agm-history-reason { color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 1.4; white-space: normal; overflow-wrap: anywhere; word-break: break-word; }
+.agm-history-qa { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.agm-history-qa-row { display: flex; flex-direction: column; gap: 1px; min-width: 0; font-size: 11px; line-height: 1.4; }
+.agm-history-q { color: var(--dsw-alias-label-tertiary); overflow-wrap: anywhere; word-break: break-word; }
+.agm-history-a { color: var(--dsw-alias-label-primary); font-weight: 500; overflow-wrap: anywhere; word-break: break-word; }
+.agm-section[data-agm-surface='sidebar']::-webkit-scrollbar, aside .agm-section[data-agm-surface='panel']::-webkit-scrollbar, .agm-defaults-form::-webkit-scrollbar, .agm-steps::-webkit-scrollbar, .agm-summary-text::-webkit-scrollbar, .agm-interaction-summary::-webkit-scrollbar { width: 6px; height: 6px; }
+.agm-section[data-agm-surface='sidebar']::-webkit-scrollbar-thumb, aside .agm-section[data-agm-surface='panel']::-webkit-scrollbar-thumb, .agm-defaults-form::-webkit-scrollbar-thumb, .agm-steps::-webkit-scrollbar-thumb, .agm-summary-text::-webkit-scrollbar-thumb, .agm-interaction-summary::-webkit-scrollbar-thumb { border-radius: 999px; background: var(--dsw-alias-border-l2); }
+.agm-section[data-agm-surface='sidebar']::-webkit-scrollbar-thumb:hover, aside .agm-section[data-agm-surface='panel']::-webkit-scrollbar-thumb:hover, .agm-defaults-form::-webkit-scrollbar-thumb:hover, .agm-steps::-webkit-scrollbar-thumb:hover, .agm-summary-text::-webkit-scrollbar-thumb:hover, .agm-interaction-summary::-webkit-scrollbar-thumb:hover { background: var(--dsw-alias-border-l3, var(--dsw-alias-label-tertiary)); }
+@media (prefers-reduced-motion: reduce) { .agm-status[data-status='running']::before, .agm-awaiting::before, .agm-spinner, .agm-defaults-probing::before, .agm-defaults-refresh[data-busy='true'] .agm-defaults-refresh-icon, .agm-skeleton-bar, .agm-skeleton-input { animation: none; } .agm-card, .agm-caret, .agm-context-fill, .agm-defaults-head, .agm-defaults-toggle, .agm-defaults-toggle-caret, .agm-defaults-refresh, .agm-defaults-save, .agm-select, .agm-number, .agm-sidebar-open, .agm-stop, .agm-expand-btn, .agm-select-chevron, .agm-choice-btn, .agm-q-option, .agm-q-submit, .agm-input, .agm-textarea { transition: none; } }
 `
     const DEFAULTS_ERROR_CODES = [
       'invalidBody', 'invalidDefaults', 'invalidHarness', 'invalidModel', 'invalidEffort', 'invalidPermission',
@@ -653,6 +823,452 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
       }
       return t('cancel.error.generic', { status: failure.status || '' })
     }
+    const ANSWER_ERROR_CODES = [
+      'invalidBody', 'invalidSession', 'invalidRun', 'invalidRequest', 'invalidDecision',
+      'invalidJson', 'bodyTooLarge', 'forbidden', 'notFound', 'alreadyAnswered',
+      'expired', 'cancelled', 'unavailable', 'answerFailed', 'network',
+    ]
+    const INTERACTION_REASON_CODES = [
+      'timeout', 'roundEnded', 'roundCancelled', 'cancelled', 'protocol', 'shutdown', 'warningTimeout', 'runDropped',
+    ]
+    const APPROVAL_ID_KEYS = {
+      accept: 'interaction.choice.accept',
+      acceptForSession: 'interaction.choice.acceptForSession',
+      decline: 'interaction.choice.decline',
+      cancel: 'interaction.choice.cancel',
+      approved: 'interaction.choice.approved',
+      approved_for_session: 'interaction.choice.approvedForSession',
+      abort: 'interaction.choice.abort',
+    }
+    const APPROVAL_KIND_KEYS = {
+      allow_once: 'interaction.choice.allowOnce',
+      allow_always: 'interaction.choice.allowAlways',
+      reject_once: 'interaction.choice.rejectOnce',
+      reject_always: 'interaction.choice.rejectAlways',
+    }
+    function answerErrorText(t, failure) {
+      if (!failure) return ''
+      if (failure.code && ANSWER_ERROR_CODES.includes(failure.code)) {
+        return t('answer.error.' + failure.code)
+      }
+      return t('answer.error.generic', { status: failure.status || '' })
+    }
+    function approvalOptionLabel(t, option) {
+      if (!option || typeof option !== 'object') return ''
+      if (option.id && Object.prototype.hasOwnProperty.call(APPROVAL_ID_KEYS, option.id)) {
+        return t(APPROVAL_ID_KEYS[option.id])
+      }
+      if (option.kind && Object.prototype.hasOwnProperty.call(APPROVAL_KIND_KEYS, option.kind)) {
+        return t(APPROVAL_KIND_KEYS[option.kind])
+      }
+      if (option.kind === 'cancel' && option.label === 'Cancel') {
+        return t('interaction.choice.cancel')
+      }
+      return option.label || option.id || ''
+    }
+    function approvalOptionTone(option) {
+      if (!option || typeof option !== 'object') return 'neutral'
+      const kind = option.kind || ''
+      const id = option.id || ''
+      if (kind === 'allow' || kind === 'allowSession' || kind === 'allow_once' || kind === 'allow_always'
+        || id === 'accept' || id === 'acceptForSession' || id === 'approved' || id === 'approved_for_session') {
+        return 'allow'
+      }
+      if (kind === 'deny' || kind === 'reject_once' || kind === 'reject_always' || id === 'decline' || id === 'abort') {
+        return 'deny'
+      }
+      if (kind === 'cancel' || id === 'cancel') return 'cancel'
+      return 'neutral'
+    }
+    function interactionReasonText(t, reason) {
+      const raw = typeof reason === 'string' ? reason.trim() : ''
+      if (!raw) return ''
+      if (INTERACTION_REASON_CODES.includes(raw)) return t('interaction.reason.' + raw)
+      const firstLine = raw.split(/\r?\n/)[0].trim()
+      return firstLine.length > 120 ? firstLine.slice(0, 119) + '…' : firstLine
+    }
+    function extractReadableDetails(details, summary) {
+      if (!details || typeof details !== 'object' || Array.isArray(details)) return []
+      const summaryText = typeof summary === 'string' ? summary : ''
+      const preferredKeys = ['command', 'cmd', 'cwd', 'path', 'file', 'target', 'tool', 'toolName', 'kind', 'reason', 'description']
+      const seen = new Set()
+      const entries = []
+      const pushKey = (key) => {
+        if (entries.length >= 4 || seen.has(key) || !Object.prototype.hasOwnProperty.call(details, key)) return
+        seen.add(key)
+        const val = details[key]
+        let text = ''
+        if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
+          text = String(val).trim()
+        } else if (Array.isArray(val)) {
+          const parts = val.filter(item => typeof item === 'string' || typeof item === 'number').map(item => String(item).trim()).filter(Boolean)
+          if (parts.length) text = parts.join(' ')
+        }
+        if (!text || (summaryText && summaryText.includes(text))) return
+        entries.push({ key, value: text.length > 240 ? text.slice(0, 239) + '…' : text })
+      }
+      for (const key of preferredKeys) pushKey(key)
+      for (const key of Object.keys(details)) pushKey(key)
+      return entries
+    }
+    function buildRedactedAnswers(questions, answers) {
+      const out = {}
+      for (const q of Array.isArray(questions) ? questions : []) {
+        if (!q || !q.id) continue
+        if (q.isSecret) {
+          out[q.id] = ['[REDACTED]']
+        } else if (answers && Array.isArray(answers[q.id])) {
+          out[q.id] = answers[q.id].slice()
+        }
+      }
+      return out
+    }
+    function ApprovalInteraction({ request, monitorSessionId, runId, t, onUserInteracted, onDelivered }) {
+      const [submitting, setSubmitting] = React.useState(false)
+      const [submittingChoice, setSubmittingChoice] = React.useState('')
+      const [failure, setFailure] = React.useState(null)
+      const submittingRef = React.useRef(false)
+      const options = Array.isArray(request.options) ? request.options : []
+      const detailRows = extractReadableDetails(request.details, request.summary)
+      const choose = async (option) => {
+        if (!option || !option.id || submittingRef.current) return
+        submittingRef.current = true
+        setSubmitting(true)
+        setSubmittingChoice(option.id)
+        setFailure(null)
+        if (typeof onUserInteracted === 'function') onUserInteracted()
+        try {
+          const response = await fetch('/antigravity-monitor/answer', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              sessionId: monitorSessionId,
+              runId: request.runId || runId,
+              requestId: request.requestId,
+              decision: { choice: option.id },
+            }),
+          })
+          let data = null
+          try { data = await response.json() } catch { data = null }
+          if (!response.ok) {
+            setFailure({ code: data && typeof data.error === 'string' ? data.error : '', status: response.status })
+            return
+          }
+          const answeredView = data && data.request && typeof data.request === 'object'
+            ? data.request
+            : { ...request, status: 'answered', resolvedAt: Date.now(), reason: '', decision: { choice: option.id } }
+          if (typeof onDelivered === 'function') onDelivered(request.requestId, answeredView)
+        } catch {
+          setFailure({ code: 'network', status: 0 })
+        } finally {
+          submittingRef.current = false
+          setSubmitting(false)
+          setSubmittingChoice('')
+        }
+      }
+      return h('div', { className: 'agm-interaction', 'data-type': 'approval', 'data-status': 'pending' }, [
+        h('div', { className: 'agm-interaction-head', key: 'head' }, [
+          h('span', { className: 'agm-interaction-kind', key: 'kind' }, t('interaction.type.approval')),
+          h('span', { className: 'agm-interaction-title', key: 'title' }, request.title || ''),
+        ]),
+        request.summary ? h('div', { className: 'agm-interaction-summary', key: 'summary' }, request.summary) : null,
+        detailRows.length ? h('div', { className: 'agm-interaction-details', key: 'details' }, detailRows.map(row => (
+          h('div', { className: 'agm-interaction-detail', key: row.key }, [
+            h('span', { className: 'agm-interaction-detail-key', key: 'k' }, row.key + ':'),
+            h('span', { className: 'agm-interaction-detail-val', key: 'v' }, row.value),
+          ])
+        ))) : null,
+        h('div', {
+          className: 'agm-interaction-options',
+          role: 'group',
+          'aria-label': request.title || t('interaction.type.approval'),
+          key: 'options',
+        }, options.map((option) => {
+          const isThis = submitting && submittingChoice === option.id
+          const label = approvalOptionLabel(t, option)
+          return h('button', {
+            key: option.id,
+            type: 'button',
+            className: 'agm-choice-btn',
+            'data-tone': approvalOptionTone(option),
+            'data-option-id': option.id,
+            title: option.label || label,
+            disabled: submitting,
+            onClick: () => choose(option),
+          }, isThis ? t('interaction.submitting') : label)
+        })),
+        failure ? h('div', { className: 'agm-error', role: 'alert', key: 'error' }, answerErrorText(t, failure)) : null,
+      ])
+    }
+    function QuestionInteraction({ request, monitorSessionId, runId, t, onUserInteracted, onDelivered }) {
+      const [drafts, setDrafts] = React.useState({})
+      const [validationErrors, setValidationErrors] = React.useState({})
+      const [submitting, setSubmitting] = React.useState(false)
+      const [failure, setFailure] = React.useState(null)
+      const submittingRef = React.useRef(false)
+      const questions = Array.isArray(request.questions) ? request.questions : []
+      const detailRows = extractReadableDetails(request.details, request.summary)
+      const selectOption = (qid, label) => {
+        if (submitting) return
+        setDrafts(prev => ({ ...prev, [qid]: { selected: label, custom: '' } }))
+        setValidationErrors(prev => {
+          if (!prev[qid]) return prev
+          const next = { ...prev }
+          delete next[qid]
+          return next
+        })
+        setFailure(null)
+      }
+      const changeCustom = (qid, value, hasOptions) => {
+        if (submitting) return
+        const nextValue = String(value === undefined || value === null ? '' : value)
+        setDrafts(prev => {
+          const current = prev[qid] || { selected: '', custom: '' }
+          const selected = hasOptions && nextValue.length > 0 ? '' : current.selected
+          return { ...prev, [qid]: { selected, custom: nextValue } }
+        })
+        if (nextValue.trim()) {
+          setValidationErrors(prev => {
+            if (!prev[qid]) return prev
+            const next = { ...prev }
+            delete next[qid]
+            return next
+          })
+        }
+        setFailure(null)
+      }
+      const submitAnswers = async (event) => {
+        if (event && typeof event.preventDefault === 'function') event.preventDefault()
+        if (submittingRef.current) return
+        const errors = {}
+        const answers = {}
+        for (const q of questions) {
+          const draft = drafts[q.id] || { selected: '', custom: '' }
+          const hasOptions = Array.isArray(q.options) && q.options.length > 0
+          let answer = ''
+          if (hasOptions) {
+            answer = q.isOther
+              ? (String(draft.custom || '').trim() || String(draft.selected || '').trim())
+              : String(draft.selected || '').trim()
+          } else {
+            answer = String(draft.custom || '').trim()
+          }
+          if (!answer) {
+            errors[q.id] = t('interaction.validation.required')
+          } else {
+            answers[q.id] = [answer]
+          }
+        }
+        if (Object.keys(errors).length > 0) {
+          setValidationErrors(errors)
+          return
+        }
+        setValidationErrors({})
+        submittingRef.current = true
+        setSubmitting(true)
+        setFailure(null)
+        if (typeof onUserInteracted === 'function') onUserInteracted()
+        try {
+          const response = await fetch('/antigravity-monitor/answer', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              sessionId: monitorSessionId,
+              runId: request.runId || runId,
+              requestId: request.requestId,
+              decision: { answers },
+            }),
+          })
+          let data = null
+          try { data = await response.json() } catch { data = null }
+          if (!response.ok) {
+            setFailure({ code: data && typeof data.error === 'string' ? data.error : '', status: response.status })
+            return
+          }
+          const safeDecision = { answers: buildRedactedAnswers(questions, answers) }
+          setDrafts({})
+          setValidationErrors({})
+          setFailure(null)
+          const answeredView = data && data.request && typeof data.request === 'object'
+            ? data.request
+            : { ...request, status: 'answered', resolvedAt: Date.now(), reason: '', decision: safeDecision }
+          if (typeof onDelivered === 'function') onDelivered(request.requestId, answeredView)
+        } catch {
+          setFailure({ code: 'network', status: 0 })
+        } finally {
+          submittingRef.current = false
+          setSubmitting(false)
+        }
+      }
+      return h('div', { className: 'agm-interaction', 'data-type': 'question', 'data-status': 'pending' }, [
+        h('div', { className: 'agm-interaction-head', key: 'head' }, [
+          h('span', { className: 'agm-interaction-kind', key: 'kind' }, t('interaction.type.question')),
+          h('span', { className: 'agm-interaction-title', key: 'title' }, request.title || ''),
+        ]),
+        request.summary ? h('div', { className: 'agm-interaction-summary', key: 'summary' }, request.summary) : null,
+        detailRows.length ? h('div', { className: 'agm-interaction-details', key: 'details' }, detailRows.map(row => (
+          h('div', { className: 'agm-interaction-detail', key: row.key }, [
+            h('span', { className: 'agm-interaction-detail-key', key: 'k' }, row.key + ':'),
+            h('span', { className: 'agm-interaction-detail-val', key: 'v' }, row.value),
+          ])
+        ))) : null,
+        h('form', { className: 'agm-q-form', onSubmit: submitAnswers, key: 'form' }, [
+          ...questions.map((q) => {
+            const draft = drafts[q.id] || { selected: '', custom: '' }
+            const qOptions = Array.isArray(q.options) ? q.options : []
+            const hasOptions = qOptions.length > 0
+            const qError = validationErrors[q.id] || ''
+            return h('div', { className: 'agm-q-item', key: q.id, 'data-question-id': q.id }, [
+              q.header ? h('div', { className: 'agm-q-header', key: 'header' }, q.header) : null,
+              h('div', { className: 'agm-q-prompt', key: 'prompt' }, q.question || ''),
+              q.isSecret ? h('div', { className: 'agm-q-secret-hint', key: 'secret' }, t('interaction.secretHint')) : null,
+              hasOptions ? h('div', {
+                className: 'agm-q-options',
+                role: 'group',
+                'aria-label': q.question || q.header || q.id,
+                key: 'options',
+              }, qOptions.map((opt, idx) => (
+                h('button', {
+                  key: opt.label + '-' + idx,
+                  type: 'button',
+                  className: 'agm-q-option',
+                  'aria-pressed': draft.selected === opt.label,
+                  disabled: submitting,
+                  onClick: () => selectOption(q.id, opt.label),
+                }, [
+                  h('span', { className: 'agm-q-option-label', key: 'label' }, opt.label),
+                  opt.description ? h('span', { className: 'agm-q-option-desc', key: 'desc' }, opt.description) : null,
+                ])
+              ))) : null,
+              hasOptions && q.isOther ? h('label', { className: 'agm-q-other', key: 'other' }, [
+                h('span', { className: 'agm-field-label', key: 'label' }, t('interaction.otherLabel')),
+                h('input', {
+                  key: 'input',
+                  type: q.isSecret ? 'password' : 'text',
+                  className: 'agm-input',
+                  autoComplete: q.isSecret ? 'off' : undefined,
+                  value: draft.custom,
+                  placeholder: t('interaction.otherPlaceholder'),
+                  disabled: submitting,
+                  onChange: (event) => changeCustom(q.id, event && event.target ? event.target.value : '', true),
+                }),
+              ]) : null,
+              !hasOptions ? (q.isSecret
+                ? h('input', {
+                  key: 'secret-input',
+                  type: 'password',
+                  className: 'agm-input',
+                  autoComplete: 'off',
+                  value: draft.custom,
+                  placeholder: t('interaction.answerPlaceholder'),
+                  disabled: submitting,
+                  onChange: (event) => changeCustom(q.id, event && event.target ? event.target.value : '', false),
+                })
+                : h('textarea', {
+                  key: 'textarea',
+                  className: 'agm-textarea',
+                  rows: 2,
+                  value: draft.custom,
+                  placeholder: t('interaction.answerPlaceholder'),
+                  disabled: submitting,
+                  onChange: (event) => changeCustom(q.id, event && event.target ? event.target.value : '', false),
+                })
+              ) : null,
+              qError ? h('div', { className: 'agm-error', role: 'alert', key: 'q-error' }, qError) : null,
+            ])
+          }),
+          h('button', {
+            key: 'submit',
+            type: 'submit',
+            className: 'agm-q-submit',
+            disabled: submitting,
+          }, submitting ? t('interaction.submitting') : t('interaction.submitAnswers')),
+          failure ? h('div', { className: 'agm-error', role: 'alert', key: 'error' }, answerErrorText(t, failure)) : null,
+        ]),
+      ])
+    }
+    function PendingInteraction(props) {
+      if (!props.request) return null
+      if (props.request.type === 'question') return h(QuestionInteraction, props)
+      return h(ApprovalInteraction, props)
+    }
+    function InteractionRecord({ request, deliveredLocally, t }) {
+      const status = request.status || 'cancelled'
+      const reasonText = status !== 'answered' ? interactionReasonText(t, request.reason) : ''
+      const options = Array.isArray(request.options) ? request.options : []
+      const questions = Array.isArray(request.questions) ? request.questions : []
+      let approvalChoiceText = ''
+      if (status === 'answered' && request.type === 'approval' && request.decision && typeof request.decision.choice === 'string') {
+        const matched = options.find(opt => opt && opt.id === request.decision.choice)
+        approvalChoiceText = matched ? approvalOptionLabel(t, matched) : request.decision.choice
+      }
+      const qaRows = []
+      if (status === 'answered' && request.type === 'question' && request.decision && request.decision.answers && typeof request.decision.answers === 'object') {
+        for (const q of questions) {
+          if (!q || !q.id) continue
+          const rawVals = request.decision.answers[q.id]
+          const vals = Array.isArray(rawVals) ? rawVals : []
+          const isRedacted = Boolean(q.isSecret) || vals.some(val => val === '[REDACTED]')
+          const displayAnswer = isRedacted ? t('interaction.secretHidden') : vals.join(', ')
+          const promptLabel = q.header && q.question ? (q.header + ' · ' + q.question) : (q.header || q.question || q.id)
+          qaRows.push({ id: q.id, prompt: promptLabel, answer: displayAnswer })
+        }
+      }
+      return h('div', { className: 'agm-history-item', 'data-status': status, 'data-type': request.type || 'approval' }, [
+        h('div', { className: 'agm-history-head', key: 'head' }, [
+          h('span', { className: 'agm-history-title', key: 'title' }, request.title || t('interaction.type.' + (request.type === 'question' ? 'question' : 'approval'))),
+          h('span', { className: 'agm-interaction-status', 'data-status': status, key: 'status' }, t('interaction.status.' + status)),
+        ]),
+        deliveredLocally ? h('div', { className: 'agm-delivered', role: 'status', key: 'delivered' }, t('interaction.delivered')) : null,
+        approvalChoiceText ? h('div', { className: 'agm-history-answer', key: 'choice' }, t('interaction.history.choiceLabel') + approvalChoiceText) : null,
+        qaRows.length ? h('div', { className: 'agm-history-qa', key: 'qa' }, qaRows.map(row => (
+          h('div', { className: 'agm-history-qa-row', key: row.id }, [
+            h('span', { className: 'agm-history-q', key: 'q' }, row.prompt),
+            h('span', { className: 'agm-history-a', key: 'a' }, row.answer),
+          ])
+        ))) : null,
+        reasonText ? h('div', { className: 'agm-history-reason', key: 'reason' }, reasonText) : null,
+      ])
+    }
+    function InteractionPanel({ requests, deliveredMap, monitorSessionId, runId, t, onUserInteracted, onDelivered }) {
+      const list = Array.isArray(requests) ? requests : []
+      const pending = []
+      const history = []
+      for (const req of list) {
+        if (!req || !req.requestId) continue
+        const localDelivered = deliveredMap && deliveredMap[req.requestId]
+        if (req.status === 'pending' && !localDelivered) {
+          pending.push(req)
+        } else if (req.status === 'pending' && localDelivered) {
+          history.push({ request: localDelivered, deliveredLocally: true })
+        } else {
+          history.push({ request: req, deliveredLocally: Boolean(localDelivered) })
+        }
+      }
+      if (!pending.length && !history.length) return null
+      return h('div', { className: 'agm-interactions' }, [
+        ...pending.map(req => h(PendingInteraction, {
+          key: req.requestId,
+          request: req,
+          monitorSessionId,
+          runId,
+          t,
+          onUserInteracted,
+          onDelivered,
+        })),
+        history.length ? h('div', { className: 'agm-history-list', key: 'history' }, [
+          h('div', { className: 'agm-history-heading', key: 'heading' }, t('interaction.history.heading')),
+          ...history.map(item => h(InteractionRecord, {
+            key: item.request.requestId,
+            request: item.request,
+            deliveredLocally: item.deliveredLocally,
+            t,
+          })),
+        ]) : null,
+      ])
+    }
     function ToolLine({ tool, t }) {
       return h('div', { className: 'agm-tool' }, [
         h('span', { className: 'agm-tool-name' }, tool.name),
@@ -724,24 +1340,57 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
       const tokens = run.tokens || { input: 0, cacheRead: 0, output: 0, total: 0 }
       const steps = run.steps || []
       const status = run.status || 'done'
-      const [open, setOpen] = React.useState(status === 'running')
+      const requests = Array.isArray(run.requests) ? run.requests : []
+      const [open, setOpen] = React.useState(
+        status === 'running' || requests.some(req => req && req.status === 'pending'),
+      )
       const touched = React.useRef(false)
       const previousStatus = React.useRef(status)
       const [stopping, setStopping] = React.useState(false)
       const [stopRequested, setStopRequested] = React.useState(false)
       const [stopFailure, setStopFailure] = React.useState(null)
       const [titleExpanded, setTitleExpanded] = React.useState(false)
+      const [deliveredMap, setDeliveredMap] = React.useState({})
+      const seenPendingRef = React.useRef({})
+      const pendingRequests = requests.filter(req => req && req.status === 'pending' && !deliveredMap[req.requestId])
+      const unseenPending = pendingRequests.some(req => !seenPendingRef.current[req.requestId])
+      const isOpen = open || unseenPending
+      const hasActiveOrDelivered = pendingRequests.length > 0 || Object.keys(deliveredMap).length > 0
+      const pendingKey = pendingRequests.map(req => req.requestId).join('\n')
       const bodyId = 'agm-run-' + String(run.key || '').replace(/[^A-Za-z0-9_-]/g, '-')
       React.useEffect(() => {
-        if (previousStatus.current === 'running' && status !== 'running' && !touched.current) setOpen(false)
+        if (previousStatus.current === 'running' && status !== 'running' && !touched.current && !hasActiveOrDelivered) setOpen(false)
         previousStatus.current = status
-      }, [status])
+      }, [status, hasActiveOrDelivered])
       React.useEffect(() => {
         if (status !== 'running') setStopRequested(false)
       }, [status])
+      React.useEffect(() => {
+        if (!pendingRequests.length) return
+        let hasNew = false
+        for (const req of pendingRequests) {
+          if (!seenPendingRef.current[req.requestId]) {
+            seenPendingRef.current[req.requestId] = true
+            hasNew = true
+          }
+        }
+        if (hasNew) {
+          touched.current = true
+          if (!open) setOpen(true)
+        }
+      }, [pendingKey])
       const toggle = () => {
         touched.current = true
-        setOpen(!open)
+        setOpen(!isOpen)
+      }
+      const handleUserInteracted = () => {
+        touched.current = true
+        if (!isOpen) setOpen(true)
+      }
+      const handleDelivered = (requestId, answeredView) => {
+        touched.current = true
+        setOpen(true)
+        setDeliveredMap(prev => ({ ...prev, [requestId]: answeredView }))
       }
       const stop = async (event) => {
         if (event && typeof event.preventDefault === 'function') event.preventDefault()
@@ -823,16 +1472,36 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
       const warningList = warningItems.some(Boolean)
         ? h('div', { className: 'agm-warnings', key: 'warnings', role: 'status' }, warningItems)
         : null
+      const firstPending = pendingRequests[0] || null
+      const pendingKind = firstPending ? (firstPending.type === 'question' ? 'question' : 'approval') : ''
+      const pendingKindLabel = firstPending
+        ? t(pendingKind === 'question' ? 'interaction.awaitingAnswer' : 'interaction.awaitingApproval')
+        : ''
+      const pendingBadgeLabel = firstPending
+        ? (pendingRequests.length > 1
+          ? t('interaction.awaitingCount', { label: pendingKindLabel, count: pendingRequests.length })
+          : pendingKindLabel)
+        : ''
+      const pendingHeadSummary = firstPending
+        ? (firstPending.title
+          ? t('interaction.pendingHeadSummary', { kind: pendingKindLabel, title: firstPending.title })
+          : pendingKindLabel)
+        : ''
       const actionsWide = Boolean(stopRequested || stopFailure)
       const orderedSteps = steps.length > 1 ? [...steps].reverse() : steps
-      const showSubRow = Boolean(run.shortId || modelName || effortName || shortTime || (!open && (runSummary || summary)))
-      return h('li', { className: 'agm-card', 'data-status': status, 'data-harness': run.harness }, [
+      const showSubRow = Boolean(run.shortId || modelName || effortName || shortTime || (!isOpen && (firstPending || runSummary || summary)))
+      return h('li', {
+        className: 'agm-card',
+        'data-status': status,
+        'data-harness': run.harness,
+        'data-awaiting': pendingKind || undefined,
+      }, [
         h('div', { className: 'agm-card-bar', key: 'bar' }, [
           h('button', {
             key: 'head',
             type: 'button',
             className: 'agm-card-head',
-            'aria-expanded': open,
+            'aria-expanded': isOpen,
             'aria-controls': bodyId,
             onClick: toggle,
           }, [
@@ -843,6 +1512,11 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
                 ]),
               ]),
               h('span', { className: 'agm-harness' }, harnessName(run.harness)),
+              firstPending ? h('span', {
+                key: 'awaiting',
+                className: 'agm-awaiting',
+                'data-kind': pendingKind,
+              }, pendingBadgeLabel) : null,
               h('span', { className: 'agm-status', 'data-status': status }, t('status.' + status)),
             ]),
           ]),
@@ -870,19 +1544,19 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
               modelName ? h('span', { className: 'agm-chip', 'data-kind': 'model', key: 'm' }, modelName) : null,
               effortName ? h('span', { className: 'agm-chip', 'data-kind': 'effort', key: 'e' }, effortName) : null,
             ]) : null,
-            !open && shortTime ? h('span', { className: 'agm-sub-time', key: 'time', title: updatedTime || undefined }, shortTime) : null,
+            !isOpen && shortTime ? h('span', { className: 'agm-sub-time', key: 'time', title: updatedTime || undefined }, shortTime) : null,
           ]) : null,
-          !open && (runSummary || summary)
+          !isOpen && (firstPending || runSummary || summary)
             ? h('span', {
               className: 'agm-head-summary',
-              'data-kind': runSummary ? 'summary' : 'last',
-              'data-tone': runSummary && summaryWarn ? 'warn' : undefined,
+              'data-kind': firstPending ? 'pending' : (runSummary ? 'summary' : 'last'),
+              'data-tone': (firstPending || (runSummary && summaryWarn)) ? 'warn' : undefined,
               key: 'summary',
-            }, runSummary || summary)
+            }, firstPending ? pendingHeadSummary : (runSummary || summary))
             : null,
         ]) : null,
         warningList,
-        h('div', { className: 'agm-body', key: 'body', id: bodyId, hidden: !open }, [
+        h('div', { className: 'agm-body', key: 'body', id: bodyId, hidden: !isOpen }, [
           runSummary ? h('div', { className: 'agm-summary', 'data-tone': summaryWarn ? 'warn' : undefined, key: 'summary' }, [
             h('div', { className: 'agm-label', key: 'label' }, t('summary')),
             h('div', { className: 'agm-summary-text', key: 'text' }, runSummary),
@@ -906,6 +1580,16 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
               key: 'expand',
             }, h(ChevronIcon, { size: 11 })) : null,
           ]),
+          ...(requests.length ? [h(InteractionPanel, {
+            key: 'interactions',
+            requests,
+            deliveredMap,
+            monitorSessionId,
+            runId: run.runId,
+            t,
+            onUserInteracted: handleUserInteracted,
+            onDelivered: handleDelivered,
+          })] : []),
           last ? h('div', { className: 'agm-line', key: 'last' }, [
             h('span', { className: 'agm-label' }, t('lastStep') + ': '),
             summary,
