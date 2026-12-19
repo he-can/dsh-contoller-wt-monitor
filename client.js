@@ -63,6 +63,9 @@ window.__ModuleLoader__.load({
       'sidebar.elapsed': '已用 {duration}',
       'sidebar.noSummary': '没有可用的最终回答',
       'sidebar.expandTask': '展开任务',
+      'conversations.expandFullTask': '展开完整派单内容（共 {lines} 行）',
+      'conversations.expandOneLine': '展开完整派单内容（共 1 行）',
+      'conversations.expandPartialTask': '展开派单内容（已截断）',
       'sidebar.collapseTask': '收起任务',
       'conversations.title': '会话',
       'conversations.back': '会话列表',
@@ -280,6 +283,9 @@ window.__ModuleLoader__.load({
       'sidebar.elapsed': 'Elapsed {duration}',
       'sidebar.noSummary': 'No final answer available',
       'sidebar.expandTask': 'Expand task',
+      'conversations.expandFullTask': 'Expand full task ({lines} lines)',
+      'conversations.expandOneLine': 'Expand full task (1 line)',
+      'conversations.expandPartialTask': 'Expand task (truncated)',
       'sidebar.collapseTask': 'Collapse task',
       'conversations.title': 'Conversations',
       'conversations.back': 'Conversations',
@@ -578,6 +584,30 @@ window.__ModuleLoader__.load({
 .agm-expand-btn:hover { background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-3)); color: var(--dsw-alias-label-primary); }
 .agm-expand-btn[aria-expanded='true'] svg { transform: rotate(180deg); }
 .agm-expand-btn:focus-visible { outline: 2px solid var(--agm-focus); outline-offset: 1px; }
+.agm-title[data-task] { flex-direction: column; align-items: stretch; gap: 3px; }
+.agm-title[data-task] .agm-title-main { display: block; }
+.agm-title[data-task] .agm-title-text { display: block; white-space: pre-wrap; max-height: 22em; overflow-y: auto; scrollbar-width: thin; }
+.agm-title[data-task][data-clamped] .agm-title-text { display: -webkit-box; overflow: hidden; }
+.agm-title[data-task] .agm-expand-btn { align-self: flex-start; width: auto; max-width: 100%; height: auto; gap: 4px; font: inherit; font-size: 11.5px; font-weight: 500; color: var(--dsw-alias-state-business-primary); white-space: normal; overflow-wrap: anywhere; text-align: start; }
+.agm-md { min-width: 0; white-space: normal; overflow-wrap: anywhere; line-height: inherit; }
+.agm-md > * { margin: 0; }
+.agm-md > * + * { margin-top: .55em; }
+.agm-md :is(p, li, blockquote) { white-space: pre-wrap; }
+.agm-md :is(h1, h2, h3, h4, h5, h6) { font-size: 1.06em; font-weight: 650; line-height: 1.4; color: var(--dsw-alias-label-primary); }
+.agm-md h1 { font-size: 1.3em; }
+.agm-md h2 { font-size: 1.16em; }
+.agm-md strong, .agm-head-summary strong { font-weight: 700; }
+.agm-head-summary code { padding: 0 .25em; border-radius: 3px; background: var(--dsw-alias-bg-layer-3, var(--dsw-alias-bg-layer-2)); font: .92em var(--dsw-font-mono, ui-monospace, monospace); }
+.agm-md :is(ul, ol) { padding-inline-start: 1.65em; }
+.agm-md li + li { margin-top: .15em; }
+.agm-md blockquote { padding-inline-start: .8em; border-inline-start: 3px solid var(--dsw-alias-border-l3); color: var(--dsw-alias-label-secondary); }
+.agm-md hr { border: 0; border-top: 1px solid var(--dsw-alias-border-l2); }
+.agm-md a { color: var(--dsw-alias-state-business-primary); text-decoration: underline; text-underline-offset: .16em; }
+.agm-md code, .agm-md-pre { font-family: var(--dsw-font-mono, ui-monospace, monospace); }
+.agm-md :not(pre) > code, .agm-md-pre { background: var(--dsw-alias-bg-layer-3, var(--dsw-alias-bg-layer-2)); border-radius: 4px; font-size: .92em; }
+.agm-md :not(pre) > code { padding: .08em .3em; }
+.agm-md-pre { box-sizing: border-box; max-width: 100%; overflow-x: auto; white-space: pre; overflow-wrap: normal; scrollbar-width: thin; padding: 8px 10px; line-height: 1.5; }
+.agm-md-pre[data-language]::before { content: attr(data-language); display: block; color: var(--dsw-alias-label-secondary); font-size: .9em; margin-bottom: 4px; }
 .agm-line { color: var(--dsw-alias-label-secondary); font-size: 11.5px; line-height: 1.4; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 .agm-label { color: var(--dsw-alias-label-tertiary); }
 .agm-usage { color: var(--dsw-alias-label-tertiary); font-size: 11px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
@@ -1695,6 +1725,127 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
         expanded && !hasContent ? h('div', { className: 'agm-note', 'data-kind': 'muted', key: 'empty' }, status === 'running' ? t('details.waiting') : t('details.empty')) : null,
       ])
     }
+    function taskToggleLabel(t, text, expanded, truncated) {
+      if (expanded) return t('sidebar.collapseTask')
+      if (!text) return t('sidebar.expandTask')
+      if (truncated) return t('conversations.expandPartialTask')
+      const lines = 1 + (text.match(/\r\n?|\n/g)?.length || 0)
+      return lines === 1 ? t('conversations.expandOneLine') : t('conversations.expandFullTask', { lines })
+    }
+
+    // Tokens are either React text or a fixed set of elements. Keep code, HTML-like
+    // text and rejected link destinations opaque, including any markup inside them.
+    function markdownInline(text, mode = 'body') {
+      const tokens = /`([^`\n]+)`|<[^<>\n]*>|\[([^\]\n]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)|\*\*|~~|\*|`/g
+      const tags = { '**': 'strong', '*': 'em', '~~': 'del' }
+      const stack = [{ children: [] }]
+      let offset = 0
+      for (const match of text.matchAll(tokens)) {
+        const [token, code, label, href] = match
+        const frame = stack[stack.length - 1]
+        const key = match.index
+        if (key > offset) frame.children.push(text.slice(offset, key))
+        offset = key + token.length
+        if (code !== undefined) {
+          frame.children.push(h('code', { key }, code))
+        } else if (href !== undefined) {
+          if (mode === 'preview') {
+            frame.children.push(h('span', { key }, markdownInline(label, 'preview')))
+          } else if (mode === 'body' && /^(?:https?:\/\/|mailto:)[^\s<>"\\\u0000-\u001f]+$/i.test(href)) {
+            frame.children.push(h('a', { key, href, target: '_blank', rel: 'noopener noreferrer' }, markdownInline(label, 'label')))
+          } else {
+            frame.children.push(token)
+          }
+        } else if (token === frame.marker && frame.children.length) {
+          stack.pop()
+          stack[stack.length - 1].children.push(h(tags[token], { key: frame.key }, frame.children))
+        } else if (tags[token] && stack.length < 8 && !/\s/.test(text[offset] || ' ')) {
+          stack.push({ marker: token, key, children: [] })
+        } else if (mode !== 'preview' || !['`', '**', '~~'].includes(token)) {
+          frame.children.push(token)
+        }
+      }
+      if (offset < text.length) stack[stack.length - 1].children.push(text.slice(offset))
+      while (stack.length > 1) {
+        const frame = stack.pop()
+        if (mode !== 'preview') stack[stack.length - 1].children.push(frame.marker)
+        stack[stack.length - 1].children.push(...frame.children)
+      }
+      return stack[0].children
+    }
+
+    // Only inline elements fit the clamped preview. Keep links inert inside the panel toggle.
+    function markdownPreview(text) {
+      const rows = []
+      for (const line of text.split(/\r\n?|\n/)) {
+        if (!line.trim() || /^ {0,3}(?:`{3,}|~{3,}|(?:-{3,}|\*{3,}|_{3,})\s*$)/.test(line)) continue
+        const heading = /^ {0,3}#{1,6}\s+/.test(line)
+        const content = line.replace(/^ {0,3}> ?/, '').replace(/^ {0,3}[-*]\s+/, '• ')
+          .replace(/(^|\s)#{1,6}\s+/g, '$1')
+        if (rows.length) rows.push('\n')
+        rows.push(h(heading ? 'strong' : 'span', { key: rows.length }, markdownInline(content, 'preview')))
+      }
+      return rows
+    }
+
+    function renderMarkdown(text) {
+      const lines = text.replace(/\r\n?/g, '\n').split('\n')
+      const blocks = []
+      const listItem = /^ {0,3}([-*]|\d{1,9}\.)[ \t]+(.*)$/
+      const rule = /^ {0,3}(?:-{3,}|\*{3,}|_{3,})[ \t]*$/
+      const quote = /^ {0,3}> ?/
+      let paragraph = []
+      function flush() {
+        if (!paragraph.length) return
+        blocks.push(h('p', { key: blocks.length }, markdownInline(paragraph.join('\n'))))
+        paragraph = []
+      }
+      for (let i = 0; i < lines.length;) {
+        const line = lines[i++]
+        const fence = line.match(/^ {0,3}(`{3,}|~{3,})\s*([\w.+#-]*)/)
+        const heading = line.match(/^ {0,3}(#{1,6})[ \t]+(.+)$/)
+        const item = line.match(listItem)
+        if (line.trim() && !fence && !heading && !item && !rule.test(line) && !quote.test(line)) {
+          paragraph.push(line)
+          continue
+        }
+        flush()
+        const key = blocks.length
+        if (!line.trim()) {
+          // Preserve paragraph separators in copied plain text.
+          blocks.push(i < lines.length && lines[i].trim() ? '\n\n' : '\n')
+        } else if (fence) {
+          const start = i
+          const close = new RegExp('^ {0,3}' + fence[1][0] + '{' + fence[1].length + ',}\\s*$')
+          while (i < lines.length && !close.test(lines[i])) i++
+          const code = lines.slice(start, i).join('\n')
+          if (i < lines.length) i++
+          blocks.push(h('pre', { className: 'agm-md-pre', 'data-language': fence[2] || undefined, key },
+            h('code', null, code)))
+        } else if (heading) {
+          blocks.push(h('h' + heading[1].length, { key }, markdownInline(heading[2])))
+        } else if (rule.test(line)) {
+          blocks.push(h('hr', { key }))
+        } else if (item) {
+          const ordered = item[1].endsWith('.')
+          const items = [h('li', { key: 0 }, markdownInline(item[2]))]
+          while (i < lines.length) {
+            const next = lines[i].match(listItem)
+            if (!next || next[1].endsWith('.') !== ordered) break
+            items.push(h('li', { key: items.length }, markdownInline(next[2])))
+            i++
+          }
+          blocks.push(h(ordered ? 'ol' : 'ul', { key, start: ordered ? parseInt(item[1], 10) : undefined }, items))
+        } else {
+          const body = [line.replace(quote, '')]
+          while (i < lines.length && quote.test(lines[i])) body.push(lines[i++].replace(quote, ''))
+          blocks.push(h('blockquote', { key }, markdownInline(body.join('\n'))))
+        }
+      }
+      flush()
+      return h('div', { className: 'agm-md' }, blocks)
+    }
+
     function RunCard({ run, t, monitorSessionId, surface, snapshotTime }) {
       const sidebar = surface === 'sidebar'
       const tokens = run.tokens || { input: 0, cacheRead: 0, output: 0, total: 0 }
@@ -1931,15 +2082,19 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
       const last = run.lastStep
       const rawTitle = typeof run.title === 'string' ? run.title.trim() : ''
       let titleInfo = sidebar ? { display: rawTitle } : cleanPromptText(rawTitle)
-      if (!sidebar && titleInfo.boilerplateOnly && steps.length) {
+      const taskText = typeof run.taskText === 'string' && run.taskText.trim() ? run.taskText : ''
+      if (!sidebar && !taskText && titleInfo.boilerplateOnly && steps.length) {
         const realUserStep = steps.find(step => step && step.kind === 'user' && step.text && !cleanPromptText(step.text).boilerplateOnly)
         if (realUserStep) {
           const recovered = cleanPromptText(realUserStep.text)
           titleInfo = { display: recovered.display, raw: rawTitle, tag: '', hadBoilerplate: true, boilerplateOnly: false }
         }
       }
-      const titleDisplay = titleExpanded && rawTitle ? rawTitle : (titleInfo.display || t('untitled'))
-      const titleExpandable = Boolean(rawTitle && (rawTitle.length > 96 || titleInfo.hadBoilerplate))
+      // Legacy unbounded titles can still be unclamped. A stored 110-character title is only a preview.
+      const titleExpandable = Boolean(taskText || (!run.control?.recovered && rawTitle.length > 110))
+      const titleDisplay = titleExpanded && titleExpandable ? (taskText || rawTitle)
+        : (titleInfo.display || taskText.slice(0, 110) || t('untitled'))
+      const taskLabel = titleExpandable && taskToggleLabel(t, taskText, titleExpanded, run.taskTextTruncated)
       const hasTokens = (tokens.input || 0) + (tokens.cacheRead || 0) + (tokens.output || 0) + (tokens.total || 0) > 0
       const updatedTime = clock(run.updatedAt, true)
       const shortTime = clock(run.updatedAt, false)
@@ -2084,7 +2239,7 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
           'data-kind': firstPending ? 'pending' : (runSummary ? 'summary' : 'last'),
           'data-tone': (firstPending || (runSummary && summaryWarn)) ? 'warn' : undefined,
           key: 'summary',
-        }, firstPending ? pendingHeadSummary : previewText)
+        }, firstPending ? pendingHeadSummary : markdownPreview(previewText))
         : null
       const statusBadge = h('span', { className: 'agm-status', 'data-status': status, key: 'status' }, t('status.' + status))
       const caret = h('span', { className: 'agm-caret', 'aria-hidden': 'true', key: 'caret' },
@@ -2133,10 +2288,11 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
       ])
       const answer = runSummary ? h('div', { className: 'agm-summary', 'data-tone': summaryWarn ? 'warn' : undefined, key: 'summary' }, [
         h('div', { className: 'agm-label', key: 'label' }, t('summary')),
-        h('div', { className: 'agm-summary-text', key: 'text' }, runSummary),
+        h('div', { className: 'agm-summary-text', key: 'text' }, isOpen ? renderMarkdown(runSummary) : runSummary),
       ]) : null
       const title = h('div', {
         className: 'agm-title',
+        'data-task': taskText ? 'true' : undefined,
         'data-clamped': titleExpandable && !titleExpanded ? 'true' : undefined,
         'data-boilerplate': titleInfo.boilerplateOnly && !titleExpanded ? 'true' : undefined,
         title: !sidebar && titleExpandable && !titleExpanded ? rawTitle : undefined,
@@ -2144,17 +2300,17 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
       }, [
         h('span', { className: 'agm-title-main', key: 'main' }, [
           titleInfo.tag && !titleExpanded ? h('span', { className: 'agm-prompt-tag', key: 'tag' }, titleInfo.tag) : null,
-          h('span', { className: 'agm-title-text', id: sidebar ? bodyId + '-task' : undefined, key: 'text' }, titleDisplay),
+          h('span', { className: 'agm-title-text', id: bodyId + '-task', key: 'text' }, titleDisplay),
         ]),
         titleExpandable ? h('button', {
           type: 'button',
           className: 'agm-expand-btn',
           'aria-expanded': titleExpanded,
-          'aria-label': sidebar ? t(titleExpanded ? 'sidebar.collapseTask' : 'sidebar.expandTask') : undefined,
-          'aria-controls': sidebar ? bodyId + '-task' : undefined,
+          'aria-label': taskLabel,
+          'aria-controls': bodyId + '-task',
           onClick: () => setTitleExpanded(prev => !prev),
           key: 'expand',
-        }, h(ChevronIcon, { size: 11 })) : null,
+        }, h(ChevronIcon, { size: 11 }), taskText ? taskLabel : null) : null,
       ])
       const interaction = requests.length ? h(InteractionPanel, {
         key: 'interactions',
@@ -2253,11 +2409,13 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
         const elapsed = Number.isFinite(run.startedAt) && run.startedAt > 0 && Number.isFinite(observedAt) && observedAt >= run.startedAt
           ? t('sidebar.elapsed', { duration: duration(observedAt - run.startedAt) })
           : ''
-        const narration = runSummary && last?.text === runSummary ? '' : latest
+        // Logs flatten assistant step previews. Don't repeat the final answer as raw Markdown.
+        const prose = (last?.kind === 'assistant' || last?.kind === 'thinking') && !last.tools?.length
+        const narration = runSummary && (last?.text === runSummary || (prose && status === 'done')) ? '' : latest
         const progress = narration || recentThought
           ? h('div', { className: 'agm-narration', key: 'progress' }, [
-            narration ? h('div', { key: 'last' }, narration) : null,
-            recentThought ? h('div', { key: 'think' }, recentThought) : null,
+            narration ? h('div', { key: 'last' }, prose ? renderMarkdown(narration) : narration) : null,
+            recentThought ? h('div', { key: 'think' }, renderMarkdown(recentThought)) : null,
           ]) : null
         const missingAnswer = status === 'done' && !runSummary
           ? h('div', { className: 'agm-note', key: 'missing' }, t('sidebar.noSummary')) : null
