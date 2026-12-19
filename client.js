@@ -55,7 +55,8 @@ window.__ModuleLoader__.load({
       'defaults.permission': '权限',
       'defaults.permission.readonly': '只读',
       'defaults.permission.allow': '允许',
-      'defaults.permissionNote': '「允许」可修改文件和执行命令。Git 仓库内默认新建独立工作树，仓库外原地运行。只有用户能更改权限。',
+      'defaults.permission.auto': '自动批准',
+      'defaults.permissionNote': '「只读」不可写入；「允许」可修改文件和执行命令，审批会暂停等待你确认；「自动批准」在保留现有沙箱限制下自动放行审批（不会取消沙箱，也不会代答提问）。可写权限在 Git 仓库内默认新建独立工作树，仓库外原地运行。只有用户能更改权限，AI 无法通过工具参数修改。',
       'defaults.save': '保存',
       'defaults.saving': '保存中…',
       'defaults.saved': '默认模型已保存',
@@ -223,7 +224,8 @@ window.__ModuleLoader__.load({
       'defaults.permission': 'Permission',
       'defaults.permission.readonly': 'Read-only',
       'defaults.permission.allow': 'Allow',
-      'defaults.permissionNote': 'Allow lets the agent edit files and run commands. It defaults to a new worktree inside Git and runs in place elsewhere. Only you can change this permission.',
+      'defaults.permission.auto': 'Auto-approve',
+      'defaults.permissionNote': 'Read-only blocks edits; Allow enables edits and commands while pausing for your approval; Auto-approve automatically allows approval requests within the existing sandbox (never removes the sandbox or answers questions). Writable runs default to a new worktree inside Git and run in place elsewhere. Only you can change this permission; the AI cannot.',
       'defaults.save': 'Save',
       'defaults.saving': 'Saving…',
       'defaults.saved': 'Default models saved',
@@ -664,7 +666,7 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
       return { model: chosen.id, effort }
     }
     function normalizePermission(value) {
-      return value === 'readonly' || value === 'allow' ? value : ''
+      return value === 'readonly' || value === 'allow' || value === 'auto' ? value : ''
     }
     function pickSavedSelection(harnessOptions, saved, fallbackPermission) {
       const subagents = subagentState(saved)
@@ -2180,12 +2182,13 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
                 h('span', { className: 'agm-select-wrap' }, [
                   h('select', {
                     className: 'agm-select',
-                    value: selection.permission === 'allow' ? 'allow' : 'readonly',
+                    value: normalizePermission(selection.permission) || 'readonly',
                     onChange: changePermission(name),
                     disabled: busy,
                   }, [
                     h('option', { key: 'readonly', value: 'readonly' }, t('defaults.permission.readonly')),
                     h('option', { key: 'allow', value: 'allow' }, t('defaults.permission.allow')),
+                    h('option', { key: 'auto', value: 'auto' }, t('defaults.permission.auto')),
                   ]),
                   selectChevron(),
                 ]),

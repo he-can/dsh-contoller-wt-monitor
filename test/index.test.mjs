@@ -223,7 +223,7 @@ test('Options and defaults routes expose and persist subagent settings', async (
     assert.equal(invalidPermission.status, 400)
     assert.equal(invalidPermission.body.error, 'invalidPermission')
     assert.equal(invalidPermission.body.harness, 'antigravity')
-    assert.match(invalidPermission.body.message, /permission must be "readonly" or "allow"/)
+    assert.match(invalidPermission.body.message, /permission must be "readonly", "allow", or "auto"/)
 
     const invalid = await callRoute(defaultsRoute, {
       method: 'POST',
