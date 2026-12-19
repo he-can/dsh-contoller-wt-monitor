@@ -761,8 +761,8 @@ test('RunCard hides Stop for log-only, non-running and non-cancellable runs', ()
 
 test('MonitorSection passes the current session id to RunCard and client posts to the cancel route', () => {
   assert.match(source, /\/antigravity-monitor\/cancel/)
-  assert.match(source, /runs\.map\(run => h\(RunCard, \{ key: run\.key, run, t, monitorSessionId \}\)\)/)
-  assert.match(source, /function RunCard\(\{ run, t, monitorSessionId \}\)/)
+  assert.match(source, /runs\.map\(run => h\(RunCard, \{ key: run\.key, run, t, monitorSessionId, surface, snapshotTime: snapshot\.generatedAt \}\)\)/)
+  assert.match(source, /function RunCard\(\{ run, t, monitorSessionId, surface, snapshotTime \}\)/)
   assert.match(source, /\.agm-stop\s*\{[^\n]*var\(--dsw-alias-state-error-primary\)/)
   const zh = source.slice(source.indexOf('const zh = {'), source.indexOf('const en = {'))
   const en = source.slice(source.indexOf('const en = {'), source.indexOf('const CSS = `'))

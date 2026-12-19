@@ -60,6 +60,10 @@ window.__ModuleLoader__.load({
       'details.testUnverified': '未确认退出码',
       'summary': '总结',
       'lastStep': '最后一步',
+      'sidebar.elapsed': '已用 {duration}',
+      'sidebar.noSummary': '没有可用的最终回答',
+      'sidebar.expandTask': '展开任务',
+      'sidebar.collapseTask': '收起任务',
       'tokens.input': '输入 {n}',
       'tokens.cache': '缓存 {n}',
       'tokens.output': '输出 {n}',
@@ -262,6 +266,10 @@ window.__ModuleLoader__.load({
       'details.testUnverified': 'Exit code unverified',
       'summary': 'Summary',
       'lastStep': 'Last step',
+      'sidebar.elapsed': 'Elapsed {duration}',
+      'sidebar.noSummary': 'No final answer available',
+      'sidebar.expandTask': 'Expand task',
+      'sidebar.collapseTask': 'Collapse task',
       'tokens.input': 'in {n}',
       'tokens.cache': 'cache {n}',
       'tokens.output': 'out {n}',
@@ -652,8 +660,61 @@ window.__ModuleLoader__.load({
 .agm-select:disabled, .agm-number:disabled { opacity: 0.48; cursor: default; }
 .agm-select:focus-visible, .agm-number:focus-visible { outline: none; border-color: var(--dsw-alias-state-business-primary); box-shadow: 0 0 0 2px color-mix(in srgb, var(--agm-focus) 28%, transparent); }
 .agm-link-button { padding: 0; border: 0; background: transparent; color: var(--dsw-alias-link, var(--dsw-alias-state-business-primary)); font: inherit; font-weight: 600; cursor: pointer; text-decoration: underline; }
-.agm-section[data-agm-surface='sidebar'] { height: 100%; min-height: 0; box-sizing: border-box; overflow-y: auto; overflow-x: hidden; padding: 10px 12px 24px; gap: 10px; scrollbar-width: thin; }
+.agm-section[data-agm-surface='sidebar'] { --agm-codex: var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-error-primary)); height: 100%; min-height: 0; box-sizing: border-box; overflow-y: auto; overflow-x: hidden; padding: 10px 12px 24px; gap: 10px; scrollbar-width: thin; background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-1)); }
 .agm-section[data-agm-surface='sidebar'] > * { flex-shrink: 0; }
+.agm-section[data-agm-surface='sidebar'] > .agm-runs-list { align-self: center; width: 100%; max-width: 640px; gap: 24px; padding-top: 4px; }
+.agm-turn { --agm-accent: var(--agm-ag); --agm-reply-accent: var(--agm-accent); display: flex; flex-direction: column; gap: 7px; min-width: 0; overflow-wrap: anywhere; }
+.agm-turn[data-harness='codex'] { --agm-accent: var(--agm-codex); }
+.agm-turn[data-status='failed'] { --agm-reply-accent: var(--dsw-alias-state-error-primary); }
+.agm-turn[data-status='interrupted'], .agm-turn[data-awaiting] { --agm-reply-accent: var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-error-primary)); }
+.agm-turn .agm-title { align-self: flex-end; max-width: 90%; padding: 9px 11px; margin-bottom: 3px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 13px 4px 13px 13px; background: var(--dsw-alias-bg-layer-3, var(--dsw-alias-bg-layer-1)); font-weight: 400; font-size: 13px; line-height: 1.55; }
+.agm-turn .agm-title-text { white-space: pre-wrap; }
+.agm-turn .agm-title[data-clamped='true'] .agm-title-text { -webkit-line-clamp: 4; line-clamp: 4; }
+.agm-turn .agm-card-bar { gap: 5px 8px; }
+.agm-turn .agm-run-actions { max-width: 100%; }
+.agm-turn .agm-card-head { flex: 1 1 164px; gap: 8px; padding: 3px; border-radius: 8px; }
+.agm-turn .agm-card-head:hover { background: color-mix(in srgb, var(--agm-accent) 6%, transparent); }
+.agm-avatar { display: grid; place-items: center; flex: 0 0 28px; height: 28px; border: 1px solid color-mix(in srgb, var(--agm-accent) 34%, transparent); border-radius: 50%; background: color-mix(in srgb, var(--agm-accent) 13%, var(--dsw-alias-bg-layer-1)); color: color-mix(in srgb, var(--agm-accent) 70%, var(--dsw-alias-label-primary)); font-size: 13px; font-weight: 700; }
+.agm-turn .agm-head-top { gap: 3px 7px; }
+.agm-turn .agm-harness { padding: 0; border: 0; background: none; color: var(--dsw-alias-label-primary); font-size: 12px; letter-spacing: 0; text-transform: none; }
+.agm-turn .agm-harness::before { content: none; }
+.agm-turn .agm-status { margin-left: 0; }
+.agm-turn .agm-status[data-status='running'] { color: color-mix(in srgb, var(--agm-accent) 74%, var(--dsw-alias-label-primary)); background: color-mix(in srgb, var(--agm-accent) 12%, var(--dsw-alias-bg-layer-1)); }
+.agm-turn[data-awaiting] .agm-status[data-status='running']::before, .agm-turn .agm-awaiting::before { animation: none; }
+.agm-turn .agm-status[data-status='done'] { color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-layer-1); }
+.agm-identity-model { flex: 1 0 100%; min-width: 0; }
+.agm-turn .agm-chip { padding: 0; background: none; color: var(--dsw-alias-label-secondary); }
+.agm-turn .agm-chip[data-kind='effort']::before { content: '·'; margin-inline: 2px 5px; }
+.agm-turn .agm-stop, .agm-turn .agm-expand-btn, .agm-turn .agm-details-toggle { min-height: 26px; }
+.agm-turn .agm-link-button:focus-visible { outline: 2px solid var(--agm-focus); outline-offset: 2px; }
+.agm-reply { display: flex; flex-direction: column; gap: 8px; min-width: 0; margin-inline-end: 3%; padding: 10px; border: 1px solid color-mix(in srgb, var(--agm-reply-accent) 24%, var(--dsw-alias-border-l1)); border-radius: 4px 13px 13px 13px; background: color-mix(in srgb, var(--agm-reply-accent) 3%, var(--dsw-alias-bg-layer-1)); }
+.agm-turn[data-status='running'] .agm-reply, .agm-turn[data-awaiting] .agm-reply { border-color: color-mix(in srgb, var(--agm-reply-accent) 50%, var(--dsw-alias-border-l1)); }
+.agm-turn[data-status='done'] .agm-reply { background: var(--dsw-alias-bg-layer-1); }
+.agm-turn .agm-body { gap: 9px; padding: 0; border: 0; }
+.agm-turn .agm-summary, .agm-turn .agm-head-summary { padding: 0; border: 0; background: none; }
+.agm-turn .agm-summary[data-tone='warn'] { border-inline-start: 2px solid var(--dsw-alias-state-warn-primary, var(--agm-reply-accent)); padding-inline-start: 8px; }
+.agm-turn .agm-summary-text, .agm-turn .agm-head-summary[data-kind='summary'] { color: var(--dsw-alias-label-primary); font-size: 14px; line-height: 1.65; }
+.agm-turn .agm-summary-text { max-height: none; overflow: visible; }
+.agm-turn .agm-head-summary { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.55; }
+.agm-turn .agm-head-summary[data-tone='warn'] { color: var(--dsw-alias-state-warn-label, var(--dsw-alias-label-primary)); }
+.agm-narration { display: flex; flex-direction: column; gap: 4px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.6; white-space: pre-wrap; }
+.agm-turn .agm-details { background: color-mix(in srgb, var(--agm-accent) 4%, var(--dsw-alias-bg-layer-1)); }
+.agm-turn .agm-artifact-title { flex-basis: 84px; }
+.agm-turn .agm-artifact { border-color: var(--dsw-alias-border-l1); }
+.agm-turn .agm-interaction[data-status='pending'] { background: color-mix(in srgb, var(--agm-reply-accent) 8%, var(--dsw-alias-bg-layer-1)); }
+.agm-turn .agm-steps { padding-inline-start: 0; }
+.agm-turn .agm-metrics { padding: 6px 0 0; gap: 3px; border-top: 1px solid var(--dsw-alias-border-l1); border-radius: 0; background: none; }
+.agm-turn .agm-stats-grid { display: flex; flex-wrap: wrap; gap: 2px 9px; }
+.agm-turn .agm-stat, .agm-turn .agm-stat[data-kind='total'] { white-space: normal; color: var(--dsw-alias-label-secondary); font-weight: 400; }
+.agm-turn .agm-context { border: 0; padding: 0; }
+.agm-turn .agm-context-bar { height: 3px; }
+.agm-reply-footer { display: flex; flex-direction: column; gap: 3px; min-width: 0; color: var(--dsw-alias-label-secondary); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.agm-reply-meta { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: center; min-width: 0; }
+.agm-turn .agm-id { flex-shrink: 1; min-width: 0; }
+.agm-turn .agm-control-badge { padding-inline: 0; border: 0; background: none; color: var(--dsw-alias-label-secondary); font-weight: 400; }
+.agm-turn .agm-control-badge + .agm-control-badge::before { content: '·'; margin-inline: 2px 4px; }
+.agm-turn .agm-control-badge[data-tone='error'] { color: var(--dsw-alias-state-error-primary); }
+.agm-turn .agm-control-badge[data-tone='warn'] { color: var(--dsw-alias-state-warn-label, var(--dsw-alias-label-primary)); }
 aside .agm-section[data-agm-surface='panel'] { box-sizing: border-box; max-height: calc(100dvh - 300px); min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; }
 aside .agm-section[data-agm-surface='panel'] > * { flex-shrink: 0; }
 aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscroll-behavior: contain; }
@@ -1563,7 +1624,8 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
         expanded && !hasContent ? h('div', { className: 'agm-note', 'data-kind': 'muted', key: 'empty' }, status === 'running' ? t('details.waiting') : t('details.empty')) : null,
       ])
     }
-    function RunCard({ run, t, monitorSessionId }) {
+    function RunCard({ run, t, monitorSessionId, surface, snapshotTime }) {
+      const sidebar = surface === 'sidebar'
       const tokens = run.tokens || { input: 0, cacheRead: 0, output: 0, total: 0 }
       const steps = run.steps || []
       const status = run.status || 'done'
@@ -1593,7 +1655,7 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
       const isOpen = open || unseenPending
       const hasActiveOrDelivered = pendingRequests.length > 0 || Object.keys(deliveredMap).length > 0
       const pendingKey = pendingRequests.map(req => req.requestId).join('\n')
-      const bodyId = 'agm-run-' + String(run.key || '').replace(/[^A-Za-z0-9_-]/g, '-')
+      const bodyId = (sidebar ? 'agm-sidebar-run-' : 'agm-run-') + String(run.key || '').replace(/[^A-Za-z0-9_-]/g, '-')
       React.useEffect(() => {
         if (previousStatus.current === 'running' && status !== 'running' && !touched.current && !hasActiveOrDelivered) setOpen(false)
         previousStatus.current = status
@@ -1797,8 +1859,8 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
       const errorText = runErrorText(t, run)
       const last = run.lastStep
       const rawTitle = typeof run.title === 'string' ? run.title.trim() : ''
-      let titleInfo = cleanPromptText(rawTitle)
-      if (titleInfo.boilerplateOnly && steps.length) {
+      let titleInfo = sidebar ? { display: rawTitle } : cleanPromptText(rawTitle)
+      if (!sidebar && titleInfo.boilerplateOnly && steps.length) {
         const realUserStep = steps.find(step => step && step.kind === 'user' && step.text && !cleanPromptText(step.text).boilerplateOnly)
         if (realUserStep) {
           const recovered = cleanPromptText(realUserStep.text)
@@ -1931,183 +1993,233 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
       const actionsWide = Boolean(stopRequested || stopFailure)
       const orderedSteps = steps.length > 1 ? [...steps].reverse() : steps
       const showSubRow = Boolean(displayShortId || modelName || effortName || shortTime || controlBadges.length > 0 || (!isOpen && (firstPending || runSummary || summary)))
-      return h('li', {
-        className: 'agm-card',
+      const model = (modelName || effortName) ? h('span', { className: 'agm-model', key: 'model', title: modelText || run.model || '' }, [
+        modelName ? h('span', { className: 'agm-chip', 'data-kind': 'model', key: 'm' }, modelName) : null,
+        effortName ? h('span', { className: 'agm-chip', 'data-kind': 'effort', key: 'e' }, effortName) : null,
+      ]) : null
+      const shortId = displayShortId ? h('span', { className: 'agm-id', key: 'id' }, displayShortId) : null
+      const controls = controlBadges.length > 0 ? h('div', { className: 'agm-control-strip', key: 'control' }, controlBadges) : null
+      const recentThought = sidebar && status === 'running' && !last?.text && last?.kind !== 'user'
+        ? steps.findLast(step => step.think && step.kind !== 'user' && step.kind !== 'system')?.think : ''
+      let latest = summary
+      if (sidebar && last) {
+        if (last.kind === 'user') latest = ''
+        else if (last.text && (last.kind === 'assistant' || last.kind === 'thinking') && !last.tools?.length) latest = last.text
+      }
+      const previewText = runSummary || recentThought || latest
+      const preview = !isOpen && (firstPending || previewText)
+        ? h('span', {
+          className: 'agm-head-summary',
+          'data-kind': firstPending ? 'pending' : (runSummary ? 'summary' : 'last'),
+          'data-tone': (firstPending || (runSummary && summaryWarn)) ? 'warn' : undefined,
+          key: 'summary',
+        }, firstPending ? pendingHeadSummary : previewText)
+        : null
+      const statusBadge = h('span', { className: 'agm-status', 'data-status': status, key: 'status' }, t('status.' + status))
+      const caret = h('span', { className: 'agm-caret', 'aria-hidden': 'true', key: 'caret' },
+        h('svg', { width: 12, height: 12, viewBox: '0 0 12 12', fill: 'none' },
+          h('path', { d: 'M4.5 3L7.5 6L4.5 9', stroke: 'currentColor', strokeWidth: '1.4', strokeLinecap: 'round', strokeLinejoin: 'round' })))
+      const header = h('div', { className: 'agm-card-bar', key: 'bar' }, [
+        h('button', {
+          key: 'head',
+          type: 'button',
+          className: 'agm-card-head',
+          'aria-expanded': isOpen,
+          'aria-controls': bodyId,
+          onClick: toggle,
+        }, [
+          sidebar ? h('span', { className: 'agm-avatar', 'aria-hidden': 'true', key: 'avatar' }, harnessName(run.harness)[0]) : null,
+          h('span', { className: 'agm-head-top', key: 'top' }, [
+            !sidebar ? caret : null,
+            h('span', { className: 'agm-harness', key: 'harness' }, harnessName(run.harness)),
+            sidebar ? statusBadge : null,
+            pendingKind ? h('span', {
+              key: 'awaiting',
+              className: 'agm-awaiting',
+              'data-kind': pendingKind,
+            }, pendingBadgeLabel) : null,
+            !sidebar ? statusBadge : null,
+            sidebar && model ? h('span', { className: 'agm-identity-model', key: 'identity' }, model) : null,
+          ]),
+          sidebar ? caret : null,
+        ]),
+        canCancel ? h('div', { className: 'agm-run-actions', 'data-wide': actionsWide ? 'true' : undefined, key: 'actions' }, [
+          stopRequested
+            ? h('span', { className: 'agm-note', key: 'requested', role: 'status' }, t('run.stopRequested'))
+            : h('button', {
+              type: 'button',
+              className: 'agm-stop',
+              onClick: stop,
+              disabled: stopping,
+            }, [
+              !stopping ? h('svg', { key: 'icon', width: 8, height: 8, viewBox: '0 0 8 8', fill: 'none', 'aria-hidden': 'true' }, [
+                h('rect', { x: '1', y: '1', width: '6', height: '6', rx: '1.2', fill: 'currentColor' }),
+              ]) : null,
+              stopping ? t('run.stopping') : t('run.stop'),
+            ]),
+          stopFailure ? h('span', { className: 'agm-error', key: 'failure', role: 'alert' }, cancelErrorText(t, stopFailure)) : null,
+        ]) : null,
+      ])
+      const answer = runSummary ? h('div', { className: 'agm-summary', 'data-tone': summaryWarn ? 'warn' : undefined, key: 'summary' }, [
+        h('div', { className: 'agm-label', key: 'label' }, t('summary')),
+        h('div', { className: 'agm-summary-text', key: 'text' }, runSummary),
+      ]) : null
+      const title = h('div', {
+        className: 'agm-title',
+        'data-clamped': titleExpandable && !titleExpanded ? 'true' : undefined,
+        'data-boilerplate': titleInfo.boilerplateOnly && !titleExpanded ? 'true' : undefined,
+        title: !sidebar && titleExpandable && !titleExpanded ? rawTitle : undefined,
+        key: 'title',
+      }, [
+        h('span', { className: 'agm-title-main', key: 'main' }, [
+          titleInfo.tag && !titleExpanded ? h('span', { className: 'agm-prompt-tag', key: 'tag' }, titleInfo.tag) : null,
+          h('span', { className: 'agm-title-text', id: sidebar ? bodyId + '-task' : undefined, key: 'text' }, titleDisplay),
+        ]),
+        titleExpandable ? h('button', {
+          type: 'button',
+          className: 'agm-expand-btn',
+          'aria-expanded': titleExpanded,
+          'aria-label': sidebar ? t(titleExpanded ? 'sidebar.collapseTask' : 'sidebar.expandTask') : undefined,
+          'aria-controls': sidebar ? bodyId + '-task' : undefined,
+          onClick: () => setTitleExpanded(prev => !prev),
+          key: 'expand',
+        }, h(ChevronIcon, { size: 11 })) : null,
+      ])
+      const interaction = requests.length ? h(InteractionPanel, {
+        key: 'interactions',
+        requests,
+        deliveredMap,
+        monitorSessionId,
+        runId: run.runId,
+        t,
+        onUserInteracted: handleUserInteracted,
+        onDelivered: handleDelivered,
+      }) : null
+      const lastLine = last ? h('div', { className: 'agm-line', key: 'last' }, [
+        h('span', { className: 'agm-label' }, t('lastStep') + ': '),
+        summary,
+      ]) : null
+      const metrics = (hasTokens || contextText || (!sidebar && (status === 'running' || updatedTime))) ? h('div', { className: 'agm-metrics', key: 'metrics' }, [
+        hasTokens ? h('div', { className: 'agm-stats-grid', key: 'usage' }, [
+          h('span', { className: 'agm-stat', key: 'in' }, t('tokens.input', { n: number(tokens.input) })),
+          h('span', { className: 'agm-stat', key: 'cache' }, t('tokens.cache', { n: number(tokens.cacheRead) })),
+          h('span', { className: 'agm-stat', key: 'out' }, t('tokens.output', { n: number(tokens.output) })),
+          h('span', { className: 'agm-stat', 'data-kind': 'total', key: 'total' }, t('tokens.total', { n: number(tokens.total) })),
+        ]) : (!sidebar && status === 'running' ? h('div', { className: 'agm-metrics-waiting', 'data-state': 'waiting', key: 'waiting' }, [
+          h('span', { className: 'agm-spinner', 'aria-hidden': 'true', key: 'spin' }),
+          h('span', { key: 'label' }, t('refresh.loading')),
+        ]) : null),
+        contextText ? h('div', { className: 'agm-context', 'data-alone': !hasTokens && status !== 'running' ? 'true' : undefined, key: 'context-wrap' }, [
+          h('div', { className: 'agm-context-label', 'data-field': 'context', 'data-level': contextLevel || undefined, key: 'context' }, contextText),
+          contextPercentClamped !== null ? h('div', { className: 'agm-context-bar', key: 'bar', 'aria-hidden': 'true' }, [
+            h('div', {
+              className: 'agm-context-fill',
+              'data-level': contextLevel,
+              'data-nonzero': contextPercentClamped > 0 ? 'true' : 'false',
+              style: { width: contextPercentClamped + '%' },
+            }),
+          ]) : null,
+        ]) : null,
+        !sidebar && updatedTime ? h('div', { className: 'agm-metrics-footer', key: 'time' }, updatedTime) : null,
+      ]) : null
+      const details = showDetailsSection ? h('div', { className: 'agm-details', 'data-open': detailsOpen ? 'true' : 'false', key: 'details' }, [
+        h('button', {
+          type: 'button',
+          className: 'agm-details-toggle',
+          'aria-expanded': detailsOpen,
+          onClick: toggleDetails,
+          key: 'toggle',
+        }, [
+          h('span', { key: 'label' }, t('details.title')),
+          outputTotal > 0 ? h('span', { className: 'agm-details-count', key: 'count' }, String(outputTotal)) : null,
+          outputRunning > 0 ? h('span', { className: 'agm-spinner', 'aria-hidden': 'true', key: 'spin' }) : null,
+          outputFailed > 0 ? h('span', { className: 'agm-details-fail', key: 'fail' }, t('details.failedCount', { count: outputFailed })) : null,
+          h('span', { className: 'agm-details-caret', 'aria-hidden': 'true', key: 'caret' }, h(ChevronIcon, { size: 11 })),
+        ]),
+        detailsOpen ? h('div', { className: 'agm-details-body', key: 'body' }, [
+          detailUnavailableReason && detailItems.length === 0 ? h('div', { className: 'agm-note', 'data-kind': 'muted', key: 'unavail' },
+            t(detailUnavailableReason === 'hydrated'
+              ? 'details.unavailable.hydrated'
+              : (detailUnavailableReason === 'cleared' ? 'details.unavailable.cleared' : 'details.unavailable.generic'))) : null,
+          detailsLoading && !detailsData && !detailUnavailableReason ? h('div', { className: 'agm-loading-row', key: 'loading', role: 'status' }, [
+            h('span', { className: 'agm-spinner', 'aria-hidden': 'true', key: 'spin' }),
+            h('span', { className: 'agm-note', key: 'text' }, t('details.loading')),
+          ]) : null,
+          detailsError ? h('div', { className: 'agm-error', role: 'alert', key: 'error' }, [
+            t('details.loadFailed', { message: detailsError }), ' ',
+            h('button', { type: 'button', className: 'agm-link-button', onClick: retryDetails }, t('details.retry')),
+          ]) : null,
+          detailDropped > 0 ? h('div', { className: 'agm-note', 'data-kind': 'muted', key: 'dropped' }, t('details.dropped', { count: detailDropped })) : null,
+          detailItems.length > 0 ? h('div', { className: 'agm-artifact-list', key: 'list' }, detailItems.map(item => (
+            h(ArtifactItem, {
+              key: item.id,
+              item,
+              expanded: Boolean(expandedItems[item.id]),
+              onToggle: toggleArtifactItem,
+              t,
+            })
+          ))) : null,
+          !detailUnavailableReason && !detailsLoading && !detailsError && detailItems.length === 0
+            ? h('div', { className: 'agm-note', 'data-kind': 'muted', key: 'empty' }, status === 'running' ? t('details.waiting') : t('details.empty'))
+            : null,
+        ]) : null,
+      ]) : null
+      const runError = errorText ? h('div', { className: 'agm-error', key: 'error' }, errorText) : null
+      const stepList = orderedSteps.length > 0 ? h('ol', { className: 'agm-steps', key: 'steps' }, [
+        run.stepCount > steps.length
+          ? h('li', { className: 'agm-steps-hint', key: 'hint' }, t('step.showing', { shown: steps.length, total: run.stepCount }))
+          : null,
+        ...orderedSteps.map((step, index) => h(StepItem, { key: step.index + '-' + index, step, t, isLatest: index === 0 })),
+      ]) : null
+      const time = shortTime ? h('span', { className: 'agm-sub-time', key: 'time', title: updatedTime }, shortTime) : null
+      const cardProps = {
         'data-status': status,
         'data-harness': run.harness,
         'data-awaiting': pendingKind || undefined,
-      }, [
-        h('div', { className: 'agm-card-bar', key: 'bar' }, [
-          h('button', {
-            key: 'head',
-            type: 'button',
-            className: 'agm-card-head',
-            'aria-expanded': isOpen,
-            'aria-controls': bodyId,
-            onClick: toggle,
-          }, [
-            h('span', { className: 'agm-head-top', key: 'top' }, [
-              h('span', { className: 'agm-caret', 'aria-hidden': 'true' }, [
-                h('svg', { width: 12, height: 12, viewBox: '0 0 12 12', fill: 'none' }, [
-                  h('path', { d: 'M4.5 3L7.5 6L4.5 9', stroke: 'currentColor', strokeWidth: '1.4', strokeLinecap: 'round', strokeLinejoin: 'round' }),
-                ]),
-              ]),
-              h('span', { className: 'agm-harness' }, harnessName(run.harness)),
-              pendingKind ? h('span', {
-                key: 'awaiting',
-                className: 'agm-awaiting',
-                'data-kind': pendingKind,
-              }, pendingBadgeLabel) : null,
-              h('span', { className: 'agm-status', 'data-status': status }, t('status.' + status)),
+      }
+      if (sidebar) {
+        const observedAt = status === 'running' ? (snapshotTime || run.updatedAt) : run.updatedAt
+        const elapsed = Number.isFinite(run.startedAt) && run.startedAt > 0 && Number.isFinite(observedAt) && observedAt >= run.startedAt
+          ? t('sidebar.elapsed', { duration: duration(observedAt - run.startedAt) })
+          : ''
+        const narration = runSummary && last?.text === runSummary ? '' : latest
+        const progress = narration || recentThought
+          ? h('div', { className: 'agm-narration', key: 'progress' }, [
+            narration ? h('div', { key: 'last' }, narration) : null,
+            recentThought ? h('div', { key: 'think' }, recentThought) : null,
+          ]) : null
+        const missingAnswer = status === 'done' && !runSummary
+          ? h('div', { className: 'agm-note', key: 'missing' }, t('sidebar.noSummary')) : null
+        return h('li', { ...cardProps, className: 'agm-turn' }, [
+          title,
+          header,
+          h('div', { className: 'agm-reply', key: 'reply' }, [
+            warningList,
+            runError,
+            missingAnswer,
+            preview,
+            h('div', { className: 'agm-body', key: 'body', id: bodyId, hidden: !isOpen }, [
+              answer, interaction, progress, details, stepList, metrics,
             ]),
-          ]),
-          canCancel ? h('div', { className: 'agm-run-actions', 'data-wide': actionsWide ? 'true' : undefined, key: 'actions' }, [
-            stopRequested
-              ? h('span', { className: 'agm-note', key: 'requested' }, t('run.stopRequested'))
-              : h('button', {
-                type: 'button',
-                className: 'agm-stop',
-                onClick: stop,
-                disabled: stopping,
-              }, [
-                !stopping ? h('svg', { key: 'icon', width: 8, height: 8, viewBox: '0 0 8 8', fill: 'none', 'aria-hidden': 'true' }, [
-                  h('rect', { x: '1', y: '1', width: '6', height: '6', rx: '1.2', fill: 'currentColor' }),
-                ]) : null,
-                stopping ? t('run.stopping') : t('run.stop'),
-              ]),
-            stopFailure ? h('span', { className: 'agm-error', key: 'failure' }, cancelErrorText(t, stopFailure)) : null,
-          ]) : null,
-        ]),
-        showSubRow ? h('div', { className: 'agm-card-sub', key: 'sub', onClick: toggle }, [
-          (displayShortId || modelName || effortName || shortTime) ? h('div', { className: 'agm-sub-meta', key: 'meta' }, [
-            displayShortId ? h('span', { className: 'agm-id', key: 'id' }, displayShortId) : null,
-            (modelName || effortName) ? h('span', { className: 'agm-model', key: 'model', title: modelText || run.model || '' }, [
-              modelName ? h('span', { className: 'agm-chip', 'data-kind': 'model', key: 'm' }, modelName) : null,
-              effortName ? h('span', { className: 'agm-chip', 'data-kind': 'effort', key: 'e' }, effortName) : null,
+            (shortId || time || elapsed || controls) ? h('footer', { className: 'agm-reply-footer', key: 'footer' }, [
+              (shortId || time || elapsed) ? h('div', { className: 'agm-reply-meta', key: 'meta' }, [
+                shortId, elapsed ? h('span', { key: 'elapsed' }, elapsed) : null, time,
+              ]) : null,
+              controls,
             ]) : null,
-            !isOpen && shortTime ? h('span', { className: 'agm-sub-time', key: 'time', title: updatedTime || undefined }, shortTime) : null,
-          ]) : null,
-          controlBadges.length > 0 ? h('div', { className: 'agm-control-strip', key: 'control' }, controlBadges) : null,
-          !isOpen && (firstPending || runSummary || summary)
-            ? h('span', {
-              className: 'agm-head-summary',
-              'data-kind': firstPending ? 'pending' : (runSummary ? 'summary' : 'last'),
-              'data-tone': (firstPending || (runSummary && summaryWarn)) ? 'warn' : undefined,
-              key: 'summary',
-            }, firstPending ? pendingHeadSummary : (runSummary || summary))
-            : null,
+          ]),
+        ])
+      }
+      return h('li', { ...cardProps, className: 'agm-card' }, [
+        header,
+        showSubRow ? h('div', { className: 'agm-card-sub', key: 'sub', onClick: toggle }, [
+          (shortId || model || time) ? h('div', { className: 'agm-sub-meta', key: 'meta' }, [shortId, model, !isOpen ? time : null]) : null,
+          controls,
+          preview,
         ]) : null,
         warningList,
         h('div', { className: 'agm-body', key: 'body', id: bodyId, hidden: !isOpen }, [
-          runSummary ? h('div', { className: 'agm-summary', 'data-tone': summaryWarn ? 'warn' : undefined, key: 'summary' }, [
-            h('div', { className: 'agm-label', key: 'label' }, t('summary')),
-            h('div', { className: 'agm-summary-text', key: 'text' }, runSummary),
-          ]) : null,
-          h('div', {
-            className: 'agm-title',
-            'data-clamped': titleExpandable && !titleExpanded ? 'true' : undefined,
-            'data-boilerplate': titleInfo.boilerplateOnly && !titleExpanded ? 'true' : undefined,
-            title: titleExpandable && !titleExpanded ? rawTitle : undefined,
-            key: 'title',
-          }, [
-            h('span', { className: 'agm-title-main', key: 'main' }, [
-              titleInfo.tag && !titleExpanded ? h('span', { className: 'agm-prompt-tag', key: 'tag' }, titleInfo.tag) : null,
-              h('span', { className: 'agm-title-text', key: 'text' }, titleDisplay),
-            ]),
-            titleExpandable ? h('button', {
-              type: 'button',
-              className: 'agm-expand-btn',
-              'aria-expanded': titleExpanded,
-              onClick: () => setTitleExpanded(prev => !prev),
-              key: 'expand',
-            }, h(ChevronIcon, { size: 11 })) : null,
-          ]),
-          ...(requests.length ? [h(InteractionPanel, {
-            key: 'interactions',
-            requests,
-            deliveredMap,
-            monitorSessionId,
-            runId: run.runId,
-            t,
-            onUserInteracted: handleUserInteracted,
-            onDelivered: handleDelivered,
-          })] : []),
-          last ? h('div', { className: 'agm-line', key: 'last' }, [
-            h('span', { className: 'agm-label' }, t('lastStep') + ': '),
-            summary,
-          ]) : null,
-          (hasTokens || contextText || status === 'running' || updatedTime) ? h('div', { className: 'agm-metrics', key: 'metrics' }, [
-            hasTokens ? h('div', { className: 'agm-stats-grid', key: 'usage' }, [
-              h('span', { className: 'agm-stat', key: 'in' }, t('tokens.input', { n: number(tokens.input) })),
-              h('span', { className: 'agm-stat', key: 'cache' }, t('tokens.cache', { n: number(tokens.cacheRead) })),
-              h('span', { className: 'agm-stat', key: 'out' }, t('tokens.output', { n: number(tokens.output) })),
-              h('span', { className: 'agm-stat', 'data-kind': 'total', key: 'total' }, t('tokens.total', { n: number(tokens.total) })),
-            ]) : (status === 'running' ? h('div', { className: 'agm-metrics-waiting', 'data-state': 'waiting', key: 'waiting' }, [
-              h('span', { className: 'agm-spinner', 'aria-hidden': 'true', key: 'spin' }),
-              h('span', { key: 'label' }, t('refresh.loading')),
-            ]) : null),
-            contextText ? h('div', { className: 'agm-context', 'data-alone': !hasTokens && status !== 'running' ? 'true' : undefined, key: 'context-wrap' }, [
-              h('div', { className: 'agm-context-label', 'data-field': 'context', 'data-level': contextLevel || undefined, key: 'context' }, contextText),
-              contextPercentClamped !== null ? h('div', { className: 'agm-context-bar', key: 'bar', 'aria-hidden': 'true' }, [
-                h('div', {
-                  className: 'agm-context-fill',
-                  'data-level': contextLevel,
-                  'data-nonzero': contextPercentClamped > 0 ? 'true' : 'false',
-                  style: { width: contextPercentClamped + '%' },
-                }),
-              ]) : null,
-            ]) : null,
-            updatedTime ? h('div', { className: 'agm-metrics-footer', key: 'time' }, updatedTime) : null,
-          ]) : null,
-          showDetailsSection ? h('div', { className: 'agm-details', 'data-open': detailsOpen ? 'true' : 'false', key: 'details' }, [
-            h('button', {
-              type: 'button',
-              className: 'agm-details-toggle',
-              'aria-expanded': detailsOpen,
-              onClick: toggleDetails,
-              key: 'toggle',
-            }, [
-              h('span', { key: 'label' }, t('details.title')),
-              outputTotal > 0 ? h('span', { className: 'agm-details-count', key: 'count' }, String(outputTotal)) : null,
-              outputRunning > 0 ? h('span', { className: 'agm-spinner', 'aria-hidden': 'true', key: 'spin' }) : null,
-              outputFailed > 0 ? h('span', { className: 'agm-details-fail', key: 'fail' }, t('details.failedCount', { count: outputFailed })) : null,
-              h('span', { className: 'agm-details-caret', 'aria-hidden': 'true', key: 'caret' }, h(ChevronIcon, { size: 11 })),
-            ]),
-            detailsOpen ? h('div', { className: 'agm-details-body', key: 'body' }, [
-              detailUnavailableReason && detailItems.length === 0 ? h('div', { className: 'agm-note', 'data-kind': 'muted', key: 'unavail' },
-                t(detailUnavailableReason === 'hydrated'
-                  ? 'details.unavailable.hydrated'
-                  : (detailUnavailableReason === 'cleared' ? 'details.unavailable.cleared' : 'details.unavailable.generic'))) : null,
-              detailsLoading && !detailsData && !detailUnavailableReason ? h('div', { className: 'agm-loading-row', key: 'loading', role: 'status' }, [
-                h('span', { className: 'agm-spinner', 'aria-hidden': 'true', key: 'spin' }),
-                h('span', { className: 'agm-note', key: 'text' }, t('details.loading')),
-              ]) : null,
-              detailsError ? h('div', { className: 'agm-error', role: 'alert', key: 'error' }, [
-                t('details.loadFailed', { message: detailsError }), ' ',
-                h('button', { type: 'button', className: 'agm-link-button', onClick: retryDetails }, t('details.retry')),
-              ]) : null,
-              detailDropped > 0 ? h('div', { className: 'agm-note', 'data-kind': 'muted', key: 'dropped' }, t('details.dropped', { count: detailDropped })) : null,
-              detailItems.length > 0 ? h('div', { className: 'agm-artifact-list', key: 'list' }, detailItems.map(item => (
-                h(ArtifactItem, {
-                  key: item.id,
-                  item,
-                  expanded: Boolean(expandedItems[item.id]),
-                  onToggle: toggleArtifactItem,
-                  t,
-                })
-              ))) : null,
-              !detailUnavailableReason && !detailsLoading && !detailsError && detailItems.length === 0
-                ? h('div', { className: 'agm-note', 'data-kind': 'muted', key: 'empty' }, status === 'running' ? t('details.waiting') : t('details.empty'))
-                : null,
-            ]) : null,
-          ]) : null,
-          errorText ? h('div', { className: 'agm-error', key: 'error' }, errorText) : null,
-          orderedSteps.length > 0 ? h('ol', { className: 'agm-steps', key: 'steps' }, [
-            run.stepCount > steps.length
-              ? h('li', { className: 'agm-steps-hint', key: 'hint' }, t('step.showing', { shown: steps.length, total: run.stepCount }))
-              : null,
-            ...orderedSteps.map((step, index) => h(StepItem, { key: step.index + '-' + index, step, t, isLatest: index === 0 })),
-          ]) : null,
+          answer, title, ...(interaction ? [interaction] : []), lastLine, metrics, details, runError, stepList,
         ]),
       ])
     }
@@ -3004,7 +3116,7 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
           h('div', { className: 'agm-note', 'data-kind': 'muted', key: 'hint' }, t('empty.hint')),
         ]) : null,
         runs.length ? h('ul', { key: 'runs', className: 'agm-runs-list' },
-          runs.map(run => h(RunCard, { key: run.key, run, t, monitorSessionId }))) : null,
+          runs.map(run => h(RunCard, { key: run.key, run, t, monitorSessionId, surface, snapshotTime: snapshot.generatedAt }))) : null,
         snapshot && snapshot.diagnostics && snapshot.diagnostics.length
           ? h('div', { className: 'agm-note', 'data-kind': 'muted', key: 'diag' }, snapshot.diagnostics.join(' | '))
           : null,
