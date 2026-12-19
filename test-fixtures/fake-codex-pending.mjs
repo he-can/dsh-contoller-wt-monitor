@@ -110,6 +110,14 @@ rl.on('line', (line) => {
     return
   }
 
+  if (message.method === 'thread/resume') {
+    activeThreadId = typeof message.params?.threadId === 'string' && message.params.threadId
+      ? message.params.threadId
+      : 'thread-pending-1'
+    send({ jsonrpc: '2.0', id: message.id, result: { thread: { id: activeThreadId } } })
+    return
+  }
+
   if (message.method === 'turn/start') {
     activeTurnId = 'turn-pending-1'
     send({ jsonrpc: '2.0', id: message.id, result: { turn: { id: activeTurnId } } })

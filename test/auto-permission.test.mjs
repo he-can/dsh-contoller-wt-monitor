@@ -23,7 +23,7 @@ import { DEFAULT_CONFIG, normalizeConfig } from '../lib/monitor.js'
 import { Launcher, validateLaunchInput } from '../lib/launcher.js'
 import { LedgerStore, normalizeLedgerRun } from '../lib/ledger.js'
 import { createExternalToolDefinitions, formatModelList } from '../lib/ai-tools.js'
-import { ACP_ARGS, requestHandler as acpRequestHandler, runAntigravity } from '../lib/acp.js'
+import { ACP_ARGS, ACP_FULL_ACCESS_ARGS, acpArgsForPermission, requestHandler as acpRequestHandler, runAntigravity } from '../lib/acp.js'
 import { codexThreadPolicy, requestHandler as codexRequestHandler, runCodex } from '../lib/codex.js'
 import {
   commitAll,
@@ -88,78 +88,109 @@ const LIVE_OPTIONS = {
   },
 }
 
-test('defaults and config support auto permission while keeping readonly default and rejecting invalid values', (t) => {
-  assert.deepEqual(PERMISSIONS, ['readonly', 'allow', 'auto'])
+test('defaults and config support readonly/auto/allow order, v1->v2 migration, and stat-cached idempotency', (t) => {
+  assert.deepEqual(PERMISSIONS, ['readonly', 'auto', 'allow'])
   assert.equal(normalizePermission('readonly'), 'readonly')
-  assert.equal(normalizePermission('allow'), 'allow')
   assert.equal(normalizePermission('auto'), 'auto')
+  assert.equal(normalizePermission('allow'), 'allow')
   assert.equal(normalizePermission('AUTO'), undefined)
   assert.equal(normalizePermission('danger-full-access'), undefined)
 
   assert.equal(isWritablePermission('readonly'), false)
-  assert.equal(isWritablePermission('allow'), true)
   assert.equal(isWritablePermission('auto'), true)
+  assert.equal(isWritablePermission('allow'), true)
   assert.equal(isWritablePermission('other'), false)
 
   assert.equal(DEFAULT_CONFIG.defaultPermission, 'readonly')
   assert.equal(normalizeConfig().defaultPermission, 'readonly')
-  assert.equal(normalizeConfig({ defaultPermission: 'allow' }).defaultPermission, 'allow')
   assert.equal(normalizeConfig({ defaultPermission: 'auto' }).defaultPermission, 'auto')
+  assert.equal(normalizeConfig({ defaultPermission: 'allow' }).defaultPermission, 'allow')
   assert.equal(normalizeConfig({ defaultPermission: 'full' }).defaultPermission, 'readonly')
 
   const valid = validateDefaultsInput({
     harnesses: {
       antigravity: { model: 'gemini-4-neon', effort: 'high', permission: 'auto' },
-      codex: { model: 'gpt-x', effort: 'high', permission: 'auto' },
+      codex: { model: 'gpt-x', effort: 'high', permission: 'allow' },
     },
   })
   assert.equal(valid.error, undefined)
   assert.equal(valid.value.harnesses.antigravity.permission, 'auto')
-  assert.equal(valid.value.harnesses.codex.permission, 'auto')
+  assert.equal(valid.value.harnesses.codex.permission, 'allow')
 
   const invalid = validateDefaultsInput({
     harnesses: { codex: { model: 'gpt-x', effort: 'high', permission: 'full-access' } },
   })
   assert.equal(invalid.error, 'invalidPermission')
   assert.equal(invalid.harness, 'codex')
-  assert.match(invalid.message, /"readonly", "allow", or "auto"/)
+  assert.match(invalid.message, /"readonly", "auto", or "allow"/)
 
   const temp = createTempRoot('agm-auto-defaults-')
   t.after(() => removeTree(temp))
   const file = path.join(temp, 'defaults.json')
-  const saved = writeDefaults(file, {
+  // Legacy v1 file: old allow -> auto, old auto -> auto, readonly -> readonly.
+  fs.writeFileSync(file, JSON.stringify({
+    version: 1,
     harnesses: {
-      antigravity: { model: 'gemini-4-neon', effort: 'high', permission: 'auto' },
+      antigravity: { model: 'gemini-4-neon', effort: 'high', permission: 'allow' },
+      codex: { model: 'gpt-x', effort: 'high', permission: 'auto' },
+    },
+  }), 'utf8')
+  const store = new DefaultsStore(file)
+  const migratedRead1 = store.read()
+  const migratedRead2 = store.read()
+  assert.equal(migratedRead1.version, 2)
+  assert.equal(migratedRead1.harnesses.antigravity.permission, 'auto', 'v1 allow migrates safely to auto')
+  assert.equal(migratedRead1.harnesses.codex.permission, 'auto')
+  assert.deepEqual(migratedRead2, migratedRead1, 'stat-cached repeat read returns identical migrated v2 snapshot')
+
+  // Model-only merge over legacy v1 read does NOT escalate allow to full access.
+  const mergedFromLegacy = mergeDefaults(migratedRead1, {
+    antigravity: { model: 'gemini-4-neon', effort: 'low' },
+  })
+  assert.equal(mergedFromLegacy.version, 2)
+  assert.equal(mergedFromLegacy.harnesses.antigravity.permission, 'auto')
+  store.write(mergedFromLegacy)
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).version, 2)
+  assert.equal(store.read().harnesses.antigravity.permission, 'auto')
+
+  // New v2 allow persists and survives read/cache/merge.
+  const saved = writeDefaults(file, {
+    version: 2,
+    harnesses: {
+      antigravity: { model: 'gemini-4-neon', effort: 'high', permission: 'allow' },
       codex: { model: 'gpt-x', effort: 'high', permission: 'invalid' },
     },
   })
-  assert.equal(saved.harnesses.antigravity.permission, 'auto')
+  assert.equal(saved.version, 2)
+  assert.equal(saved.harnesses.antigravity.permission, 'allow')
   assert.equal('permission' in saved.harnesses.codex, false)
 
   const read = readDefaults(file)
-  assert.equal(read.harnesses.antigravity.permission, 'auto')
-  const store = new DefaultsStore(file)
-  assert.equal(store.read().harnesses.antigravity.permission, 'auto')
+  assert.equal(read.version, 2)
+  assert.equal(read.harnesses.antigravity.permission, 'allow')
+  assert.equal(store.read().harnesses.antigravity.permission, 'allow')
 
   const merged = mergeDefaults(read, {
     antigravity: { model: 'gemini-4-neon', effort: 'low' },
     codex: { model: 'gpt-x', effort: 'high', permission: 'auto' },
   })
-  assert.equal(merged.harnesses.antigravity.permission, 'auto', 'model/effort-only merge keeps saved auto')
+  assert.equal(merged.version, 2)
+  assert.equal(merged.harnesses.antigravity.permission, 'allow', 'model/effort-only merge keeps saved v2 allow')
   assert.equal(merged.harnesses.codex.permission, 'auto')
 
   const resolvedFromSaved = resolveDefaults(LIVE_OPTIONS, merged)
-  assert.equal(resolvedFromSaved.antigravity.permission, 'auto')
+  assert.equal(resolvedFromSaved.antigravity.permission, 'allow')
   assert.equal(resolvedFromSaved.codex.permission, 'auto')
 
-  const resolvedFromConfig = resolveDefaults({ ...LIVE_OPTIONS, defaultPermission: 'auto' }, { version: 1, harnesses: {} })
+  const resolvedFromConfig = resolveDefaults({ ...LIVE_OPTIONS, defaultPermission: 'auto' }, { version: 2, harnesses: {} })
   assert.equal(resolvedFromConfig.antigravity.permission, 'auto')
   assert.equal(resolvedFromConfig.codex.permission, 'auto')
 
-  const normalized = normalizeSavedDefaults({
-    harnesses: { codex: { model: 'gpt-x', effort: 'high', permission: 'auto' } },
+  const normalizedUnversioned = normalizeSavedDefaults({
+    harnesses: { codex: { model: 'gpt-x', effort: 'high', permission: 'allow' } },
   })
-  assert.equal(normalized.harnesses.codex.permission, 'auto')
+  assert.equal(normalizedUnversioned.version, 2)
+  assert.equal(normalizedUnversioned.harnesses.codex.permission, 'auto')
 })
 
 test('validateLaunchInput, ledger, and AI tools accept auto without exposing a model permission argument', async () => {
@@ -336,6 +367,94 @@ test('auto permission behaves as writable for M3 worktree creation, write lease,
   assert.equal(plainRes.workspace.writable, true)
   assert.equal(plainRes.workspace.degraded, 'notGit')
   await h3.launcher.runs.get(plainRes.runId).promise
+})
+
+test('new v2 allow creates managed worktree/lease and persists across reload; legacy v1 allow run continues as auto', async (t) => {
+  const root = createTempRoot('agm-allow-mig-')
+  const launchers = []
+  t.after(() => {
+    for (const launcher of launchers) launcher.stop()
+    removeTree(root)
+  })
+  const repo = initRepo(path.join(root, 'source'))
+  writeRepoFile(repo, 'src/a.txt', 'hello\n')
+  commitAll(repo, 'init')
+
+  const controlled = createControlledRunner()
+  const h1 = createWorkspaceTestHarness({
+    root,
+    sourceCwd: repo,
+    permission: 'allow',
+    ledger: true,
+    runners: { codex: controlled.runner },
+  })
+  launchers.push(h1.launcher)
+
+  const startRes = JSON.parse(await h1.tools.start.execute({ agent: 'codex', prompt: 'full access work' }, h1.execFor('s1')))
+  assert.equal(startRes.workspace.mode, 'worktree')
+  assert.equal(startRes.workspace.writable, true)
+  assert.equal(startRes.workspace.leased, true)
+  const call0 = await controlled.waitForCall(0)
+  assert.equal(call0.permission, 'allow')
+  call0.onStart('thread-allow-v2')
+  controlled.settleCall(0, { finalText: 'done' })
+  await h1.launcher.runs.get(startRes.runId).promise
+
+  const ledgerFile = path.join(h1.dataRoot, 'ledger.json')
+  const v2Ledger = JSON.parse(fs.readFileSync(ledgerFile, 'utf8'))
+  assert.equal(v2Ledger.schemaVersion, 2)
+  assert.equal(v2Ledger.runs[0].permission, 'allow')
+  h1.launcher.stop()
+
+  // Simulate a legacy v1 record (schemaVersion 1 with allow) after the first launcher stops.
+  const legacyV1Run = {
+    ...v2Ledger.runs[0],
+    id: 'legacy-run-1',
+    cwd: repo,
+    externalId: 'thread-legacy-1',
+    permission: 'allow',
+    workspace: { mode: 'in-place', owned: false, writable: true, leased: false },
+  }
+  fs.writeFileSync(ledgerFile, JSON.stringify({
+    schemaVersion: 1,
+    updatedAt: v2Ledger.updatedAt,
+    revision: v2Ledger.revision + 1,
+    runs: [legacyV1Run],
+    outbox: [],
+  }, null, 2) + '\n', 'utf8')
+
+  const hLegacy = createWorkspaceTestHarness({
+    root,
+    sourceCwd: repo,
+    permission: 'readonly',
+    ledger: true,
+    runners: { codex: controlled.runner },
+  })
+  launchers.push(hLegacy.launcher)
+  assert.equal(hLegacy.launcher.runs.get('legacy-run-1').permission, 'auto', 'v1 allow run migrates to auto on load')
+  await hLegacy.tools.continue.execute({ runId: 'legacy-run-1', prompt: 'continue legacy' }, hLegacy.execFor('s1'))
+  const callLegacy = await controlled.waitForCall(1)
+  assert.equal(callLegacy.permission, 'auto', 'continued legacy allow run inherits auto, not full access')
+  controlled.settleCall(1, { finalText: 'continued' })
+  await hLegacy.launcher.runs.get('legacy-run-1').promise
+  hLegacy.launcher.stop()
+
+  // New v2 allow run persists and continues as allow even when defaults revert to readonly.
+  fs.writeFileSync(ledgerFile, JSON.stringify(v2Ledger, null, 2) + '\n', 'utf8')
+  const hV2 = createWorkspaceTestHarness({
+    root,
+    sourceCwd: repo,
+    permission: 'readonly',
+    ledger: true,
+    runners: { codex: controlled.runner },
+  })
+  launchers.push(hV2.launcher)
+  assert.equal(hV2.launcher.runs.get(startRes.runId).permission, 'allow')
+  await hV2.tools.continue.execute({ runId: startRes.runId, prompt: 'continue allow' }, hV2.execFor('s1'))
+  const callV2 = await controlled.waitForCall(2)
+  assert.equal(callV2.permission, 'allow', 'continued v2 allow run inherits full access')
+  controlled.settleCall(2, { finalText: 'continued v2' })
+  await hV2.launcher.runs.get(startRes.runId).promise
 })
 
 test('Antigravity ACP auto mode selects allow_once then allow_always without callback, fails closed otherwise, and keeps --sandbox', async (t) => {
@@ -518,6 +637,58 @@ rl.on('line', (line) => {
   assert.equal(sandboxRun.finalText, 'SANDBOX_OK')
   assert.deepEqual(JSON.parse(fs.readFileSync(argvFile, 'utf8')), ['acp', '--process-per-session', '--sandbox'])
 
+  // Full access (allow) removes --sandbox and adds --dangerously-skip-permissions on both start and resume.
+  assert.deepEqual(ACP_FULL_ACCESS_ARGS, ['acp', '--process-per-session', '--dangerously-skip-permissions'])
+  assert.deepEqual(acpArgsForPermission('readonly'), ['acp', '--process-per-session', '--sandbox'])
+  assert.deepEqual(acpArgsForPermission('auto'), ['acp', '--process-per-session', '--sandbox'])
+  assert.deepEqual(acpArgsForPermission('allow'), ['acp', '--process-per-session', '--dangerously-skip-permissions'])
+
+  const allowRun = await runAntigravity({
+    command: argvSpyScript,
+    cwd: temp,
+    model: 'gemini-4-neon',
+    effort: 'high',
+    prompt: 'check allow argv',
+    permission: 'allow',
+    timeoutMs: 8000,
+  })
+  assert.equal(allowRun.finalText, 'SANDBOX_OK')
+  const allowArgv = JSON.parse(fs.readFileSync(argvFile, 'utf8'))
+  assert.deepEqual(allowArgv, ['acp', '--process-per-session', '--dangerously-skip-permissions'])
+  assert.equal(allowArgv.includes('--sandbox'), false)
+
+  const allowResumeArgvFile = path.join(temp, 'acp-resume-argv.json')
+  const resumeSpyScript = path.join(temp, 'fake-acp-resume-argv.mjs')
+  fs.writeFileSync(resumeSpyScript, `
+import fs from 'node:fs'
+import readline from 'node:readline'
+fs.writeFileSync(${JSON.stringify(allowResumeArgvFile)}, JSON.stringify(process.argv.slice(2)), 'utf8')
+const send = (p) => process.stdout.write(JSON.stringify(p) + '\\n')
+const rl = readline.createInterface({ input: process.stdin })
+rl.on('line', (line) => {
+  const m = JSON.parse(line)
+  if (m.method === 'initialize') return send({ jsonrpc: '2.0', id: m.id, result: {} })
+  if (m.method === 'session/resume') return send({ jsonrpc: '2.0', id: m.id, result: { sessionId: m.params.sessionId } })
+  if (m.method === 'session/prompt') {
+    send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: m.params.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'RESUME_ALLOW_OK' } } } })
+    return send({ jsonrpc: '2.0', id: m.id, result: { stopReason: 'end_turn' } })
+  }
+  if (m.id !== undefined) send({ jsonrpc: '2.0', id: m.id, result: {} })
+})
+`, 'utf8')
+  const allowResumeRun = await runAntigravity({
+    command: resumeSpyScript,
+    cwd: temp,
+    model: 'gemini-4-neon',
+    effort: 'high',
+    prompt: 'resume allow',
+    permission: 'allow',
+    resumeSessionId: 's-resume-allow',
+    timeoutMs: 8000,
+  })
+  assert.equal(allowResumeRun.finalText, 'RESUME_ALLOW_OK')
+  assert.deepEqual(JSON.parse(fs.readFileSync(allowResumeArgvFile, 'utf8')), ['acp', '--process-per-session', '--dangerously-skip-permissions'])
+
   // Launcher integration: auto ACP approval creates zero pending interactions and zero interaction notices.
   const notices = []
   const launcher = new Launcher({
@@ -550,32 +721,32 @@ rl.on('line', (line) => {
   assert.equal(notices.length, 0)
 })
 
-test('Codex auto mode uses never + workspace-write on start and resume, fails closed on unexpected approvals, and keeps userInput user-only', async (t) => {
+test('Codex auto uses on-request + workspace-write, allow uses never + danger-full-access, and userInput stays user-only', async (t) => {
   assert.deepEqual(codexThreadPolicy('readonly'), { approvalPolicy: 'never', sandbox: 'read-only' })
-  assert.deepEqual(codexThreadPolicy('allow'), { approvalPolicy: 'on-request', sandbox: 'workspace-write' })
-  assert.deepEqual(codexThreadPolicy('auto'), { approvalPolicy: 'never', sandbox: 'workspace-write' })
+  assert.deepEqual(codexThreadPolicy('auto'), { approvalPolicy: 'on-request', sandbox: 'workspace-write' })
+  assert.deepEqual(codexThreadPolicy('allow'), { approvalPolicy: 'never', sandbox: 'danger-full-access' })
   assert.deepEqual(codexThreadPolicy('unknown'), { approvalPolicy: 'never', sandbox: 'read-only' })
 
-  // Unit checks on codexRequestHandler('auto', ...):
+  // Unit checks on codexRequestHandler('allow', ...): unexpected approvals fail closed without callback.
   let approvalCbCalls = 0
-  const autoCodexHandler = codexRequestHandler('auto', async (descriptor) => {
+  const allowCodexHandler = codexRequestHandler('allow', async (descriptor) => {
     approvalCbCalls += 1
     assert.equal(descriptor.type, 'question')
     return { status: 'answered', decision: { answers: { q1: ['Yes'] } } }
   })
-  assert.deepEqual(autoCodexHandler('item/commandExecution/requestApproval', { command: 'rm -rf /' }), { decision: 'decline' })
-  assert.deepEqual(autoCodexHandler('item/commandExecution/requestApproval', { command: 'ls', availableDecisions: ['cancel'] }), { decision: 'cancel' })
-  assert.deepEqual(autoCodexHandler('item/fileChange/requestApproval', { reason: 'outside' }), { decision: 'decline' })
-  assert.deepEqual(autoCodexHandler('execCommandApproval', { command: ['ls'] }), { decision: 'abort' })
-  assert.deepEqual(autoCodexHandler('applyPatchApproval', { fileChanges: {} }), { decision: 'abort' })
-  assert.deepEqual(autoCodexHandler('item/permissions/requestApproval', { permissions: { network: true } }), { permissions: {}, scope: 'turn' })
-  assert.deepEqual(autoCodexHandler('mcpServer/elicitation/request', {}), { action: 'decline', content: null, _meta: null })
-  assert.equal(approvalCbCalls, 0, 'unexpected approvals/permissions/elicitation must not call requestDecision under auto')
+  assert.deepEqual(allowCodexHandler('item/commandExecution/requestApproval', { command: 'rm -rf /' }), { decision: 'decline' })
+  assert.deepEqual(allowCodexHandler('item/commandExecution/requestApproval', { command: 'ls', availableDecisions: ['cancel'] }), { decision: 'cancel' })
+  assert.deepEqual(allowCodexHandler('item/fileChange/requestApproval', { reason: 'outside' }), { decision: 'decline' })
+  assert.deepEqual(allowCodexHandler('execCommandApproval', { command: ['ls'] }), { decision: 'abort' })
+  assert.deepEqual(allowCodexHandler('applyPatchApproval', { fileChanges: {} }), { decision: 'abort' })
+  assert.deepEqual(allowCodexHandler('item/permissions/requestApproval', { permissions: { network: true } }), { permissions: {}, scope: 'turn' })
+  assert.deepEqual(allowCodexHandler('mcpServer/elicitation/request', {}), { action: 'decline', content: null, _meta: null })
+  assert.equal(approvalCbCalls, 0, 'unexpected approvals/permissions/elicitation must not call requestDecision under allow')
 
-  const qAnswer = await autoCodexHandler('item/tool/requestUserInput', {
+  const qAnswer = await allowCodexHandler('item/tool/requestUserInput', {
     questions: [{ id: 'q1', header: 'Confirm', question: 'Proceed?', options: [{ label: 'Yes', description: 'go' }] }],
   })
-  assert.equal(approvalCbCalls, 1, 'requestUserInput still requires user callback under auto')
+  assert.equal(approvalCbCalls, 1, 'requestUserInput still requires user callback under allow')
   assert.deepEqual(qAnswer, { answers: { q1: { answers: ['Yes'] } } })
 
   // Real fake app-server subprocess: verify thread/start AND thread/resume params for auto, allow, readonly.
@@ -603,24 +774,26 @@ test('Codex auto mode uses never + workspace-write on start and resume, fails cl
   }
 
   const autoStart = await checkThreadParams('auto-start', 'auto')
-  assert.equal(autoStart.approvalPolicy, 'never')
+  assert.equal(autoStart.approvalPolicy, 'on-request')
   assert.equal(autoStart.sandbox, 'workspace-write')
-  assert.notEqual(autoStart.sandbox, 'danger-full-access')
 
   const autoResume = await checkThreadParams('auto-resume', 'auto', 'thread-1')
-  assert.equal(autoResume.approvalPolicy, 'never')
+  assert.equal(autoResume.approvalPolicy, 'on-request')
   assert.equal(autoResume.sandbox, 'workspace-write')
-  assert.notEqual(autoResume.sandbox, 'danger-full-access')
 
   const allowStart = await checkThreadParams('allow-start', 'allow')
-  assert.equal(allowStart.approvalPolicy, 'on-request')
-  assert.equal(allowStart.sandbox, 'workspace-write')
+  assert.equal(allowStart.approvalPolicy, 'never')
+  assert.equal(allowStart.sandbox, 'danger-full-access')
+
+  const allowResume = await checkThreadParams('allow-resume', 'allow', 'thread-1')
+  assert.equal(allowResume.approvalPolicy, 'never')
+  assert.equal(allowResume.sandbox, 'danger-full-access')
 
   const roStart = await checkThreadParams('ro-start', 'readonly')
   assert.equal(roStart.approvalPolicy, 'never')
   assert.equal(roStart.sandbox, 'read-only')
 
-  // Real fake-codex-pending subprocess under auto: unexpected approvals fail closed without callback,
+  // Real fake-codex-pending subprocess under allow: unexpected approvals fail closed without callback,
   // while item/tool/requestUserInput pauses and waits for user answer.
   const specFile = path.join(temp, 'codex-pending-spec.json')
   const logFile = path.join(temp, 'codex-pending-log.json')
@@ -657,7 +830,7 @@ test('Codex auto mode uses never + workspace-write on start and resume, fails cl
     model: 'gpt-5',
     effort: 'high',
     prompt: 'mixed',
-    permission: 'auto',
+    permission: 'allow',
     timeoutMs: 8000,
     requestDecision: async (descriptor) => {
       seenDescriptors.push(descriptor)
@@ -679,7 +852,7 @@ test('Codex auto mode uses never + workspace-write on start and resume, fails cl
   ])
 })
 
-test('client DefaultsForm renders auto option in zh/en, preserves saved auto, saves auto, and locale JSON matches', async () => {
+test('client DefaultsForm renders readonly/auto/allow in order with zh/en labels, warns on allow, and matches locale JSON', async () => {
   const zhStart = clientSource.indexOf('const zh = {')
   const enStart = clientSource.indexOf('const en = {')
   const cssStart = clientSource.indexOf('const CSS = `')
@@ -687,23 +860,33 @@ test('client DefaultsForm renders auto option in zh/en, preserves saved auto, sa
   const zh = vm.runInContext(clientSource.slice(zhStart, enStart) + '\n;zh', dictCtx)
   const en = vm.runInContext(clientSource.slice(enStart, cssStart) + '\n;en', dictCtx)
 
-  assert.equal(zh['defaults.permission.auto'], '自动批准')
-  assert.equal(en['defaults.permission.auto'], 'Auto-approve')
-  assert.match(zh['defaults.permissionNote'], /自动批准/)
-  assert.match(zh['defaults.permissionNote'], /沙箱/)
+  assert.equal(zh['defaults.permission.readonly'], '只读')
+  assert.equal(zh['defaults.permission.auto'], '工作区内放行')
+  assert.equal(zh['defaults.permission.allow'], '完全允许')
+  assert.equal(en['defaults.permission.readonly'], 'Read-only')
+  assert.equal(en['defaults.permission.auto'], 'Workspace auto-approve')
+  assert.equal(en['defaults.permission.allow'], 'Full access')
+  assert.match(zh['defaults.permissionNote'], /工作区内放行/)
+  assert.match(zh['defaults.permissionNote'], /完全允许/)
+  assert.match(zh['defaults.permissionNote'], /移除沙箱/)
+  assert.match(zh['defaults.permissionNote'], /Windows/)
   assert.match(zh['defaults.permissionNote'], /提问/)
-  assert.match(en['defaults.permissionNote'], /Auto-approve/)
-  assert.match(en['defaults.permissionNote'], /sandbox/i)
+  assert.match(en['defaults.permissionNote'], /Workspace auto-approve/)
+  assert.match(en['defaults.permissionNote'], /Full access/)
+  assert.match(en['defaults.permissionNote'], /removes the sandbox/i)
+  assert.match(en['defaults.permissionNote'], /Windows/i)
   assert.match(en['defaults.permissionNote'], /questions/i)
 
   const localeZh = JSON.parse(fs.readFileSync(path.join(rootDir, 'locale', 'zh.json'), 'utf8'))
   const localeEn = JSON.parse(fs.readFileSync(path.join(rootDir, 'locale', 'en.json'), 'utf8'))
-  assert.equal(localeZh['defaults.permission.auto'], zh['defaults.permission.auto'])
-  assert.equal(localeEn['defaults.permission.auto'], en['defaults.permission.auto'])
-  assert.equal(localeZh['defaults.permissionNote'], zh['defaults.permissionNote'])
-  assert.equal(localeEn['defaults.permissionNote'], en['defaults.permissionNote'])
-  assert.match(localeZh.meta.description, /自动批准/)
-  assert.match(localeEn.meta.description, /auto-approve/i)
+  for (const key of ['defaults.permission.readonly', 'defaults.permission.auto', 'defaults.permission.allow', 'defaults.permissionNote']) {
+    assert.equal(localeZh[key], zh[key])
+    assert.equal(localeEn[key], en[key])
+  }
+  assert.match(localeZh.meta.description, /工作区内放行/)
+  assert.match(localeZh.meta.description, /完全允许/)
+  assert.match(localeEn.meta.description, /workspace auto-approve/i)
+  assert.match(localeEn.meta.description, /full access/i)
 
   // Mount DefaultsForm in VM harness (same pattern as defaults-background.test.mjs).
   const start = clientSource.indexOf('    const DEFAULTS_ERROR_CODES = [')
@@ -725,8 +908,8 @@ test('client DefaultsForm renders auto option in zh/en, preserves saved auto, sa
   }
 
   for (const [lang, dict, expectedLabels] of [
-    ['zh', zh, ['只读', '允许', '自动批准']],
-    ['en', en, ['Read-only', 'Allow', 'Auto-approve']],
+    ['zh', zh, ['只读', '工作区内放行', '完全允许']],
+    ['en', en, ['Read-only', 'Workspace auto-approve', 'Full access']],
   ]) {
     const requests = []
     const fetchImpl = (url, init = {}) => new Promise((resolve) => {
@@ -818,25 +1001,30 @@ test('client DefaultsForm renders auto option in zh/en, preserves saved auto, sa
     assert.equal(codexPermSelect.props.value, 'readonly', `${lang}: unknown permission falls back to readonly`)
 
     const options = findAll(agyPermSelect, (n) => n.type === 'option')
-    assert.deepEqual(options.map((o) => o.props.value), ['readonly', 'allow', 'auto'])
+    assert.deepEqual(options.map((o) => o.props.value), ['readonly', 'auto', 'allow'])
     assert.deepEqual(options.map((o) => textOf(o)), expectedLabels)
 
-    // Switch codex permission to auto and submit.
-    codexPermSelect.props.onChange({ target: { value: 'auto' } })
+    const noteBefore = findAll(agyRow, (n) => hasClass(n, 'agm-note'))[0]
+    assert.equal(noteBefore.props['data-kind'], 'muted')
+
+    // Switch codex permission to allow (Full access) and verify warn highlight + POST payload.
+    codexPermSelect.props.onChange({ target: { value: 'allow' } })
     tree = render()
+    const codexRowAfter = findAll(tree, (n) => n.props?.['data-harness'] === 'codex' && hasClass(n, 'agm-defaults-row'))[0]
+    assert.equal(findAll(codexRowAfter, (n) => hasClass(n, 'agm-note'))[0].props['data-kind'], 'warn')
     const form = findAll(tree, (n) => n.type === 'form' && hasClass(n, 'agm-defaults-form'))[0]
     const submitPromise = form.props.onSubmit({ preventDefault() {} })
     await flushAsync()
     assert.equal(requests.length, 2)
     assert.equal(requests[1].method, 'POST')
     assert.equal(requests[1].body.harnesses.antigravity.permission, 'auto')
-    assert.equal(requests[1].body.harnesses.codex.permission, 'auto')
+    assert.equal(requests[1].body.harnesses.codex.permission, 'allow')
     await requests[1].respond({
       ok: true,
       pending: false,
       defaults: {
         antigravity: { model: 'gemini-4-neon', effort: 'high', source: 'saved', permission: 'auto', allowSubagents: true, maxDepth: 1, maxConcurrent: 4 },
-        codex: { model: 'gpt-x', effort: 'high', source: 'saved', permission: 'auto', allowSubagents: true, maxDepth: 1, maxConcurrent: 4 },
+        codex: { model: 'gpt-x', effort: 'high', source: 'saved', permission: 'allow', allowSubagents: true, maxDepth: 1, maxConcurrent: 4 },
       },
       autoCompactThresholdTokens: 320000,
     })
@@ -938,9 +1126,28 @@ test('Host options and defaults routes round-trip auto permission and honor defa
   assert.equal(opts2.body.defaultPermission, 'auto')
   assert.equal(opts2.body.defaults.antigravity.permission, 'auto')
   assert.equal(opts2.body.defaults.codex.permission, 'auto')
+
+  // Saving new allow writes version 2 and survives reload as allow.
+  const saveAllow = await callRoute(routes2.find((r) => r.path === DEFAULTS_PATH), {
+    method: 'POST',
+    body: {
+      harnesses: {
+        codex: { model: 'gpt-x', effort: 'high', permission: 'allow' },
+      },
+    },
+  })
+  assert.equal(saveAllow.status, 200)
+  assert.equal(saveAllow.body.defaults.codex.permission, 'allow')
+  const storedV2 = JSON.parse(fs.readFileSync(path.join(temp, 'subagent-monitor', 'defaults.json'), 'utf8'))
+  assert.equal(storedV2.version, 2)
+  assert.equal(storedV2.harnesses.codex.permission, 'allow')
+  const routes3 = bootHost({ defaultPermission: 'readonly' })
+  const opts3 = await callRoute(routes3.find((r) => r.path === OPTIONS_PATH))
+  assert.equal(opts3.body.defaults.codex.permission, 'allow')
+  assert.equal(opts3.body.defaults.antigravity.permission, 'auto')
 })
 
-test('Launcher + Codex auto mode pauses and notifies for requestUserInput while failing closed on unexpected approvals', async (t) => {
+test('Launcher + Codex allow mode pauses and notifies for requestUserInput while failing closed on unexpected approvals', async (t) => {
   const temp = createTempRoot('agm-auto-launcher-codex-')
   t.after(() => removeTree(temp))
   const specFile = path.join(temp, 'spec.json')
@@ -981,7 +1188,7 @@ test('Launcher + Codex auto mode pauses and notifies for requestUserInput while 
     harness: 'codex',
     model: 'gpt-5',
     effort: 'high',
-    permission: 'auto',
+    permission: 'allow',
     prompt: 'ask user',
   }, { cwd: temp }))
 

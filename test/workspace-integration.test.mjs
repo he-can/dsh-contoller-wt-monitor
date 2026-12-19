@@ -74,7 +74,7 @@ test('managed run metadata survives ledger v1 reload and outbox delivery, contin
   for (const value of [notices, read(ledger), read(a.workspaces.registryFile)]) {
     assert.doesNotMatch(JSON.stringify(value), /SECRET|tokenHash|leaseId|instanceId|controller/)
   }
-  assert.equal(read(ledger).schemaVersion, 1)
+  assert.equal(read(ledger).schemaVersion, 2)
   assert.deepEqual(read(ledger).runs[0].workspace, expected)
   assert.equal((await a.workspaces.discardCreated(workspace.workspaceId)).ok, false)
   a.launcher.stop()

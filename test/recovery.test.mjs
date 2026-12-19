@@ -100,7 +100,7 @@ test('Launcher persists start snapshot, native id, terminal summary and reloads 
     assert.equal(runnerOptions.autoCompactThresholdTokens, 120000)
     assert.equal(run.continuation.source, 'start')
     const started = readLedger(file)
-    assert.equal(started.schemaVersion, 1)
+    assert.equal(started.schemaVersion, 2)
     assert.equal(started.runs.length, 1)
     assert.equal(started.runs[0].status, 'running')
     assert.equal(started.runs[0].externalId, '')

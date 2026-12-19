@@ -82,109 +82,38 @@ const STANDARD_OPTIONS = [
   { optionId: 'opt-reject-always', name: 'Reject always', kind: 'reject_always' },
 ]
 
-test('allow mode holds permission pending until requestDecision resolves and sends selected option', async () => {
-  const temp = tempDir()
-  const logFile = path.join(temp, 'events.jsonl')
-  const readyFile = path.join(temp, 'ready.json')
-  const configFile = path.join(temp, 'config.json')
-  const gate = deferred()
-  let receivedDescriptor = null
-  let settled = false
-  try {
-    fs.writeFileSync(configFile, JSON.stringify({
-      mode: 'permission',
-      requestId: 777,
-      sessionId: 'sess-pend-1',
-      logFile,
-      readyFile,
-      params: {
-        sessionId: 'sess-pend-1',
-        toolCall: {
-          toolCallId: 'tc-42',
-          title: 'Run shell command',
-          kind: 'execute',
-          status: 'pending',
-          locations: [{ path: 'src/app.js', line: 12 }],
-          rawInput: { command: 'npm test', cwd: '/repo' },
-          content: [{ type: 'content', content: { type: 'text', text: 'Execute unit tests' } }],
-        },
-        options: STANDARD_OPTIONS,
-      },
-    }), 'utf8')
-
-    const runPromise = withEnv({ FAKE_ACP_CONFIG: configFile }, () => runAntigravity({
-      command: fakePending,
-      cwd: temp,
-      model: 'gemini-4-neon',
-      effort: 'high',
-      prompt: 'run tests',
-      permission: 'allow',
-      timeoutMs: 8000,
-      requestDecision: async (descriptor) => {
-        receivedDescriptor = descriptor
-        return gate.promise
-      },
-    })).finally(() => { settled = true })
-
-    await waitForFile(readyFile)
-    await sleep(60)
-    assert.ok(receivedDescriptor, 'requestDecision should be invoked while pending')
-    assert.equal(settled, false, 'runAntigravity must remain pending before decision')
-    assert.equal(readLog(logFile).some((entry) => entry.kind === 'response'), false, 'no protocol response before user decision')
-
-    assert.equal(receivedDescriptor.harness, 'antigravity')
-    assert.equal(receivedDescriptor.kind, 'permission')
-    assert.equal(receivedDescriptor.type, 'approval')
-    assert.match(receivedDescriptor.title, /execute/i)
-    assert.match(receivedDescriptor.title, /Run shell command/)
-    assert.match(receivedDescriptor.summary, /npm test/)
-    assert.match(receivedDescriptor.summary, /src\/app\.js/)
-    assert.equal(receivedDescriptor.details.toolCallId, 'tc-42')
-    assert.equal(receivedDescriptor.details.kind, 'execute')
-    assert.deepEqual(receivedDescriptor.questions, [])
-    assert.deepEqual(receivedDescriptor.options, [
-      { id: 'opt-allow-once', label: 'Allow once', kind: 'allow_once' },
-      { id: 'opt-allow-always', label: 'Allow always', kind: 'allow_always' },
-      { id: 'opt-reject-once', label: 'opt-reject-once', kind: 'reject_once' },
-      { id: 'opt-reject-always', label: 'Reject always', kind: 'reject_always' },
-      { id: '__cancel__', label: 'Cancel', kind: 'cancel' },
-    ])
-
-    gate.resolve({ status: 'answered', decision: { choice: 'opt-allow-once' } })
-    const result = await runPromise
-    assert.equal(result.stopReason, 'end_turn')
-    assert.equal(result.finalText, 'RESULT:opt-allow-once')
-
-    const response = readLog(logFile).find((entry) => entry.kind === 'response')
-    assert.deepEqual(response.message, {
-      jsonrpc: '2.0',
-      id: 777,
-      result: { outcome: { outcome: 'selected', optionId: 'opt-allow-once' } },
-    })
-  } finally {
-    gate.resolve({ status: 'cancelled', reason: 'cleanup' })
-    fs.rmSync(temp, { recursive: true, force: true })
-  }
-})
-
-test('selecting middle or last raw options sends the exact raw optionId', async () => {
-  for (const choice of ['opt-allow-always', 'opt-reject-once', 'opt-reject-always']) {
+test('auto and allow modes select allow_once over allow_always without invoking requestDecision', async () => {
+  for (const permission of ['auto', 'allow']) {
     const temp = tempDir()
+    let called = 0
     try {
       const { result, logs } = await runScenario(temp, {
         mode: 'permission',
-        requestId: 501,
-        sessionId: 'sess-choice',
-        params: { sessionId: 'sess-choice', options: STANDARD_OPTIONS },
+        requestId: 777,
+        sessionId: `sess-${permission}`,
+        params: {
+          sessionId: `sess-${permission}`,
+          options: [
+            { optionId: 'opt-allow-always', name: 'Allow always', kind: 'allow_always' },
+            { optionId: 'opt-allow-once', name: 'Allow once', kind: 'allow_once' },
+            { optionId: 'opt-reject-once', name: 'Reject once', kind: 'reject_once' },
+          ],
+        },
       }, {
-        requestDecision: async () => ({ status: 'answered', decision: { choice } }),
+        permission,
+        requestDecision: async () => {
+          called += 1
+          return { status: 'answered', decision: { choice: 'opt-reject-once' } }
+        },
       })
-      assert.equal(result.finalText, `RESULT:${choice}`)
+      assert.equal(called, 0, `${permission} must never call requestDecision`)
+      assert.equal(result.stopReason, 'end_turn')
+      assert.equal(result.finalText, 'RESULT:opt-allow-once')
       const response = logs.find((entry) => entry.kind === 'response')
       assert.deepEqual(response.message, {
         jsonrpc: '2.0',
-        id: 501,
-        result: { outcome: { outcome: 'selected', optionId: choice } },
+        id: 777,
+        result: { outcome: { outcome: 'selected', optionId: 'opt-allow-once' } },
       })
     } finally {
       fs.rmSync(temp, { recursive: true, force: true })
@@ -192,56 +121,89 @@ test('selecting middle or last raw options sends the exact raw optionId', async 
   }
 })
 
-test('selecting synthetic cancel option responds with cancelled and never echoes synthetic id', async () => {
-  const temp = tempDir()
-  try {
-    const { result, logs } = await runScenario(temp, {
-      mode: 'permission',
-      requestId: 502,
-      sessionId: 'sess-cancel',
-      params: {
-        sessionId: 'sess-cancel',
-        options: [{ optionId: 'only-allow', name: 'Allow', kind: 'allow_once' }],
-      },
-    }, {
-      requestDecision: async (descriptor) => {
-        const cancelOption = descriptor.options.find((opt) => opt.kind === 'cancel')
-        assert.ok(cancelOption)
-        return { status: 'answered', decision: { choice: cancelOption.id } }
-      },
-    })
-    assert.equal(result.finalText, 'CANCELLED')
-    const response = logs.find((entry) => entry.kind === 'response')
-    assert.deepEqual(response.message, {
-      jsonrpc: '2.0',
-      id: 502,
-      result: { outcome: { outcome: 'cancelled' } },
-    })
-  } finally {
-    fs.rmSync(temp, { recursive: true, force: true })
-  }
-})
-
-test('cancelled, expired, unknown, malformed, throwing, and rejecting outcomes fail closed to cancelled', async () => {
-  const cases = [
-    () => Promise.resolve({ status: 'cancelled', reason: 'stopped' }),
-    () => Promise.resolve({ status: 'expired', reason: 'timeout' }),
-    () => Promise.resolve({ status: 'answered', decision: { choice: 'non-existent' } }),
-    () => Promise.resolve({ status: 'answered', decision: { choice: 'toString' } }),
-    () => Promise.resolve({ status: 'answered', decision: null }),
-    () => Promise.resolve(undefined),
-    () => { throw new Error('sync boom') },
-    () => Promise.reject(new Error('async boom')),
-  ]
-  for (const stub of cases) {
+test('auto and allow modes fall back to exact allow_always and echo the exact raw optionId', async () => {
+  for (const permission of ['auto', 'allow']) {
     const temp = tempDir()
     try {
       const { result, logs } = await runScenario(temp, {
         mode: 'permission',
-        requestId: 503,
-        sessionId: 'sess-fail',
-        params: { sessionId: 'sess-fail', options: STANDARD_OPTIONS },
-      }, { requestDecision: stub })
+        requestId: 501,
+        sessionId: 'sess-choice',
+        params: {
+          sessionId: 'sess-choice',
+          options: [
+            { optionId: 'opt-reject-once', kind: 'reject_once' },
+            { optionId: 'raw-always-id', name: 'Always allow this', kind: 'allow_always' },
+          ],
+        },
+      }, { permission })
+      assert.equal(result.finalText, 'RESULT:raw-always-id')
+      const response = logs.find((entry) => entry.kind === 'response')
+      assert.deepEqual(response.message, {
+        jsonrpc: '2.0',
+        id: 501,
+        result: { outcome: { outcome: 'selected', optionId: 'raw-always-id' } },
+      })
+    } finally {
+      fs.rmSync(temp, { recursive: true, force: true })
+    }
+  }
+})
+
+test('reject-only, label-only, unknown-kind, and synthetic-cancel options fail closed to cancelled', async () => {
+  for (const permission of ['auto', 'allow']) {
+    const cases = [
+      [{ optionId: 'r1', name: 'Allow once', kind: 'reject_once' }],
+      [{ optionId: 'r2', name: 'Allow always', kind: 'reject_always' }],
+      [{ optionId: 'u1', name: 'Allow once', kind: 'allow' }],
+      [{ optionId: 'u2', name: 'Allow always' }],
+      [{ optionId: '__cancel__', name: 'Cancel', kind: 'cancel' }],
+      [],
+    ]
+    for (const options of cases) {
+      const temp = tempDir()
+      try {
+        const { result, logs } = await runScenario(temp, {
+          mode: 'permission',
+          requestId: 502,
+          sessionId: 'sess-cancel',
+          params: { sessionId: 'sess-cancel', options },
+        }, { permission })
+        assert.equal(result.finalText, 'CANCELLED')
+        const response = logs.find((entry) => entry.kind === 'response')
+        assert.deepEqual(response.message, {
+          jsonrpc: '2.0',
+          id: 502,
+          result: { outcome: { outcome: 'cancelled' } },
+        })
+      } finally {
+        fs.rmSync(temp, { recursive: true, force: true })
+      }
+    }
+  }
+})
+
+test('unknown or invalid permission cancels immediately without invoking requestDecision', async () => {
+  for (const permission of ['readonly', 'invalid', '']) {
+    const temp = tempDir()
+    let calls = 0
+    try {
+      const { result, logs } = await runScenario(temp, {
+        mode: 'permission',
+        requestId: 504,
+        sessionId: 'sess-ro',
+        params: {
+          sessionId: 'sess-ro',
+          options: [{ optionId: 'only-allow', name: 'Allow', kind: 'allow_once' }],
+        },
+      }, {
+        permission,
+        requestDecision: async () => {
+          calls += 1
+          return { status: 'answered', decision: { choice: 'only-allow' } }
+        },
+      })
+      assert.equal(calls, 0)
       assert.equal(result.finalText, 'CANCELLED')
       const response = logs.find((entry) => entry.kind === 'response')
       assert.deepEqual(response.message.result, { outcome: { outcome: 'cancelled' } })
@@ -251,90 +213,41 @@ test('cancelled, expired, unknown, malformed, throwing, and rejecting outcomes f
   }
 })
 
-test('readonly permission cancels immediately without invoking requestDecision', async () => {
-  const temp = tempDir()
-  let calls = 0
-  try {
-    const { result, logs } = await runScenario(temp, {
-      mode: 'permission',
-      requestId: 504,
-      sessionId: 'sess-ro',
-      params: {
-        sessionId: 'sess-ro',
-        options: [{ optionId: 'only-allow', name: 'Allow', kind: 'allow_once' }],
-      },
-    }, {
-      permission: 'readonly',
-      requestDecision: async () => {
-        calls += 1
-        return { status: 'answered', decision: { choice: 'only-allow' } }
-      },
-    })
-    assert.equal(calls, 0)
-    assert.equal(result.finalText, 'CANCELLED')
-    const response = logs.find((entry) => entry.kind === 'response')
-    assert.deepEqual(response.message.result, { outcome: { outcome: 'cancelled' } })
-  } finally {
-    fs.rmSync(temp, { recursive: true, force: true })
-  }
-})
+test('mismatched sessionId is cancelled; missing sessionId is accepted leniently in auto and allow', async () => {
+  for (const permission of ['auto', 'allow']) {
+    const temp1 = tempDir()
+    let mismatchCalls = 0
+    try {
+      const { result } = await runScenario(temp1, {
+        mode: 'permission',
+        requestId: 506,
+        sessionId: 'sess-active',
+        params: { sessionId: 'sess-other', options: STANDARD_OPTIONS },
+      }, {
+        permission,
+        requestDecision: async () => {
+          mismatchCalls += 1
+          return { status: 'answered', decision: { choice: 'opt-allow-once' } }
+        },
+      })
+      assert.equal(mismatchCalls, 0)
+      assert.equal(result.finalText, 'CANCELLED')
+    } finally {
+      fs.rmSync(temp1, { recursive: true, force: true })
+    }
 
-test('allow mode without requestDecision fails closed to cancelled', async () => {
-  const temp = tempDir()
-  try {
-    const { result, logs } = await runScenario(temp, {
-      mode: 'permission',
-      requestId: 505,
-      sessionId: 'sess-nocb',
-      params: { sessionId: 'sess-nocb', options: STANDARD_OPTIONS },
-    })
-    assert.equal(result.finalText, 'CANCELLED')
-    const response = logs.find((entry) => entry.kind === 'response')
-    assert.deepEqual(response.message.result, { outcome: { outcome: 'cancelled' } })
-  } finally {
-    fs.rmSync(temp, { recursive: true, force: true })
-  }
-})
-
-test('mismatched sessionId is cancelled without calling stub; missing sessionId is accepted leniently', async () => {
-  const temp1 = tempDir()
-  let mismatchCalls = 0
-  try {
-    const { result } = await runScenario(temp1, {
-      mode: 'permission',
-      requestId: 506,
-      sessionId: 'sess-active',
-      params: { sessionId: 'sess-other', options: STANDARD_OPTIONS },
-    }, {
-      requestDecision: async () => {
-        mismatchCalls += 1
-        return { status: 'answered', decision: { choice: 'opt-allow-once' } }
-      },
-    })
-    assert.equal(mismatchCalls, 0)
-    assert.equal(result.finalText, 'CANCELLED')
-  } finally {
-    fs.rmSync(temp1, { recursive: true, force: true })
-  }
-
-  const temp2 = tempDir()
-  let missingCalls = 0
-  try {
-    const { result } = await runScenario(temp2, {
-      mode: 'permission',
-      requestId: 507,
-      sessionId: 'sess-active',
-      params: { options: STANDARD_OPTIONS },
-    }, {
-      requestDecision: async () => {
-        missingCalls += 1
-        return { status: 'answered', decision: { choice: 'opt-allow-once' } }
-      },
-    })
-    assert.equal(missingCalls, 1)
-    assert.equal(result.finalText, 'RESULT:opt-allow-once')
-  } finally {
-    fs.rmSync(temp2, { recursive: true, force: true })
+    const temp2 = tempDir()
+    try {
+      const { result } = await runScenario(temp2, {
+        mode: 'permission',
+        requestId: 507,
+        sessionId: 'sess-active',
+        params: { options: STANDARD_OPTIONS },
+      }, { permission })
+      assert.equal(result.finalText, 'RESULT:opt-allow-once')
+    } finally {
+      fs.rmSync(temp2, { recursive: true, force: true })
+    }
   }
 })
 
@@ -360,27 +273,28 @@ test('permission request before active session is established fails closed to ca
   }
 })
 
-test('resumed session matches its sessionId for permission requests', async () => {
-  const temp = tempDir()
-  try {
-    const { result } = await runScenario(temp, {
-      mode: 'permission',
-      requestId: 509,
-      sessionId: 'sess-resumed-9',
-      params: { sessionId: 'sess-resumed-9', options: STANDARD_OPTIONS },
-    }, {
-      resumeSessionId: 'sess-resumed-9',
-      requestDecision: async () => ({ status: 'answered', decision: { choice: 'opt-allow-always' } }),
-    })
-    assert.equal(result.finalText, 'RESULT:opt-allow-always')
-  } finally {
-    fs.rmSync(temp, { recursive: true, force: true })
+test('resumed session matches its sessionId for permission requests in auto and allow', async () => {
+  for (const permission of ['auto', 'allow']) {
+    const temp = tempDir()
+    try {
+      const { result } = await runScenario(temp, {
+        mode: 'permission',
+        requestId: 509,
+        sessionId: 'sess-resumed-9',
+        params: { sessionId: 'sess-resumed-9', options: STANDARD_OPTIONS },
+      }, {
+        permission,
+        resumeSessionId: 'sess-resumed-9',
+      })
+      assert.equal(result.finalText, 'RESULT:opt-allow-once')
+    } finally {
+      fs.rmSync(temp, { recursive: true, force: true })
+    }
   }
 })
 
 test('malformed, duplicate, overlong, and cancel-colliding options are normalized safely', async () => {
   const tempEmpty = tempDir()
-  let emptyCalls = 0
   try {
     const { result } = await runScenario(tempEmpty, {
       mode: 'permission',
@@ -398,13 +312,7 @@ test('malformed, duplicate, overlong, and cancel-colliding options are normalize
           { optionId: 123 },
         ],
       },
-    }, {
-      requestDecision: async () => {
-        emptyCalls += 1
-        return { status: 'answered', decision: { choice: '__cancel__' } }
-      },
     })
-    assert.equal(emptyCalls, 0)
     assert.equal(result.finalText, 'CANCELLED')
   } finally {
     fs.rmSync(tempEmpty, { recursive: true, force: true })
@@ -412,7 +320,6 @@ test('malformed, duplicate, overlong, and cancel-colliding options are normalize
 
   const tempDup = tempDir()
   try {
-    let seenOptions = null
     const { result } = await runScenario(tempDup, {
       mode: 'permission',
       requestId: 511,
@@ -425,22 +332,8 @@ test('malformed, duplicate, overlong, and cancel-colliding options are normalize
           { optionId: '__cancel___', name: 'N'.repeat(400), kind: 99 },
         ],
       },
-    }, {
-      requestDecision: async (descriptor) => {
-        seenOptions = descriptor.options
-        return { status: 'answered', decision: { choice: '__cancel__' } }
-      },
     })
-    assert.equal(seenOptions.length, 3)
-    assert.equal(seenOptions[0].id, '__cancel__')
-    assert.equal(seenOptions[0].label, 'Vendor Cancel Option')
-    assert.equal(seenOptions[0].kind, 'allow_once')
-    assert.equal(seenOptions[1].id, '__cancel___')
-    assert.ok(seenOptions[1].label.length <= 200)
-    assert.equal('kind' in seenOptions[1], false)
-    assert.deepEqual(seenOptions[2], { id: '__cancel____', label: 'Cancel', kind: 'cancel' })
-    assert.equal(new Set(seenOptions.map((o) => o.id)).size, 3)
-    // Choosing raw '__cancel__' selects the vendor option; synthetic cancel is '__cancel____'.
+    // Choosing raw '__cancel__' selects the vendor option (exact kind allow_once).
     assert.equal(result.finalText, 'RESULT:__cancel__')
   } finally {
     fs.rmSync(tempDup, { recursive: true, force: true })
@@ -452,7 +345,6 @@ test('permission option ids accept 256 chars and filter 257-char ids', async () 
   try {
     const maxId = 'a'.repeat(256)
     const overId = 'b'.repeat(257)
-    let seenOptions = null
     const { result } = await runScenario(temp, {
       mode: 'permission',
       requestId: 512,
@@ -460,67 +352,13 @@ test('permission option ids accept 256 chars and filter 257-char ids', async () 
       params: {
         sessionId: 'sess-opt-256',
         options: [
-          { optionId: maxId, name: 'Long option', kind: 'allow_once' },
           { optionId: overId, name: 'Overlong option', kind: 'allow_once' },
+          { optionId: maxId, name: 'Long option', kind: 'allow_always' },
         ],
       },
-    }, {
-      requestDecision: async (descriptor) => {
-        seenOptions = descriptor.options
-        return { status: 'answered', decision: { choice: maxId } }
-      },
     })
-    assert.deepEqual(seenOptions.map((option) => option.id), [maxId, '__cancel__'])
     assert.equal(result.stopReason, 'end_turn')
     assert.equal(result.finalText, 'RESULT:' + maxId)
-  } finally {
-    fs.rmSync(temp, { recursive: true, force: true })
-  }
-})
-
-test('oversized toolCall payloads produce bounded JSON-safe summaries and details', async () => {
-  const temp = tempDir()
-  try {
-    const deep = { level: 0, next: { level: 1, next: { level: 2, next: { level: 3, next: { level: 4, secret: 'DEEP_SECRET' } } } } }
-    const wide = { command: 'rm -rf ./tmp-build && echo DONE' }
-    for (let i = 0; i < 40; i += 1) wide[`field_${i}`] = `VAL_${i}_` + 'Z'.repeat(500)
-    wide.deep = deep
-    const hugeSecret = 'TOP_SECRET_PAYLOAD_END_MARKER'
-    let captured = null
-    const { result } = await runScenario(temp, {
-      mode: 'permission',
-      requestId: 512,
-      sessionId: 'sess-big',
-      params: {
-        sessionId: 'sess-big',
-        toolCall: {
-          toolCallId: 'tc-' + 'a'.repeat(500),
-          title: 'Edit critical file ' + 'T'.repeat(500),
-          kind: 'edit',
-          status: 'pending',
-          content: [
-            { type: 'diff', path: 'src/secret.js', oldText: 'A'.repeat(20000) + hugeSecret, newText: 'B'.repeat(20000) + hugeSecret },
-            { type: 'text', text: 'C'.repeat(10000) + hugeSecret },
-          ],
-          rawInput: wide,
-        },
-        options: STANDARD_OPTIONS,
-      },
-    }, {
-      requestDecision: async (descriptor) => {
-        captured = descriptor
-        return { status: 'answered', decision: { choice: '__cancel__' } }
-      },
-    })
-    assert.equal(result.finalText, 'CANCELLED')
-    assert.ok(captured.title.length <= 160)
-    assert.ok(captured.summary.length <= 2000)
-    assert.match(captured.summary, /rm -rf \.\/tmp-build/)
-    assert.match(captured.summary, /edit/i)
-    const serialized = JSON.stringify(captured.details)
-    assert.ok(serialized.length <= 7000, `details too large: ${serialized.length}`)
-    assert.equal(serialized.includes(hugeSecret), false)
-    assert.equal(serialized.includes('DEEP_SECRET'), false)
   } finally {
     fs.rmSync(temp, { recursive: true, force: true })
   }
@@ -540,43 +378,55 @@ test('requestHandler does not mutate frozen params and handles circular referenc
     toolCall: Object.freeze({ title: 'List files', kind: 'read', rawInput: circular }),
     options,
   })
-  const handler = requestHandler('allow', async (descriptor) => {
-    assert.notEqual(descriptor.options, options)
-    assert.notEqual(descriptor.options[0], option)
-    assert.doesNotThrow(() => JSON.stringify(descriptor))
-    assert.equal(descriptor.details.rawInput.self, '[Circular]')
-    assert.equal(descriptor.details.rawInput.boom, '[Unreadable]')
+  let calls = 0
+  const handler = requestHandler('allow', async () => {
+    calls += 1
     return { status: 'answered', decision: { choice: 'o1' } }
   }, { getSessionId: () => 'sess-frozen' })
 
   assert.throws(() => handler('unknown/method', {}), /unsupported client request/)
-  const out = await handler('session/request_permission', params)
+  const out = handler('session/request_permission', params)
   assert.deepEqual(out, { outcome: { outcome: 'selected', optionId: 'o1' } })
+  assert.equal(calls, 0)
   assert.equal(params.options[0].optionId, 'o1')
   assert.equal(params.options[0].name, 'Allow')
 })
 
-test('abort, timeout, and unexpected child exit while pending reject cleanly without unhandledRejection', async () => {
+test('abort, timeout, and unexpected child exit reject cleanly without unhandledRejection', async () => {
   const unhandled = []
   const onUnhandled = (reason) => unhandled.push(reason)
   process.on('unhandledRejection', onUnhandled)
+  const writeHangScript = (dir, readyFile, exitAfterMs = 0) => {
+    const script = path.join(dir, 'fake-acp-hang.mjs')
+    fs.writeFileSync(script, `
+import fs from 'node:fs'
+import readline from 'node:readline'
+const send = (p) => process.stdout.write(JSON.stringify(p) + '\\n')
+const rl = readline.createInterface({ input: process.stdin })
+rl.on('line', (line) => {
+  const m = JSON.parse(line)
+  if (m.method === 'initialize') return send({ jsonrpc: '2.0', id: m.id, result: {} })
+  if (m.method === 'session/new') return send({ jsonrpc: '2.0', id: m.id, result: { sessionId: 'sess-hang', configOptions: [] } })
+  if (m.method === 'session/prompt') {
+    fs.writeFileSync(${JSON.stringify(readyFile)}, JSON.stringify({ pid: process.pid }), 'utf8')
+    if (${exitAfterMs} > 0) setTimeout(() => process.exit(2), ${exitAfterMs})
+    return
+  }
+  if (m.id !== undefined) send({ jsonrpc: '2.0', id: m.id, result: {} })
+})
+`, 'utf8')
+    return script
+  }
   try {
-    // 1. Abort cancelled while pending
+    // 1. Abort cancelled while prompt is in flight
     {
       const temp = tempDir()
-      const gate = deferred()
       const controller = new AbortController()
       try {
         const readyFile = path.join(temp, 'ready.json')
-        const configFile = path.join(temp, 'config.json')
-        fs.writeFileSync(configFile, JSON.stringify({
-          mode: 'permission',
-          sessionId: 'sess-abort',
-          readyFile,
-          params: { sessionId: 'sess-abort', options: STANDARD_OPTIONS },
-        }), 'utf8')
-        const runPromise = withEnv({ FAKE_ACP_CONFIG: configFile }, () => runAntigravity({
-          command: fakePending,
+        const hangScript = writeHangScript(temp, readyFile)
+        const runPromise = runAntigravity({
+          command: hangScript,
           cwd: temp,
           model: 'gemini-4-neon',
           effort: 'high',
@@ -584,34 +434,25 @@ test('abort, timeout, and unexpected child exit while pending reject cleanly wit
           permission: 'allow',
           timeoutMs: 8000,
           signal: controller.signal,
-          requestDecision: () => gate.promise,
-        }))
+        })
         const ready = await waitForFile(readyFile)
         controller.abort('cancelled')
         await assert.rejects(() => runPromise, (err) => err instanceof LaunchFailure && err.code === 'cancelled')
         assert.throws(() => process.kill(ready.pid, 0))
       } finally {
-        gate.resolve({ status: 'cancelled', reason: 'cleanup' })
         fs.rmSync(temp, { recursive: true, force: true })
       }
     }
 
-    // 2. Abort with reason timeout while pending
+    // 2. Abort with reason timeout while prompt is in flight
     {
       const temp = tempDir()
-      const gate = deferred()
       const controller = new AbortController()
       try {
         const readyFile = path.join(temp, 'ready.json')
-        const configFile = path.join(temp, 'config.json')
-        fs.writeFileSync(configFile, JSON.stringify({
-          mode: 'permission',
-          sessionId: 'sess-abort-to',
-          readyFile,
-          params: { sessionId: 'sess-abort-to', options: STANDARD_OPTIONS },
-        }), 'utf8')
-        const runPromise = withEnv({ FAKE_ACP_CONFIG: configFile }, () => runAntigravity({
-          command: fakePending,
+        const hangScript = writeHangScript(temp, readyFile)
+        const runPromise = runAntigravity({
+          command: hangScript,
           cwd: temp,
           model: 'gemini-4-neon',
           effort: 'high',
@@ -619,21 +460,18 @@ test('abort, timeout, and unexpected child exit while pending reject cleanly wit
           permission: 'allow',
           timeoutMs: 8000,
           signal: controller.signal,
-          requestDecision: () => gate.promise,
-        }))
+        })
         await waitForFile(readyFile)
         controller.abort('timeout')
         await assert.rejects(() => runPromise, (err) => err instanceof LaunchFailure && err.code === 'timeout')
       } finally {
-        gate.resolve({ status: 'expired', reason: 'cleanup' })
         fs.rmSync(temp, { recursive: true, force: true })
       }
     }
 
-    // 3. Prompt timeoutMs expires while permission request is pending
+    // 3. Prompt timeoutMs expires before delayed permission finishes
     {
       const temp = tempDir()
-      const gate = deferred()
       try {
         await assert.rejects(
           () => runScenario(temp, {
@@ -643,34 +481,33 @@ test('abort, timeout, and unexpected child exit while pending reject cleanly wit
             params: { sessionId: 'sess-to', options: STANDARD_OPTIONS },
           }, {
             timeoutMs: 900,
-            requestDecision: () => gate.promise,
           }),
           (err) => err instanceof LaunchFailure && err.code === 'timeout',
         )
       } finally {
-        gate.resolve({ status: 'expired', reason: 'cleanup' })
         fs.rmSync(temp, { recursive: true, force: true })
       }
     }
 
-    // 4. Child exits abruptly while pending
+    // 4. Child exits abruptly while prompt is in flight
     {
       const temp = tempDir()
-      const gate = deferred()
       try {
+        const readyFile = path.join(temp, 'ready.json')
+        const exitScript = writeHangScript(temp, readyFile, 40)
         await assert.rejects(
-          () => runScenario(temp, {
-            mode: 'permission',
-            exitAfterReadyMs: 60,
-            sessionId: 'sess-exit',
-            params: { sessionId: 'sess-exit', options: STANDARD_OPTIONS },
-          }, {
-            requestDecision: () => gate.promise,
+          () => runAntigravity({
+            command: exitScript,
+            cwd: temp,
+            model: 'gemini-4-neon',
+            effort: 'high',
+            prompt: 'exit mid-prompt',
+            permission: 'allow',
+            timeoutMs: 8000,
           }),
           (err) => err instanceof LaunchFailure && err.code === 'protocol',
         )
       } finally {
-        gate.resolve({ status: 'cancelled', reason: 'cleanup' })
         fs.rmSync(temp, { recursive: true, force: true })
       }
     }

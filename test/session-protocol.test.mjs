@@ -143,8 +143,8 @@ test('runCodex supports thread/resume with excludeTurns, resets stale text, igno
       threadId: 'thread-1',
       cwd: temp,
       model: 'gpt-5',
-      approvalPolicy: 'on-request',
-      sandbox: 'workspace-write',
+      approvalPolicy: 'never',
+      sandbox: 'danger-full-access',
       excludeTurns: true,
     })
 

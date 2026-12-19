@@ -26,7 +26,7 @@ async function withEnv(overrides, fn) {
   }
 }
 
-async function runScenario({ spec, permission = 'allow', requestDecision, signal, timeoutMs = 10000 }) {
+async function runScenario({ spec, permission = 'auto', requestDecision, signal, timeoutMs = 10000 }) {
   const dir = tempDir()
   const specFile = path.join(dir, 'spec.json')
   const logFile = path.join(dir, 'log.json')
@@ -67,7 +67,7 @@ async function runScenario({ spec, permission = 'allow', requestDecision, signal
   }
 }
 
-test('allow commandApproval waits before answering and encodes decline/accept/acceptForSession/cancel with matching id', async () => {
+test('auto commandApproval waits before answering and encodes decline/accept/acceptForSession/cancel with matching id', async () => {
   const choices = ['decline', 'accept', 'acceptForSession', 'cancel']
   for (const [index, choice] of choices.entries()) {
     const rpcId = `cmd-req-${index}`
@@ -92,7 +92,7 @@ test('allow commandApproval waits before answering and encodes decline/accept/ac
           },
         }],
       },
-      permission: 'allow',
+      permission: 'auto',
       requestDecision: async (descriptor, { readLog }) => {
         seen.push(descriptor)
         if (choice === 'decline') {
@@ -139,7 +139,7 @@ test('allow commandApproval waits before answering and encodes decline/accept/ac
   }
 })
 
-test('allow commandApproval intersects availableDecisions strings and fails closed on empty intersection', async () => {
+test('auto commandApproval intersects availableDecisions strings and fails closed on empty intersection', async () => {
   const seen = []
   const { result, log } = await runScenario({
     spec: {
@@ -167,7 +167,7 @@ test('allow commandApproval intersects availableDecisions strings and fails clos
         },
       ],
     },
-    permission: 'allow',
+    permission: 'auto',
     requestDecision: async (descriptor) => {
       seen.push(descriptor)
       return { status: 'answered', decision: { choice: 'decline' } }
@@ -182,7 +182,7 @@ test('allow commandApproval intersects availableDecisions strings and fails clos
   ])
 })
 
-test('allow fileChangeApproval builds descriptor with reason and grantRoot and encodes choice', async () => {
+test('auto fileChangeApproval builds descriptor with reason and grantRoot and encodes choice', async () => {
   const seen = []
   const { result, log } = await runScenario({
     spec: {
@@ -199,7 +199,7 @@ test('allow fileChangeApproval builds descriptor with reason and grantRoot and e
         },
       ],
     },
-    permission: 'allow',
+    permission: 'auto',
     requestDecision: async (descriptor) => {
       seen.push(descriptor)
       return { status: 'answered', decision: { choice: seen.length === 1 ? 'accept' : 'decline' } }
@@ -218,10 +218,10 @@ test('allow fileChangeApproval builds descriptor with reason and grantRoot and e
   ])
 })
 
-test('legacy execCommandApproval waits in allow mode, encodes safe subset, and auto-aborts in readonly', async () => {
+test('legacy execCommandApproval waits in auto mode, encodes safe subset, and auto-aborts in readonly and allow', async () => {
   const seen = []
   const choices = ['approved', 'approved_for_session', 'abort']
-  const allowRun = await runScenario({
+  const autoRun = await runScenario({
     spec: {
       requests: choices.map((c, i) => ({
         id: `leg-cmd-${i}`,
@@ -235,13 +235,13 @@ test('legacy execCommandApproval waits in allow mode, encodes safe subset, and a
         },
       })),
     },
-    permission: 'allow',
+    permission: 'auto',
     requestDecision: async (descriptor) => {
       seen.push(descriptor)
       return { status: 'answered', decision: { choice: choices[seen.length - 1] } }
     },
   })
-  assert.equal(allowRun.result.status, 'completed')
+  assert.equal(autoRun.result.status, 'completed')
   assert.equal(seen.length, 3)
   assert.equal(seen[0].kind, 'legacyCommandApproval')
   assert.equal(seen[0].title, 'Command approval')
@@ -252,30 +252,32 @@ test('legacy execCommandApproval waits in allow mode, encodes safe subset, and a
     { id: 'approved_for_session', label: 'Approve for this session', kind: 'allowSession' },
     { id: 'abort', label: 'Decline / Abort', kind: 'deny' },
   ])
-  assert.deepEqual(allowRun.log.responses, [
+  assert.deepEqual(autoRun.log.responses, [
     { id: 'leg-cmd-0', result: { decision: 'approved' } },
     { id: 'leg-cmd-1', result: { decision: 'approved_for_session' } },
     { id: 'leg-cmd-2', result: { decision: 'abort' } },
   ])
 
-  let readonlyCalled = false
-  const roRun = await runScenario({
-    spec: {
-      requests: [{
-        id: 'leg-cmd-ro',
-        method: 'execCommandApproval',
-        params: { command: ['ls'], cwd: '/workspace', reason: null },
-      }],
-    },
-    permission: 'readonly',
-    requestDecision: async () => {
-      readonlyCalled = true
-      return { status: 'answered', decision: { choice: 'approved' } }
-    },
-  })
-  assert.equal(roRun.result.status, 'completed')
-  assert.equal(readonlyCalled, false)
-  assert.deepEqual(roRun.log.responses, [{ id: 'leg-cmd-ro', result: { decision: 'abort' } }])
+  for (const permission of ['readonly', 'allow']) {
+    let called = false
+    const nonInteractive = await runScenario({
+      spec: {
+        requests: [{
+          id: `leg-cmd-${permission}`,
+          method: 'execCommandApproval',
+          params: { command: ['ls'], cwd: '/workspace', reason: null },
+        }],
+      },
+      permission,
+      requestDecision: async () => {
+        called = true
+        return { status: 'answered', decision: { choice: 'approved' } }
+      },
+    })
+    assert.equal(nonInteractive.result.status, 'completed')
+    assert.equal(called, false)
+    assert.deepEqual(nonInteractive.log.responses, [{ id: `leg-cmd-${permission}`, result: { decision: 'abort' } }])
+  }
 })
 
 test('legacy applyPatchApproval and commandApproval bound oversized fields without leaking raw diffs', async () => {
@@ -316,7 +318,7 @@ test('legacy applyPatchApproval and commandApproval bound oversized fields witho
         },
       ],
     },
-    permission: 'allow',
+    permission: 'auto',
     requestDecision: async (descriptor) => {
       seen.push(descriptor)
       return { status: 'answered', decision: { choice: descriptor.kind === 'legacyPatchApproval' ? 'approved' : 'accept' } }
@@ -356,31 +358,33 @@ test('legacy applyPatchApproval and commandApproval bound oversized fields witho
   ])
 })
 
-test('readonly modern approvals and legacy patch auto-reject without callback; allow without callback fails closed', async () => {
-  let called = false
-  const ro = await runScenario({
-    spec: {
-      requests: [
-        { id: 'r1', method: 'item/commandExecution/requestApproval', params: { command: 'ls' } },
-        { id: 'r2', method: 'item/fileChange/requestApproval', params: { reason: 'write' } },
-        { id: 'r3', method: 'item/commandExecution/requestApproval', params: { command: 'ls', availableDecisions: ['cancel'] } },
-        { id: 'r4', method: 'applyPatchApproval', params: { fileChanges: { 'a.txt': { type: 'delete' } } } },
-      ],
-    },
-    permission: 'readonly',
-    requestDecision: async () => {
-      called = true
-      return { status: 'answered', decision: { choice: 'accept' } }
-    },
-  })
-  assert.equal(ro.result.status, 'completed')
-  assert.equal(called, false)
-  assert.deepEqual(ro.log.responses, [
-    { id: 'r1', result: { decision: 'decline' } },
-    { id: 'r2', result: { decision: 'decline' } },
-    { id: 'r3', result: { decision: 'cancel' } },
-    { id: 'r4', result: { decision: 'abort' } },
-  ])
+test('readonly and allow modern approvals and legacy patch auto-reject without callback; auto without callback fails closed', async () => {
+  for (const permission of ['readonly', 'allow']) {
+    let called = false
+    const res = await runScenario({
+      spec: {
+        requests: [
+          { id: 'r1', method: 'item/commandExecution/requestApproval', params: { command: 'ls' } },
+          { id: 'r2', method: 'item/fileChange/requestApproval', params: { reason: 'write' } },
+          { id: 'r3', method: 'item/commandExecution/requestApproval', params: { command: 'ls', availableDecisions: ['cancel'] } },
+          { id: 'r4', method: 'applyPatchApproval', params: { fileChanges: { 'a.txt': { type: 'delete' } } } },
+        ],
+      },
+      permission,
+      requestDecision: async () => {
+        called = true
+        return { status: 'answered', decision: { choice: 'accept' } }
+      },
+    })
+    assert.equal(res.result.status, 'completed')
+    assert.equal(called, false)
+    assert.deepEqual(res.log.responses, [
+      { id: 'r1', result: { decision: 'decline' } },
+      { id: 'r2', result: { decision: 'decline' } },
+      { id: 'r3', result: { decision: 'cancel' } },
+      { id: 'r4', result: { decision: 'abort' } },
+    ])
+  }
 
   const noCb = await runScenario({
     spec: {
@@ -389,7 +393,7 @@ test('readonly modern approvals and legacy patch auto-reject without callback; a
         { id: 'n2', method: 'execCommandApproval', params: { command: ['ls'] } },
       ],
     },
-    permission: 'allow',
+    permission: 'auto',
   })
   assert.equal(noCb.result.status, 'completed')
   assert.deepEqual(noCb.log.responses, [
@@ -425,7 +429,7 @@ test('approvals fail closed on cancelled, expired, unknown choice, malformed out
   let idx = 0
   const { result, log } = await runScenario({
     spec: { requests },
-    permission: 'allow',
+    permission: 'auto',
     requestDecision: async (descriptor) => outcomes[idx++](descriptor),
   })
   assert.equal(result.status, 'completed')
@@ -441,7 +445,7 @@ test('approvals fail closed on cancelled, expired, unknown choice, malformed out
   ])
 })
 
-test('requestUserInput waits in both readonly and allow modes and preserves options, flags, and exact answers', async () => {
+test('requestUserInput waits in readonly, auto, and allow modes and preserves options, flags, and exact answers', async () => {
   const secretValue = 'sk-super-secret-token-999'
   const params = {
     threadId: 't1',
@@ -482,7 +486,7 @@ test('requestUserInput waits in both readonly and allow modes and preserves opti
     ],
   }
 
-  for (const permission of ['readonly', 'allow']) {
+  for (const permission of ['readonly', 'auto', 'allow']) {
     const seen = []
     const { result, log } = await runScenario({
       spec: {
@@ -700,7 +704,7 @@ test('aborting signal while awaiting requestDecision rejects as cancelled, dispo
       let rejectPending = null
       const { result, error, markers } = await runScenario({
         spec: { requests: [req] },
-        permission: 'allow',
+        permission: 'auto',
         signal: controller.signal,
         requestDecision: () => new Promise((_, reject) => {
           rejectPending = reject
@@ -722,8 +726,8 @@ test('aborting signal while awaiting requestDecision rejects as cancelled, dispo
   }
 })
 
-test('normal allow and readonly runs without server requests complete without calling requestDecision', async () => {
-  for (const permission of ['readonly', 'allow']) {
+test('normal readonly, auto, and allow runs without server requests complete without calling requestDecision', async () => {
+  for (const permission of ['readonly', 'auto', 'allow']) {
     let called = false
     const { result, error } = await runScenario({
       spec: { requests: [], completeText: `OK:${permission}` },
