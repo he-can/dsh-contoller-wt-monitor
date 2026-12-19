@@ -111,9 +111,12 @@ test('conversation navigation lists one entry per harness + externalId conversat
     const listNode = find(tree, node => node.type === app.ConversationList)[0]
     const sidebarList = app.mount(app.ConversationList, listNode.props)
     let sidebar = sidebarList.render()
-    assert.equal(byClass(sidebar, 'agm-conversation-group').length, 3)
+    const sidebarGroups = byClass(sidebar, 'agm-conversation-group')
+    assert.equal(sidebarGroups.length, 2)
     assert.equal(byClass(sidebar, 'agm-conversation-row').length, 6)
-    assert.match(nodeText(find(sidebar, node => node.type === 'h3')[0]), /design-system3/)
+    assert.deepEqual(sidebarGroups.map(group => nodeText(find(group, node => node.type === 'h3')[0])), [
+      'dsh-contoller5', 'design-system1',
+    ])
 
     const items = listNode.props.conversations
     const currentItems = items.filter(item => item.sessionId === 'current')
@@ -128,9 +131,11 @@ test('conversation navigation lists one entry per harness + externalId conversat
     assert.match(nodeText(rows[0]), /Codex/)
     assert.match(nodeText(rows[0]), /gpt-5\.4/)
     assert.doesNotMatch(nodeText(rows[0]), /Antigravity|Gemini/)
-    assert.match(nodeText(rows[1]), /Antigravity/)
-    assert.match(nodeText(rows[1]), /Gemini 3\.1 Pro/)
-    assert.doesNotMatch(nodeText(rows[1]), /Codex|gpt-5\.4/)
+    const antigravityRow = rows.find(row => nodeText(row).includes('Antigravity'))
+    assert.equal(antigravityRow, rows[5], 'the Antigravity conversation stays in its own parent workspace group at the end')
+    assert.match(nodeText(antigravityRow), /Antigravity/)
+    assert.match(nodeText(antigravityRow), /Gemini 3\.1 Pro/)
+    assert.doesNotMatch(nodeText(antigravityRow), /Codex|gpt-5\.4/)
     assert.ok(nodeText(rows[0]).includes(t('conversations.runs', { count: 2 })), 'two runs of the same external thread share one row')
     assert.ok(nodeText(rows[1]).includes(t('conversations.runs', { count: 1 })))
     assert.ok(nodeText(sidebar).includes(t('conversations.current')))
@@ -141,10 +146,13 @@ test('conversation navigation lists one entry per harness + externalId conversat
 
     const search = find(sidebar, node => node.type === 'input')[0]
     assert.equal(search.props.placeholder, t('conversations.search'))
-    search.props.onChange({ target: { value: ' DOCS-PORTAL ' } })
+    search.props.onChange({ target: { value: ' WT-CONVERSATION ' } })
     sidebar = sidebarList.render()
     assert.equal(byClass(sidebar, 'agm-conversation-row').length, 2)
     assert.ok(nodeText(sidebar).includes(t('conversations.count', { count: 2 })))
+    assert.deepEqual(byClass(sidebar, 'agm-conversation-group').map(group => nodeText(find(group, node => node.type === 'h3')[0])), [
+      'dsh-contoller2',
+    ])
     search.props.onChange({ target: { value: list.conversations[1].title.slice(0, 4) } })
     assert.equal(byClass(sidebarList.render(), 'agm-conversation-row').length, 1)
     search.props.onChange({ target: { value: 'no-fixture-matches' } })
@@ -166,7 +174,7 @@ test('conversation navigation lists one entry per harness + externalId conversat
     assert.equal(byClass(tree, 'agm-conversation-layout')[0].props['data-view'], 'list')
     assert.equal(content().props.conversationId, 'codex:codex-thread-current')
 
-    byClass(sidebarList.render(), 'agm-conversation-row')[1].props.onClick()
+    byClass(sidebarList.render(), 'agm-conversation-row')[5].props.onClick()
     tree = workspace.render()
     assert.equal(byClass(tree, 'agm-conversation-layout')[0].props['data-view'], 'content')
     assert.equal(content().props.conversationId, 'antigravity:agy-thread-current')
@@ -196,7 +204,7 @@ test('conversation navigation lists one entry per harness + externalId conversat
     assert.deepEqual([...codexCards].map(card => card.props.run.conversationId), ['codex:codex-thread-current', 'codex:codex-thread-current'])
     codex.unmount()
 
-    byClass(sidebarList.render(), 'agm-conversation-row')[2].props.onClick()
+    byClass(sidebarList.render(), 'agm-conversation-row')[1].props.onClick()
     tree = workspace.render()
     assert.equal(content().props.conversationId, 'codex:codex-thread-history')
     assert.equal(content().props.sessionId, 'history')
@@ -220,6 +228,63 @@ test('conversation navigation lists one entry per harness + externalId conversat
     workspace.unmount()
     assert.equal(app.scheduled.size, 0)
   }
+})
+
+test('ConversationList groups every harness by parent workspace, falls back to the workspace folder, and still searches and selects', () => {
+  const app = loadClient(async () => reply({}))
+  const t = translate(app.en)
+  const row = (conversationId, fields) => ({
+    conversationId, sessionId: 'session-' + conversationId, isCurrent: false, title: conversationId,
+    workspace: '', worktree: false, harness: 'codex', model: 'gpt-5.4', effort: 'high',
+    runCount: 1, runningCount: 0, updatedAt: 0, status: 'done', ...fields,
+  })
+  const dsh = { parentWorkspace: 'dsh-contoller', parentWorkspaceId: 'ws-dsh-contoller' }
+  const conversations = [
+    row('codex:context-top', { ...dsh, title: 'Context top worktree task', workspace: 'dsh-contoller-wt-context-top' }),
+    row('codex:task-detail', { ...dsh, title: 'Task detail worktree task', workspace: 'dsh-contoller-wt-task-detail' }),
+    row('antigravity:theme', { ...dsh, title: 'Theme tokens task', workspace: 'dsh-contoller-wt-theme', harness: 'antigravity', model: 'Gemini 3.1 Pro' }),
+    row('codex:orphan', { title: 'Orphan folder task', workspace: 'legacy-folder' }),
+    row('codex:no-folder', { title: 'No folder task', workspace: '' }),
+  ]
+  const picked = []
+  const list = app.mount(app.ConversationList, {
+    conversations, failure: '', loading: false, selectedId: 'codex:context-top', currentId: '',
+    onSelect: id => picked.push(id), t,
+  })
+  let tree = list.render()
+  let groups = byClass(tree, 'agm-conversation-group')
+  const heading = group => nodeText(find(group, node => node.type === 'h3')[0])
+  assert.deepEqual(groups.map(heading), ['dsh-contoller3', 'legacy-folder1', 'No workspace1'])
+  assert.equal(byClass(tree, 'agm-conversation-row').length, 5, 'every conversation is still listed')
+  assert.deepEqual(byClass(tree, 'agm-conversation-title').map(node => nodeText(node)), [
+    'Context top worktree task', 'Task detail worktree task', 'Theme tokens task', 'Orphan folder task', 'No folder task',
+  ])
+  assert.deepEqual(byClass(groups[0], 'agm-conversation-title').map(node => nodeText(node)), [
+    'Context top worktree task', 'Task detail worktree task', 'Theme tokens task',
+  ], 'different worktree folders and both harnesses share the parent workspace group')
+  assert.equal(byClass(groups[0], 'agm-conversation-row').filter(item => item.props['aria-current'] === 'true').length, 1)
+
+  const search = find(tree, node => node.type === 'input')[0]
+  search.props.onChange({ target: { value: 'wt-task-detail' } })
+  tree = list.render()
+  groups = byClass(tree, 'agm-conversation-group')
+  assert.equal(byClass(tree, 'agm-conversation-row').length, 1)
+  assert.equal(groups.length, 1)
+  assert.equal(heading(groups[0]), 'dsh-contoller1', 'a filtered group keeps its parent workspace heading and count')
+  search.props.onChange({ target: { value: 'orphan' } })
+  tree = list.render()
+  assert.equal(byClass(tree, 'agm-conversation-row').length, 1)
+  assert.equal(heading(byClass(tree, 'agm-conversation-group')[0]), 'legacy-folder1')
+  search.props.onChange({ target: { value: 'no workspace' } })
+  tree = list.render()
+  assert.equal(byClass(tree, 'agm-conversation-row').length, 1)
+  assert.equal(heading(byClass(tree, 'agm-conversation-group')[0]), 'No workspace1')
+  search.props.onChange({ target: { value: '' } })
+  tree = list.render()
+  assert.equal(byClass(tree, 'agm-conversation-row').length, 5)
+  byClass(tree, 'agm-conversation-row')[1].props.onClick()
+  assert.deepEqual(picked, ['codex:task-detail'])
+  list.unmount()
 })
 
 test('top context picks the newest running context, else the first valid context, and hides without valid data', () => {
@@ -372,6 +437,12 @@ test('a log-only current session gets fallback conversations grouped by conversa
   assert.deepEqual([...fallbacks].map(item => item.conversationId).sort(), ['antigravity:agy-thread-current', 'codex:codex-thread-current'])
   assert.deepEqual([...fallbacks].map(item => item.harness).sort(), ['antigravity', 'codex'])
   assert.ok(fallbacks.every(item => item.isCurrent === true && item.sessionId === 'current'))
+  assert.ok(fallbacks.every(item => item.parentWorkspace === 'dsh-contoller' && item.parentWorkspaceId === 'ws-dsh-contoller'),
+    'state snapshot fallback conversations use the current DSH workspace as their parent workspace')
+  const fallbackList = app.mount(app.ConversationList, listNode(tree).props).render()
+  assert.deepEqual(byClass(fallbackList, 'agm-conversation-group').map(group => nodeText(find(group, node => node.type === 'h3')[0])), [
+    'dsh-contoller2',
+  ])
   const [fallback] = fallbacks
   assert.equal(fallback.conversationId, 'codex:codex-thread-current')
   assert.equal(fallback.title, states.current.runs[0].title)

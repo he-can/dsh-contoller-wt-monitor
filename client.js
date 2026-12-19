@@ -3575,11 +3575,16 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
       const groups = new Map()
       let count = 0
       for (const item of conversations) {
-        const workspace = item.workspace || t('conversations.noWorkspace')
+        const folder = item.workspace || ''
+        const label = item.parentWorkspace || folder || t('conversations.noWorkspace')
+        const groupKey = item.parentWorkspace
+          ? 'workspace:' + (item.parentWorkspaceId || item.parentWorkspace)
+          : 'folder:' + label
         const title = item.title || t('conversations.untitled')
-        if (query && !title.toLowerCase().includes(query) && !workspace.toLowerCase().includes(query)) continue
-        if (!groups.has(workspace)) groups.set(workspace, [])
-        groups.get(workspace).push({ ...item, title })
+        if (query && !title.toLowerCase().includes(query) && !label.toLowerCase().includes(query)
+          && !folder.toLowerCase().includes(query)) continue
+        if (!groups.has(groupKey)) groups.set(groupKey, { key: groupKey, label, entries: [] })
+        groups.get(groupKey).entries.push({ ...item, title })
         count += 1
       }
       const selectedItem = conversations.find(item => item.conversationId === selectedId)
@@ -3607,12 +3612,12 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
           count === 0 && (!failure || query) ? h('p', { className: 'agm-note' }, t(loading
             ? 'refresh.loading'
             : query ? 'conversations.noResults' : 'conversations.empty')) : null,
-          Array.from(groups, ([workspace, entries]) => h('section', { className: 'agm-conversation-group', key: workspace },
+          Array.from(groups.values(), group => h('section', { className: 'agm-conversation-group', key: group.key },
             h('h3', null,
               conversationIcon('M2 4h4l1.5 1.5H14v7H2z'),
-              h('span', null, workspace),
-              h('span', { 'aria-label': t('conversations.count', { count: entries.length }) }, entries.length)),
-            h('ul', null, entries.map(item => {
+              h('span', null, group.label),
+              h('span', { 'aria-label': t('conversations.count', { count: group.entries.length }) }, group.entries.length)),
+            h('ul', null, group.entries.map(item => {
               const model = [item.harness ? harnessName(item.harness) : '', item.model].filter(Boolean).join(' · ')
               const status = item.status ? t('status.' + item.status) : ''
               return h('li', { key: item.conversationId },
@@ -3680,7 +3685,12 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
       const { snapshot, failure } = useMonitorPoll(monitorSessionId ? monitorUrl('conversations', monitorSessionId) : '', true)
       const conversations = Array.isArray(snapshot?.conversations) ? snapshot.conversations : []
       const fallbackItems = Array.isArray(currentFallback) ? currentFallback : []
-      const extraFallback = fallbackItems.filter(item => !conversations.some(entry => entry.conversationId === item.conversationId))
+      const currentWorkspace = snapshot?.currentWorkspace
+      const extraFallback = fallbackItems
+        .filter(item => !conversations.some(entry => entry.conversationId === item.conversationId))
+        .map(item => currentWorkspace && !item.parentWorkspace
+          ? { ...item, parentWorkspace: currentWorkspace.title, parentWorkspaceId: currentWorkspace.id }
+          : item)
       const items = extraFallback.length ? [...extraFallback, ...conversations] : conversations
       const chosen = items.find(item => item.conversationId === selectedConversationId) || null
       const defaultPick = defaultConversationId(items, monitorSessionId)

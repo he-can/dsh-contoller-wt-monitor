@@ -7,44 +7,49 @@ export function conversationFixture(lang, extra = 0) {
     harness: 'codex', model: 'gpt-5.4', effort: 'high', runCount: 1, runningCount: 0, ...fields,
   })
 
+  // A conversation belongs to the DSH workspace that owns its session (not to its cwd
+  // worktree folder name). `/conversations` attaches these from the workspace registry.
+  const dshWorkspace = { parentWorkspace: 'dsh-contoller', parentWorkspaceId: 'ws-dsh-contoller' }
+  const designWorkspace = { parentWorkspace: 'design-system', parentWorkspaceId: 'ws-design-system' }
+
   // One DSH session can own several external-agent conversations. `current` holds a Codex
   // conversation (two runs of the same external thread) and an Antigravity conversation.
   const conversations = [
     conversation('codex:codex-thread-current', {
-      sessionId: 'current', isCurrent: true, workspace: 'design-system',
+      ...dshWorkspace, sessionId: 'current', isCurrent: true, workspace: 'dsh-contoller-wt-context-top',
       title: zh ? '核对组件库的键盘导航与焦点顺序' : 'Audit keyboard navigation and focus order',
       status: 'running', updatedAt: generatedAt, runCount: 2, runningCount: 1, worktree: true,
     }),
     conversation('antigravity:agy-thread-current', {
-      sessionId: 'current', isCurrent: true, workspace: 'design-system',
+      ...designWorkspace, sessionId: 'current', isCurrent: true, workspace: 'design-system-wt-theme-tokens',
       title: zh ? '梳理侧栏导航需要使用的主题变量' : 'Map the theme tokens used by sidebar navigation',
       status: 'done', updatedAt: generatedAt - 30 * minute,
       harness: 'antigravity', model: 'Gemini 3.1 Pro',
     }),
     conversation('codex:codex-thread-history', {
-      sessionId: 'history', workspace: 'design-system',
+      ...dshWorkspace, sessionId: 'history', workspace: 'dsh-contoller-wt-task-detail',
       title: zh ? '整理对话组件的响应式样式' : 'Refine responsive conversation styles',
       status: 'done', updatedAt: generatedAt - 20 * minute,
     }),
     conversation('codex:codex-thread-search', {
-      sessionId: 'search', workspace: 'docs-portal',
+      ...dshWorkspace, sessionId: 'search', workspace: 'dsh-contoller-wt-conversation',
       title: zh ? '验证搜索页在窄屏下的排版' : 'Check search layout at narrow widths',
       status: 'failed', updatedAt: generatedAt - 90 * minute,
     }),
     conversation('codex:codex-thread-landing', {
-      sessionId: 'landing', workspace: 'docs-portal',
+      ...dshWorkspace, sessionId: 'landing', workspace: 'dsh-contoller-wt-conversation',
       title: zh ? '检查文档首页的导航结构' : 'Review documentation navigation',
       status: 'interrupted', updatedAt: generatedAt - 122 * minute,
     }),
     conversation('codex:codex-thread-local', {
-      sessionId: 'local', workspace: '',
+      ...dshWorkspace, sessionId: 'local', workspace: '',
       title: zh ? '汇总本周组件测试结果' : 'Summarize this week’s component tests',
       status: 'done', updatedAt: generatedAt - 185 * minute,
     }),
   ]
   for (let i = 0; i < extra; i += 1) {
     conversations.push(conversation('codex:codex-thread-extra-' + i, {
-      sessionId: 'extra-' + i, workspace: 'test-matrix',
+      ...dshWorkspace, sessionId: 'extra-' + i, workspace: 'dsh-contoller-wt-extra',
       title: zh ? '补充回归场景 ' + i : 'Cover regression scenario ' + i,
       status: 'done', updatedAt: generatedAt - (240 + i) * minute,
     }))
@@ -90,7 +95,10 @@ export function conversationFixture(lang, extra = 0) {
   for (const item of conversations.slice(2)) states[item.sessionId] = snapshot(item.sessionId, [toRun(item)])
   states.history.runs[0].summary = zh ? '已完成响应式样式整理，窄栏返回后保留选中的会话。'
     : 'The responsive styles are complete. Returning to the narrow list preserves the selected conversation.'
-  return { list: { generatedAt, currentSessionId: 'current', conversations }, states }
+  return {
+    list: { generatedAt, currentSessionId: 'current', currentWorkspace: { id: 'ws-dsh-contoller', title: 'dsh-contoller' }, conversations },
+    states,
+  }
 }
 
 export const conversationHostCSS = `
