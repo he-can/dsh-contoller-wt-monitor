@@ -8,6 +8,8 @@
   "sidebar.noSummary": "No final answer available",
   "sidebar.expandTask": "Expand task",
   "conversations.turnPrompt": "Turn {count} prompt",
+  "conversations.turnReply": "Turn {count} reply",
+  "conversations.missingPrompt": "Prompt unavailable",
   "conversations.expandFullTask": "Expand full task ({lines} lines)",
   "conversations.expandOneLine": "Expand full task (1 line)",
   "conversations.expandPartialTask": "Expand task (truncated)",

@@ -168,6 +168,75 @@ test('each started turn has an independent prompt outside the collapsed reply', 
   }
 })
 
+const messages = tree => find(tree, node => ['agm-title-text', 'agm-summary-text'].includes(node.props.className)).map(textOf)
+
+test('live and recovered Codex conversations interleave prompts and replies even while collapsed', () => {
+  const parser = new CodexParser()
+  parser.ingest(codexMessage('# AGENTS.md instructions for C:/repo <INSTRUCTIONS>hidden</INSTRUCTIONS>'))
+  parser.ingest(codexMessage('First'))
+  parser.ingest(codexMessage('Checking', 'assistant'))
+  parser.ingest(codexMessage('**ROUND-1**', 'assistant'))
+  parser.ingest(codexMessage('Second'))
+  parser.ingest(codexMessage('ROUND-2', 'assistant'))
+  const log = parser.view()
+  for (const lang of ['zh', 'en']) for (const surface of ['sidebar', 'panel']) for (const recovered of [true, false]) {
+    const app = client(lang)
+    const run = { ...log, status: 'done', summary: 'ROUND-2', control: { turnCount: 2, recovered } }
+    if (!recovered) Object.assign(run, { title: 'First', taskText: 'First', followUps: [{ turn: 2, taskText: 'Second' }] })
+    const render = app.mount(app.RunCard, { run, surface })
+    for (const collapsed of [true, false]) {
+      const tree = render()
+      assert.equal(byClass(tree, 'agm-body').props.hidden, collapsed)
+      assert.deepEqual(messages(tree), ['First', 'ROUND-1', 'Second', 'ROUND-2'])
+      assert.deepEqual(find(tree, n => n.props['data-turn']).map(n => n.props['data-turn']), [1, 1, 2, 2])
+      assert.equal((textOf(tree).match(/ROUND-2/g) || []).length, 1)
+      assert.match(textOf(tree), lang === 'zh' ? /Codex · 第 1 轮回答/ : /Codex · Turn 1 reply/)
+      assert.equal(byClass(tree, 'agm-head-summary'), undefined)
+      assert.equal(byClass(byClass(tree, 'agm-body'), 'agm-summary'), undefined)
+      byClass(tree, 'agm-card-head').props.onClick()
+    }
+    run.summary = ''
+    assert.deepEqual(messages(render()), ['First', 'ROUND-1', 'Second', 'ROUND-2'])
+  }
+})
+
+test('partial step windows keep replies with the correct turn and never reuse a previous reply as progress', () => {
+  const app = client('en')
+  const run = { harness: 'codex', title: 'First', status: 'done', control: { turnCount: 2 },
+    followUps: [{ turn: 2, taskText: 'Second' }], summary: 'Longer final text',
+    steps: [{ kind: 'user', text: 'Second' }, { kind: 'assistant', text: 'Longer…' }] }
+  const render = app.mount(app.RunCard, { run, surface: 'sidebar' })
+  assert.deepEqual(messages(render()), ['First', 'Second', 'Longer final text'])
+  run.summary = ''
+  assert.deepEqual(messages(render()), ['First', 'Second', 'Longer…'])
+  run.steps = [{ kind: 'user', text: 'First' }, { kind: 'thinking', text: 'thinking' },
+    { kind: 'tool_result', text: 'output' }, { kind: 'assistant', text: 'Previous' }]
+  run.lastStep = run.steps.at(-1)
+  run.status = 'running'
+  run.summary = 'Previous'
+  assert.deepEqual(messages(render()), ['First', 'Previous', 'Second'])
+  assert.equal((textOf(render()).match(/Previous/g) || []).length, 1)
+  run.status = 'done'
+  delete run.followUps
+  run.steps = []
+  run.lastStep = null
+  run.summary = 'Last answer'
+  assert.deepEqual(messages(render()), ['First', 'Prompt unavailable', 'Last answer'])
+})
+
+test('injected messages and tool calls do not displace the actual replies', () => {
+  const app = client('zh')
+  const run = { harness: 'codex', title: 'First', status: 'done', control: { turnCount: 2 },
+    followUps: [{ turn: 2, taskText: 'Second' }], steps: [
+      { kind: 'user', text: 'First' }, { kind: 'assistant', text: 'Working' },
+      { kind: 'user', text: 'Injected' }, { kind: 'assistant', text: 'First answer' },
+      { kind: 'assistant', text: 'Tool', tools: [{ name: 'read' }] },
+      { kind: 'user', text: 'Second' }, { kind: 'assistant', text: 'Second answer' },
+    ] }
+  const render = app.mount(app.RunCard, { run, surface: 'panel' })
+  assert.deepEqual(messages(render()), ['First', 'First answer', 'Second', 'Second answer'])
+})
+
 test('historical user previews skip AGENTS instructions and preserve turn order', () => {
   const app = client('zh')
   const run = { ...app.state.runs[0], title: 'Second', taskText: 'Second', control: { turnCount: 2 },
@@ -381,6 +450,13 @@ function workspaceMarkup(lang, expanded, collapseReply = false) {
   ]
   Object.assign(live, { taskText: taskText.join('\n\n'), title: truncateText(taskText.join(' '), 110) })
   done.taskText = done.title + '\n' + (zh ? '覆盖浅色与深色主题。' : 'Cover both light and dark modes.')
+  if (expanded) {
+    done.control = { turnCount: 2, recovered: true }
+    done.steps = [
+      { kind: 'user', text: done.title }, { kind: 'assistant', text: done.summary },
+      { kind: 'user', text: zh ? '检查主题。' : 'Check both themes.' },
+    ]
+  }
   done.summary = [
     zh ? '## 侧栏主题检查' : '## Sidebar theme audit',
     zh ? '两种主题下的 **键盘焦点** 都清晰可见。' : '**Keyboard focus** is visible in both themes.',
@@ -436,7 +512,11 @@ function measure() {
     extra.remove()
     title.innerHTML = original
     const code = document.querySelector('.agm-md-pre')
-    results.push({ width, theme, normal, long, lines, scroll: code && code.scrollWidth > code.clientWidth,
+    const bubbles = [...panel.querySelectorAll('.agm-title[data-turn], .agm-summary[data-turn]')]
+    const paired = bubbles.length === 4 && bubbles.every((el, i) =>
+      el.matches(i % 2 ? '.agm-summary' : '.agm-title') && el.clientHeight > 0 &&
+      (!i || el.getBoundingClientRect().top >= bubbles[i - 1].getBoundingClientRect().bottom))
+    results.push({ width, theme, normal, long, lines, paired, scroll: code && code.scrollWidth > code.clientWidth,
       compact: preview && !/##|\*\*|`/.test(preview.textContent) && preview.textContent.includes('focus-ring')
         && getComputedStyle(preview).webkitLineClamp === '4' && preview.clientHeight > 0
         && preview.clientHeight <= 4 * parseFloat(getComputedStyle(preview).lineHeight) + 1,
@@ -474,6 +554,7 @@ test('Chromium keeps expanded and preview tasks, Markdown and code scrolling wit
         const hint = JSON.stringify({ lang, mode, ...row })
         assert.ok(row.normal && row.long && row.toggle, hint)
         assert.ok(expanded ? row.lines >= 5 : row.lines <= 4, hint)
+        if (expanded) assert.ok(row.paired, hint)
         if (mode === 'preview') assert.ok(row.compact, hint)
         else if (row.width <= 300) assert.ok(row.scroll, hint)
       }
