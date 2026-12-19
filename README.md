@@ -1,6 +1,6 @@
 # Antigravity 与 Codex 监控插件
 
-一个 DSH bundle。它在会话面板中新增 **外部运行** 分区：监控**当前会话发起**的 Antigravity 与 Codex 运行记录，并让用户设置这两个外部 agent 的默认模型、默认思考强度、运行权限与子代理限制，供 AI 调用外部 agent 时使用。同一个面板也可以在右侧边栏以 **外部运行** 标签页打开。
+一个 DSH bundle。会话面板的 **外部运行** 分区监控当前会话发起的 Antigravity 与 Codex 运行，并提供默认模型、思考强度、运行权限与子代理设置。右侧边栏的 **外部运行** 标签页可浏览本机用户有外部运行记录的会话。
 
 当前版本**不再提供用户手动填写任务的启动表单**，Host 也不再注册面向客户端的 `POST /antigravity-monitor/launch` 路由。派发、等待、停止外部 agent 任务，以及运行中接管、结束后续跑和清理托管工作树，只通过下面九个模型可见的工具完成。需要用户处理的审批（Codex `auto` 越界请求）与全部用户提问保持 user-only，由用户在面板 RunCard 直接处理（不是模型工具，AI 不能代答或批准）；三档权限顺序为 `readonly` → `auto` → `allow`（对齐 DSH 的仅可查看 / 工作区内修改 / 完全权限），仅用户本人可在面板按 harness 保存。
 
@@ -20,22 +20,24 @@
 
 运行中的卡片默认展开；已完成（done）和失败（failed）的卡片默认收起。点卡片头可以手动展开或收起，运行中的卡片结束时会自动收起（手动切换过的状态会保留）。
 
-面板和侧边栏标签页**只显示当前会话发起的外部运行**，不显示其它会话的运行。归属来自两条路径：
+会话面板只显示当前会话发起的外部运行。侧边栏的内容区按所选会话读取同一运行快照。归属来自两条路径：
 
 - AI 调用 `run_external_agent`：Launcher 在内存记录里保存调用方会话 id（`sessionId`），并优先按外部会话 id（其次按 prompt）与外部日志里的 run 去重合并，把该 run 绑定到发起会话；日志文件缺失或尚未落盘时显示内存里的运行记录。
 - DSH 自带的 `subagent_antigravity` / `subagent_codex`：读取当前 DSH 会话日志中的工具调用参数，把 prompt 与外部日志里的第一条用户 prompt 做比较；`run_external_agent` 与 `start_external_agent` 也按参数 `agent`（或 `name`）映射到 Antigravity 或 Codex，Host/插件重启后后台启动的运行仍能按 prompt 归属到发起会话。
 
-其它会话的运行、匹配不上的运行，以及没有有效 `sessionId` 的请求都不显示（`runs` 为空，不回退成全局列表）。
+快照只包含绑定到请求所指定会话的运行。无法匹配的运行不会进入快照，请求没有有效 `sessionId` 时返回空的 `runs`。
 
 ## 侧边栏标签页
 
-侧边栏里的 **外部运行** 标签页按对话显示当前会话的运行。右侧任务气泡只显示已有的有界任务标题，左侧显示执行者、模型、思考强度和状态。回复区优先显示最终回答或最新进展，待审批和提问可在回复内处理，「输出与变更」可按需展开查看命令、测试、文件读取和 Diff。收起回复仍可读到总结或进展，短标识、轮次、用量和耗时放在底部。运行状态以轻微脉冲提示，耗时随快照刷新，动画遵循系统的减少动态效果设置。
+侧边栏的 **外部运行** 标签页将本机插件账本与 Launcher 中有运行记录的会话按工作区文件夹分组。当前会话默认选中并置顶，其余按最近活动排列。搜索即时匹配会话标题和工作区，列表显示会话数、最近模型、活动时间与运行状态。只有纯日志运行的当前会话也能从运行快照加入列表。
+
+侧栏容器宽度达到 580px 时，左侧列表与右侧会话内容并排并各自滚动。窄栏默认打开当前会话的内容，可通过顶部「会话列表」返回列表，选中任一条目后进入该会话。内容区显示任务气泡、执行者、模型、思考强度、状态和最终回答或最新进展。可以折叠回复、停止运行、处理待审批和提问，或展开「输出与变更」按需查看命令、测试、文件读取和 Diff。用量和耗时仍随所选会话的快照更新。
 
 - 在会话面板的「外部运行」分区点 **在侧边栏打开**；侧边栏未展开时会自动展开并聚焦该标签页，重复点击只聚焦同一个标签页。
 - 或在右侧边栏的引导页（添加按钮打开的页面）里选择 **外部运行** 入口。
-- 标签页跟随所在会话：切换 DSH 会话后显示新会话的运行列表与数据；面板占满侧边栏并可独立滚动。
-- 关闭标签页、切换会话或卸载/重载插件时轮询会停止，不留定时器。
-- 页面不可见（`document.hidden`）时轮询间隔降频为至少 5 秒；切回可见（`visibilitychange`）时立即刷新并恢复约 1 秒（或快照 `poll.intervalMs`）的间隔。没有 `document` 的环境保持原轮询行为。
+- 切换所选会话时，状态、详情、停止和作答都使用该会话 ID。当前会话没有运行记录时，查看历史会话仍可从列表点「当前会话」返回。切换 DSH 会话会重新选中新的当前会话。默认模型设置继续由所在 DSH 会话提供选项上下文。
+- 标签页关闭或卸载时停止轮询。切换所选会话会取消前一个会话的状态与已打开的详情轮询。
+- 会话列表每 5 秒刷新，有运行中会话时改为每 2 秒。内容快照按 `poll.intervalMs` 刷新，通常约 1 秒。页面不可见时两种轮询均至少间隔 5 秒，恢复可见时立即刷新。
 
 ## 巡检警告（watchdog）
 
@@ -381,7 +383,7 @@ Host 通过可选服务 `ctx.tools` 注册九个模型工具，未安装 tools �
 - **审批交互**：显示本地化类型与按钮、adapter 提供的标题 / 摘要，以及最多 4 条有界安全 `details` 风险摘要（如命令、cwd、原因等；不展示原始协议载荷）。按钮标签按已知 Codex 选项 id、ACP `kind` 或合成 Cancel 语义本地化；未知选项原样显示 adapter 的 label。提交必须使用原始 `option.id`，不是翻译后的显示文字。发送中按钮禁用且用 ref 防重复点击，当前按钮显示「提交中…」；成功后立即显示「已送达，外部运行继续…」并把该条转为已回答历史（优先用服务端返回的安全视图），不依赖下一次轮询；失败显示本地化可读错误并保留可重试按钮，绝不显示已送达。
 - **提问交互**：显示每个问题的 `header` / `question`；带 `options` 时选项为单选按钮并展示 `label` / `description`，有 `isOther` 时选项与自定义文本互斥（选选项清空自定义，输入非空自定义取消已选）；无选项时为自由文本。`isSecret` 的自定义或自由文本输入使用 `type="password"` 且关闭 autocomplete（非敏感自由文本用 textarea）。多题全部必须非空，前端逐题校验并显示本地化必填提示，未通过不发请求；提交 `{ answers: { [qid]: [answer] } }`。secret 草稿只存在组件状态，不写入持久化存储或日志，成功后清空本地输入；失败保留草稿可重试且不显示已送达。
 - **历史回看与脱敏**：已回答 / 已过期 / 已取消记录展示本地化状态与已知原因（如超时未响应、当前轮次已结束、已取消、协议连接中断、插件已关闭、告警超时、运行已结束），未知原因仅显示有界首行。已回答审批显示所选选项（已知语义本地化，否则原 id）；普通提问显示问答；`isSecret` 或被标记 `[REDACTED]` 的答案永不回显，记录视图只有 `[REDACTED]`，界面只显示本地化的「已隐藏（敏感答案）」且 DOM 文本不含明文。重新打开面板、重新挂载 RunCard 时由 `/state` 的 `run.requests` 重新读取历史，终态记录在 run 仍被当前内存跟踪期间保留；交互历史不写入账本，插件重载后不会恢复。
-- **界面同步与样式边界**：提醒进入会话不等于面板实时推送，RunCard 仍通过既有 `/state` 轮询获取其它操作者或原生侧导致的更新；只有当前页面提交成功时用本地已送达状态立即更新，不等下一轮 poll。内置中英文字典及 `locale/en.json`、`locale/zh.json` 同步 55 个交互 / 作答错误 key、M2 的 `status.interrupted` / `run.error.interrupted`，以及权限文案 `defaults.permission.readonly` / `defaults.permission.auto` / `defaults.permission.allow` / `defaults.permissionNote`（共 61 个 locale 外部 key）。窄栏 `300px` / `313px` 仅以 CSS 与 VNode 静态测试验证换行、`min-width: 0`、`overflow-wrap: anywhere`、`width: 100%` 等布局约束与主题 token，真实浏览器视觉尚未实机验证；`interrupted` 卡片沿用 warn 主题 token，不增加新控件。
+- **界面同步与样式边界**：提醒进入会话不等于面板实时推送，RunCard 仍通过既有 `/state` 轮询获取其它操作者或原生侧导致的更新；只有当前页面提交成功时用本地已送达状态立即更新，不等下一轮 poll。中英文文案同步维护在内置字典和 `locale/en.json` / `locale/zh.json`。
 
 ### 待决请求提醒与巡检
 
@@ -424,7 +426,8 @@ Host 通过可选服务 `ctx.tools` 注册九个模型工具，未安装 tools �
 
 | 路由 | 方法 | 用途 |
 | --- | --- | --- |
-| `/antigravity-monitor/state?sessionId=...` | GET | 当前会话的运行快照：先用完整全局快照与 launcher 记录（含账本恢复的 hydrated 历史）合并去重（按外部 id / prompt，保留日志 run 的步骤与 token），再只保留绑定到该 `sessionId` 的运行；`sessionId` 缺省或非法时 `runs` 为空。字段包含 `matched`、`matchedTool`、`modelFamily`、`effort`、`errorCode`、`launched`、`permission`、`context`（有上下文数据时的 `{ used, window, percent }`，否则 `null`）等，状态可为 `running`/`done`/`failed`/`interrupted`；hydrated run 带持久化的摘要/错误/模型/外部 id 等，hydrated 历史不受实时 lookback 过滤。`matchedCount` 与 `totalRecent` 均为当前会话绑定的运行数，`promptCount` 为会话日志里的调用次数。当前会话归属且 `launched` 的 live run 有交互记录时，额外带 `requests`：按请求时间从旧到新排列的 `pending` / `answered` / `expired` / `cancelled` 安全视图数组（字段见「待处理交互（审批与提问）」）；无记录、hydrated 或纯日志 run 不含该字段，跨会话不附加，视图不含 `sessionId` / raw 句柄、secret 仅为 `[REDACTED]`，交互记录仅存内存 |
+| `/antigravity-monitor/conversations?sessionId=...` | GET | 仅 owner 可读。返回 `{ generatedAt, currentSessionId, conversations }`。每项包含 `sessionId`、`isCurrent`、有界 `title`、工作区文件夹名 `workspace`、`worktree`、`harness`、`model`、`effort`、`runCount`、`runningCount`、`updatedAt`、`status`。每次只遍历 Launcher 已加载的 live 和账本记录，响应限于列表字段，省略完整路径、回复、步骤和请求详情。会话 ID 缺失、重复或非法时返回 400，非 owner 返回 403，其它 HTTP 方法返回 405。 |
+| `/antigravity-monitor/state?sessionId=...` | GET | 指定会话的运行快照：先用完整全局快照与 launcher 记录（含账本恢复的 hydrated 历史）合并去重（按外部 id / prompt，保留日志 run 的步骤与 token），再只保留绑定到该 `sessionId` 的运行；`sessionId` 缺省或非法时 `runs` 为空。字段包含 `matched`、`matchedTool`、`modelFamily`、`effort`、`errorCode`、`launched`、`permission`、`context`（有上下文数据时的 `{ used, window, percent }`，否则 `null`）等，状态可为 `running`/`done`/`failed`/`interrupted`；hydrated run 带持久化的摘要/错误/模型/外部 id 等，hydrated 历史不受实时 lookback 过滤。`matchedCount` 与 `totalRecent` 均为指定会话绑定的运行数，`promptCount` 为会话日志里的调用次数。属于指定会话且 `launched` 的 live run 有交互记录时，额外带 `requests`：按请求时间从旧到新排列的 `pending` / `answered` / `expired` / `cancelled` 安全视图数组（字段见「待处理交互（审批与提问）」）；无记录、hydrated 或纯日志 run 不含该字段，跨会话不附加，视图不含 `sessionId` / raw 句柄、secret 仅为 `[REDACTED]`，交互记录仅存内存 |
 | `/antigravity-monitor/options?sessionId=...` | GET | 两种 harness 的可选模型与思考强度（非阻塞快照：冷启动/过期探测/强制刷新进行中立即返回 `pending: true` 与可用旧缓存或内置占位回退列表，完成后返回 `pending: false` 与最终缓存；只启动一次共享后台探测）。可选 `refresh=1`（只认值 `1`）强制跳过新鲜缓存重新探测，其他值/缺省沿用现有缓存；强制探测在途时普通轮询仍返回 `pending: true`。并附带解析后的 `defaults`（每个 harness 的 `{ model, effort, source, permission, allowSubagents, maxDepth, maxConcurrent }`）、顶层 `defaultPermission` 与顶层 `autoCompactThresholdTokens`（当前生效阈值：面板保存值优先，否则回退插件 Config） |
 | `/antigravity-monitor/defaults?sessionId=...` | POST | body `{ autoCompactThresholdTokens?, harnesses: { antigravity?: { model, effort, permission?, allowSubagents?, maxDepth?, maxConcurrent? }, codex?: { model, effort, permission?, allowSubagents?, maxDepth?, maxConcurrent? } } }`，`permission` 为 `readonly`、`auto` 或 `allow`；`harnesses` 可省略（仅保存阈值时）或与 `autoCompactThresholdTokens` 一起提交；`pending: true` 时不等后台探测，按已有可信 live 快照或信任保存值规则立即落盘；合并保存默认值并返回 `{ ok: true, pending, defaults, saved, autoCompactThresholdTokens }`；只传 `model`/`effort` 时保留已保存的权限、子代理设置与阈值，未传 `autoCompactThresholdTokens` 时保留已保存阈值；`0` 会保存为禁用；校验失败（含非法权限 `invalidPermission`、非法阈值 `invalidAutoCompactThreshold`）返回 400 和 `{ error, message, harness? }` |
 | `/antigravity-monitor/cancel` | POST | body `{ sessionId, launchId }`，取消属于该 `sessionId` 且仍在运行的 Launcher 启动记录（立即结算等待中的 AI 工具调用、abort 并清理子进程与定时器），成功返回 `{ ok: true }`；非 owner 403，非法 body 400（`invalidBody` / `invalidSession` / `invalidLaunch` / `invalidJson` / `bodyTooLarge`），未知或跨 session 404 `notFound`，非 running 409 `notRunning` |
@@ -464,11 +467,11 @@ Host 通过可选服务 `ctx.tools` 注册九个模型工具，未安装 tools �
 - 选项探测仍在后台进行时界面先显示内置占位回退列表与低调的探测中状态，不显示失败警告且表单可操作/保存；只有最终探测确实失败才显示回退警告。最终失败后或任何时候都可点标题栏的「刷新模型列表」重新探测（跳过缓存；折叠时会自动展开）。回退列表下保存不做模型列表校验，AI 工具在最终失败时也只校验格式；如果保存/指定的模型实际不可用，会在启动或运行时报错。真实外部 CLI 探测仍可能耗时较长，面板只是不再等待它才能显示和编辑。
 - 运行权限按 harness 保存在面板设置（`defaults.json` version 2）中，属于用户级设置，未保存或值非法时回退插件 Config 的 `defaultPermission`（默认 `readonly`）；AI 工具参数不能更改。读取旧 `version: 1`/缺省 `version` 的 `defaults.json` 或旧 `schemaVersion: 0/1` 的 `ledger.json` 时，旧 `allow` 安全迁移为 `auto`，避免静默提权。只读权限下 Antigravity 带 `--sandbox` 并对 `session/request_permission` 一律返回 `cancelled`；Codex 使用 `sandbox: "read-only"` + `approvalPolicy: "never"`，执行/写入审批自动拒绝，不产生待处理记录。`auto`（工作区内放行）为可写权限：Antigravity 保持 `--sandbox` 并在校验会话与选项后仅按精确 `kind`（`allow_once` → `allow_always`）内部放行（无匹配则 `cancelled`，不触发 pending/提醒；注：本机 Windows 11 24H2 上 `agy` 1.5.31 日志可能出现 `Terminal sandbox unavailable`，用户已知悉并选择仍照常自动放行）；Codex 使用 `approvalPolicy: "on-request"` + `sandbox: "workspace-write"`，越界审批暂停等待用户点击（失败关闭）。`allow`（完全允许 / Full access）为高风险可写权限：Antigravity 移除 `--sandbox` 并传 `--dangerously-skip-permissions`（同时 `requestHandler` 防御性内部放行）；Codex 使用 `approvalPolicy: "never"` + `sandbox: "danger-full-access"`，意外审批失败关闭，`item/permissions/requestApproval` 仍返回空权限、`mcpServer/elicitation/request` 仍 `decline`。Codex 的 `item/tool/requestUserInput` 在 `readonly`、`auto`、`allow` 三种权限下都等待真实用户答案。以上新权限语义目前仅通过本地假子进程/Mock 自动化测试验证，合并并重启 DSH Desktop 后仍需实机复验。详见「待处理交互（审批与提问）」。
 - 待处理交互现已具备完整用户层：仍不新增模型可调用的回答 / 审批 / 待处理列表工具（审批与回答保持 user-only），而是通过 owner-only `POST /antigravity-monitor/answer`、`/state` 的 `run.requests`、RunCard 表单 / 历史与待决提醒。**交互 broker 记录、历史、pending 请求与 secret 仍只在 Host 内存中，插件重载 / DSH 重启即丢失，不写账本/Outbox**；M2 的持久 Outbox 只保存交互提醒元数据并在重载时 supersede 旧提醒，不恢复待审批/待回答请求。运行账本、状态分类、续跑与 Outbox 的恢复/限制见「可恢复运行账本与可靠通知 Outbox（M2）」。
-- 验证边界：M3 之前的 M2 基线为 422 项通过（全部使用本地假子进程 / Mock / 可控 timers / `os.tmpdir()`；Host apply 测试按 host 隔离 `DSH_HOME`，不写真实 `~/.dsh`，不启动真实外部 agent），包括真实 Launcher + 真实 ACP / Codex 适配器 + 本地 fake 子进程 + 真实 `/state` 合并与 `/answer` 路由的端到端流程（审批 / 提问送达、非法决策与越权、跨会话 / 重复作答、只读自动拒绝等），以及新增的账本 schema/迁移/未来版本保护/原子写故障/损坏隔离/容量、hydrated 历史/停止为 interrupted/prune/写盘失败、真实 fake 适配器 `thread/resume`/`session/resume` 成功与失败集成、Outbox 确认/离线/退避/合并/抑制/丢弃/dispose/重载/恢复 inbox pending-ID 对账/secret 与 Host `agents.list`/`sessionData`/事件接线测试（含 superseded 旧提醒被 DSH 延后投递时忽略的回归）。真实 DSH 0.3.0-rc.4 重启验收已由主会话执行，确认 hydrated done 的 Codex/Antigravity 同 runId 续跑成功，并暴露旧 Host 的 completion 重复补发与旧 interaction 提醒延后投递现象（详见上文 M2 限制）；本 worktree 修复仅以本地 fake/Mock 回归验证，修复后的 Host 仍需重启后实机复验。真实 `agy` 与真实 Codex turn 尚未用本修复后的新待处理流程完成最终实机端到端复验；`300px` / `313px` 真实浏览器窄栏视觉仍只做了 CSS 与 VNode 静态 / 单元测试及 interrupted 状态 mock 渲染。待决提醒现在优先作为进入发起会话的 next-step `steer` 通知，不保证用户已读或点击，也不是面向面板的实时推送专线——面板仍靠既有 `/state` 轮询同步（仅当前页面成功提交后立即本地显示已送达）。不能把本地 fake / mock 测试当作真实供应商端到端已验证。
+- 验证边界：M3 之前的 M2 基线为 422 项通过（全部使用本地假子进程 / Mock / 可控 timers / `os.tmpdir()`；Host apply 测试按 host 隔离 `DSH_HOME`，不写真实 `~/.dsh`，不启动真实外部 agent），包括真实 Launcher + 真实 ACP / Codex 适配器 + 本地 fake 子进程 + 真实 `/state` 合并与 `/answer` 路由的端到端流程（审批 / 提问送达、非法决策与越权、跨会话 / 重复作答、只读自动拒绝等），以及新增的账本 schema/迁移/未来版本保护/原子写故障/损坏隔离/容量、hydrated 历史/停止为 interrupted/prune/写盘失败、真实 fake 适配器 `thread/resume`/`session/resume` 成功与失败集成、Outbox 确认/离线/退避/合并/抑制/丢弃/dispose/重载/恢复 inbox pending-ID 对账/secret 与 Host `agents.list`/`sessionData`/事件接线测试（含 superseded 旧提醒被 DSH 延后投递时忽略的回归）。真实 DSH 0.3.0-rc.4 重启验收已由主会话执行，确认 hydrated done 的 Codex/Antigravity 同 runId 续跑成功，并暴露旧 Host 的 completion 重复补发与旧 interaction 提醒延后投递现象（详见上文 M2 限制）；本 worktree 修复仅以本地 fake/Mock 回归验证，修复后的 Host 仍需重启后实机复验。真实 `agy` 与真实 Codex turn 尚未用本修复后的新待处理流程完成最终实机端到端复验；待决提醒现在优先作为进入发起会话的 next-step `steer` 通知，不保证用户已读或点击，也不是面向面板的实时推送专线——面板仍靠既有 `/state` 轮询同步（仅当前页面成功提交后立即本地显示已送达）。不能把本地 fake / mock 测试当作真实供应商端到端已验证。
 - 只能停止本插件 Launcher 启动且仍为 running 的 live 运行（面板上带 `cancellable: true` 的卡片）。插件重载后旧的 running 记录变为 `interrupted`（没有存活进程句柄，不可停止、不可续跑），或 DSH 原生 `subagent_antigravity` / `subagent_codex` 产生的纯日志运行没有进程句柄，无法通过 `/cancel` 取消；已结束/已中断的记录返回 409 `notRunning`。
 - 显式 `directory` 校验工作树登记，不要求目录干净或处在特定分支。派发前请检查未提交的改动，避免外部客户端同时写入。
 - 巡检警告只是启发式提示：无法判断语义上的死循环（不同参数的反复无效重试不会触发 `possibleLoop`）；`stalled` 依赖日志更新时间和步骤/token 变化，看不到日志的 launcher-only run 只能按启动/最后活动时间并以 2 倍阈值宽松判断，最后一个含工具的步骤中仍有工具在途时阈值至少放宽到 15 分钟（若该 running 状态是日志残留，会相应延迟 stalled 告警），且日志-only run 可能随 `staleAfterMs` 变成 `done` 而自动清除警告。警告本身不会立即停止运行；只有在提醒真正进入会话后用户超过 `warningAutoStopAfterMs` 未响应才会自动停止该 Launcher run（提醒失败/无 live Agent/仅入队未真正进入会话不自动停止），否则需要手动点「停止」。
-- 该分区和侧边栏标签页只列出当前会话发起的外部运行，不显示其它会话的近期运行，也不读取 git diff。
+- 会话面板以所在会话为范围。侧栏会话导航以本机插件账本和 Launcher 记录为范围，并补入当前会话的纯日志运行。Diff 来自运行过程捕获的输出。
 - Windows 下通过 `.cmd` / `.bat` 启动的命令（如某些 CLI shim）显式经 `cmd.exe /d /s /c` 执行并对可执行路径与参数严格引用；参数包含 `"`、`%`、`!`、`&`、`|`、`<`、`>`、`^`、括号、换行或 NUL 时直接报错拒绝，可执行路径包含 `"`、`%`、`!`、换行或 NUL 时同样拒绝，不会静默转义。
 - 上下文占用依赖内部日志/协议字段：Codex 新会话记录 `last_token_usage`/`model_context_window`，旧日志或缺失字段时为 `null`；Antigravity transcript 不提供窗口，日志回退只有 `used`（`percent` 为 `null`），只有 ACP `usage_update` 才给窗口；压缩后 Codex 的上下文会清空直到下一条 `token_count`。自动压缩阈值不在启动前对模型窗口校验，当前仅 Codex 的 `-c model_auto_compact_token_limit` 生效（已实测触发原生压缩）；Antigravity 的 `AGY_CLI_AUTO_COMPACT_OVERRIDE` 对 `agy` 1.5.31 的 `agy acp` 不生效（ACP 模式不读取该环境变量，也无对应参数/配置项），Antigravity 运行仍使用默认压缩阈值并只显示上下文占用。
 - 运行中接管只支持本插件 Launcher 当前 live 跟踪且属于当前会话的 run；`continue_external_agent` 还支持账本恢复的 `done`/`failed` run（需有原生 `externalId`），但拒绝 `interrupted`；DSH 原生子代理产生的纯日志 run 没有进程句柄与 Launcher 记录，不支持。`steer_external_agent` / `continue_external_agent` 没有 `permission` 参数，也不能覆盖 model / effort / directory；`continue_external_agent` 继承原 run 持久化快照设置。接管与续跑本身没有专用 HTTP 路由、面板按钮或客户端文案；M1 新增的 `/answer`、RunCard 交互与文案仅用于审批 / 提问，见「待处理交互（审批与提问）」；M2 的账本/恢复/Outbox 见「可恢复运行账本与可靠通知 Outbox（M2）」。

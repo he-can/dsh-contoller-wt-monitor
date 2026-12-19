@@ -1,0 +1,375 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import vm from 'node:vm'
+import { spawnSync } from 'node:child_process'
+import { pathToFileURL } from 'node:url'
+import { findChromiumBrowser } from '../test-fixtures/chromium.mjs'
+import { conversationFixture, conversationHostCSS, conversationHostMarkup } from '../test-fixtures/conversation-workspace.mjs'
+
+const source = fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8')
+const flush = () => new Promise(resolve => setImmediate(resolve))
+const reply = data => ({ ok: true, status: 200, json: async () => data })
+
+function loadClient(fetch) {
+  let active
+  const React = {
+    createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
+    useRef(initial) { return React.useState({ current: initial })[0] },
+    useState(initial) {
+      const { hooks } = active
+      const i = active.index++
+      if (!(i in hooks)) hooks[i] = typeof initial === 'function' ? initial() : initial
+      return [hooks[i], next => { hooks[i] = typeof next === 'function' ? next(hooks[i]) : next }]
+    },
+    useEffect(effect, deps) {
+      const i = active.index++
+      const previous = active.effects[i]
+      if (!previous || !deps || deps.some((value, index) => !Object.is(value, previous.deps[index]))) {
+        active.effects[i] = { deps, pending: effect, cleanup: previous?.cleanup }
+      }
+    },
+  }
+  const scheduled = new Map()
+  let seq = 0
+  const ctx = vm.createContext({
+    fetch, AbortController,
+    setTimeout(fn, delay) { scheduled.set(++seq, { fn, delay }); return seq },
+    clearTimeout(id) { scheduled.delete(id) },
+    window: { __ModuleLoader__: { load: mod => mod.factory(() => React) } },
+  })
+  vm.runInContext(source.replace(/    return \{\r?\n      inject:/, `
+    globalThis.client = { ConversationWorkspace, ConversationList, ConversationRuns, RunCard, CSS, zh, en }
+    return {
+      inject:`), ctx)
+  const client = ctx.client
+  function mount(component, props) {
+    const instance = { effects: [], hooks: [], index: 0 }
+    return {
+      render(next = props) {
+        active = instance
+        active.index = 0
+        const result = component(next)
+        for (const entry of instance.effects) {
+          if (!entry?.pending) continue
+          entry.cleanup?.()
+          entry.cleanup = entry.pending()
+          entry.pending = null
+        }
+        return result
+      },
+      unmount() { for (const entry of instance.effects) entry?.cleanup?.() },
+    }
+  }
+  return { ...client, mount, scheduled }
+}
+
+const translate = words => (key, vars = {}) => (words[key] || key).replace(/\{(\w+)\}/g, (match, name) => vars[name] ?? match)
+const find = (tree, predicate) => Array.isArray(tree) ? tree.flatMap(node => find(node, predicate)) :
+  tree?.type ? [...(predicate(tree) ? [tree] : []), ...find(tree.children, predicate)] : []
+const byClass = (tree, name) => find(tree, node => node.props.className?.split(' ').includes(name))
+const nodeText = tree => Array.isArray(tree) ? tree.map(nodeText).join('') :
+  tree?.type ? nodeText(tree.children) : typeof tree === 'string' || typeof tree === 'number' ? String(tree) : ''
+
+test('conversation navigation groups ledger entries, searches titles and folders, and scopes the selected view', async () => {
+  for (const lang of ['zh', 'en']) {
+    const { list, states } = conversationFixture(lang)
+    const calls = []
+    const app = loadClient(async (url, init) => {
+      calls.push({ url, signal: init.signal })
+      return reply(url.includes('/conversations') ? list : states.history)
+    })
+    const t = translate(app[lang])
+    const workspace = app.mount(app.ConversationWorkspace, { monitorSessionId: 'current', t })
+    workspace.render()
+    await flush()
+    let tree = workspace.render()
+    const listNode = find(tree, node => node.type === app.ConversationList)[0]
+    const sidebarList = app.mount(app.ConversationList, listNode.props)
+    let sidebar = sidebarList.render()
+    assert.equal(byClass(sidebar, 'agm-conversation-group').length, 3)
+    assert.equal(byClass(sidebar, 'agm-conversation-row').length, 6)
+    assert.match(nodeText(find(sidebar, node => node.type === 'h3')[0]), /design-system3/)
+    assert.equal(byClass(sidebar, 'agm-conversation-row')[0].props['aria-current'], 'true')
+    assert.ok(nodeText(sidebar).includes(t('conversations.current')))
+    assert.equal(nodeText(sidebar).includes('sessionId'), false)
+    assert.deepEqual([...new Set(byClass(sidebar, 'agm-conversation-dot').map(dot => dot.props['data-status']))], [
+      'running', 'done', 'failed', 'interrupted',
+    ])
+    const search = find(sidebar, node => node.type === 'input')[0]
+    assert.equal(search.props.placeholder, t('conversations.search'))
+    search.props.onChange({ target: { value: ' DOCS-PORTAL ' } })
+    sidebar = sidebarList.render()
+    assert.equal(byClass(sidebar, 'agm-conversation-row').length, 2)
+    assert.ok(nodeText(sidebar).includes(t('conversations.count', { count: 2 })))
+    search.props.onChange({ target: { value: list.conversations[1].title.slice(0, 4) } })
+    assert.equal(byClass(sidebarList.render(), 'agm-conversation-row').length, 1)
+    search.props.onChange({ target: { value: 'no-fixture-matches' } })
+    assert.ok(nodeText(sidebarList.render()).includes(t('conversations.noResults')))
+    assert.ok(nodeText(sidebarList.render({ ...listNode.props, conversations: [] })).includes(t('conversations.noResults')))
+    search.props.onChange({ target: { value: '' } })
+    assert.ok(nodeText(sidebarList.render({ ...listNode.props, conversations: [] })).includes(t('conversations.empty')))
+    const absentCurrent = sidebarList.render({ ...listNode.props, conversations: list.conversations.slice(1), selectedId: 'history' })
+    const currentLink = byClass(absentCurrent, 'agm-conversation-current-link')[0]
+    assert.equal(nodeText(currentLink), t('conversations.current'))
+    currentLink.props.onClick()
+
+    const content = () => find(tree, node => node.type === app.ConversationRuns)[0]
+    assert.equal(content().props.sessionId, 'current')
+    assert.equal(byClass(tree, 'agm-conversation-layout')[0].props['data-view'], 'content')
+    byClass(tree, 'agm-conversation-back')[0].props.onClick()
+    tree = workspace.render()
+    assert.equal(byClass(tree, 'agm-conversation-layout')[0].props['data-view'], 'list')
+    assert.equal(content().props.sessionId, 'current')
+    byClass(sidebarList.render(), 'agm-conversation-row')[1].props.onClick()
+    tree = workspace.render()
+    assert.equal(byClass(tree, 'agm-conversation-layout')[0].props['data-view'], 'content')
+    assert.equal(content().props.key, 'history', 'selection mounts a separate subtree for the cards and their details')
+    assert.equal(find(tree, node => node.type.name === 'DefaultsForm')[0].props.monitorSessionId, 'current')
+    const history = app.mount(app.ConversationRuns, content().props)
+    assert.equal(byClass(history.render(), 'agm-loading-row').length, 1)
+    await flush()
+    const cards = find(history.render(), node => node.type === app.RunCard)
+    assert.equal(cards.length, 1)
+    assert.equal(cards[0].props.monitorSessionId, 'history')
+    assert.deepEqual(calls.map(({ url }) => url), [
+      '/antigravity-monitor/conversations?sessionId=current', '/antigravity-monitor/state?sessionId=history',
+    ])
+    assert.equal([...app.scheduled.values()].some(({ delay }) => delay === 2000), true)
+    history.unmount()
+    workspace.unmount()
+    assert.equal(app.scheduled.size, 0)
+  }
+})
+
+test('current log-only fallback survives switching and a discarded state response cannot publish stale data', async () => {
+  const { list, states } = conversationFixture('en')
+  const calls = []
+  let finish
+  const app = loadClient(async (url, init) => {
+    calls.push({ url, signal: init.signal })
+    if (url.includes('conversations')) return reply({ ...list, conversations: list.conversations.slice(1) })
+    if (url.endsWith('current')) return reply(states.current)
+    return new Promise(resolve => { finish = resolve })
+  })
+  const t = translate(app.en)
+  const workspace = app.mount(app.ConversationWorkspace, { monitorSessionId: 'current', t })
+  const listNode = tree => find(tree, node => node.type === app.ConversationList)[0]
+  const content = tree => find(tree, node => node.type === app.ConversationRuns)[0]
+  const current = app.mount(app.ConversationRuns, content(workspace.render()).props)
+  current.render()
+  await flush()
+  current.render()
+  let tree = workspace.render()
+  const [fallback] = listNode(tree).props.conversations
+  assert.equal(fallback.sessionId, 'current')
+  assert.equal(fallback.isCurrent, true)
+  assert.equal(fallback.title, states.current.runs[0].title)
+  listNode(tree).props.onSelect('history')
+  current.unmount()
+  const history = app.mount(app.ConversationRuns, content(workspace.render()).props)
+  history.render()
+  tree = workspace.render()
+  listNode(tree).props.onSelect('current')
+  history.unmount()
+  assert.ok(calls.at(-1).signal.aborted)
+  finish(reply(states.history))
+  await flush()
+  assert.equal(content(workspace.render()).props.sessionId, 'current')
+  assert.equal(app.scheduled.size, 1, 'the stale state request did not restart its timer')
+  workspace.unmount()
+})
+
+test('selected session owns details, stop and answers, and leaving clears an open details cycle', async () => {
+  const { list, states } = conversationFixture('en')
+  const pending = {
+    requestId: 'approval', runId: 'history', harness: 'codex', kind: 'commandApproval', type: 'approval',
+    title: 'Run fixture command', status: 'pending',
+    options: [{ id: 'accept', label: 'Approve once', kind: 'allow' }],
+  }
+  const active = {
+    ...states.current.runs[0], key: states.history.runs[0].key, launchId: 'history', requests: [pending],
+  }
+  const calls = []
+  let finishDetails
+  const app = loadClient(async (url, init) => {
+    calls.push({ url, signal: init.signal, body: init.body && JSON.parse(init.body) })
+    if (url.includes('/conversations')) return reply(list)
+    if (url.includes('/state')) return reply({ ...states.history, runs: [active] })
+    if (url.includes('/details')) return new Promise(resolve => { finishDetails = resolve })
+    return reply({ ok: true })
+  })
+  const t = translate(app.en)
+  const workspace = app.mount(app.ConversationWorkspace, { monitorSessionId: 'current', t })
+  let tree = workspace.render()
+  await flush()
+  tree = workspace.render()
+  const nav = () => find(tree, node => node.type === app.ConversationList)[0]
+  const content = () => find(tree, node => node.type === app.ConversationRuns)[0]
+  nav().props.onSelect('history')
+  tree = workspace.render()
+  const history = app.mount(content().type, content().props)
+  history.render()
+  await flush()
+  const [cardNode] = find(history.render(), node => node.type === app.RunCard)
+  const card = app.mount(app.RunCard, cardNode.props)
+  let turn = card.render()
+  assert.equal(calls.some(({ url }) => url.includes('/details')), false)
+  byClass(turn, 'agm-details-toggle')[0].props.onClick()
+  turn = card.render()
+  assert.equal(calls.at(-1).url, '/antigravity-monitor/details?sessionId=history&runId=launch%3Ahistory')
+  const detailsSignal = calls.at(-1).signal
+  await byClass(turn, 'agm-stop')[0].props.onClick()
+  assert.deepEqual(calls.at(-1).body, { sessionId: 'history', launchId: 'history' })
+  const components = find(turn, node => typeof node.type === 'function')
+  const panelNode = components.find(node => node.type.name === 'InteractionPanel')
+  const panel = app.mount(panelNode.type, panelNode.props)
+  const pendingNode = find(panel.render(), node => node.type.name === 'PendingInteraction')[0]
+  const pendingView = app.mount(pendingNode.type, pendingNode.props)
+  const approvalNode = find(pendingView.render(), node => node.type.name === 'ApprovalInteraction')[0]
+  const approval = app.mount(approvalNode.type, approvalNode.props)
+  await byClass(approval.render(), 'agm-choice-btn')[0].props.onClick()
+  assert.equal(calls.at(-1).url, '/antigravity-monitor/answer')
+  assert.equal(calls.at(-1).body.sessionId, 'history')
+  nav().props.onSelect('current')
+  approval.unmount()
+  pendingView.unmount()
+  panel.unmount()
+  card.unmount()
+  history.unmount()
+  assert.equal(detailsSignal.aborted, true)
+  finishDetails(reply({ revision: 1, items: [] }))
+  tree = workspace.render()
+  assert.equal(content().props.key, 'current')
+  const current = app.mount(content().type, content().props)
+  current.render()
+  await flush()
+  const [newCard] = find(current.render(), node => node.type === app.RunCard)
+  const remounted = app.mount(newCard.type, newCard.props)
+  assert.equal(byClass(remounted.render(), 'agm-details-toggle')[0].props['aria-expanded'], false)
+  assert.equal(byClass(remounted.render(), 'agm-details-body').length, 0)
+  assert.equal(calls.filter(({ url }) => url.includes('/details')).length, 1)
+  remounted.unmount()
+  current.unmount()
+  workspace.unmount()
+})
+
+function staticMarkup(tree, renderComponent) {
+  const escape = value => String(value).replace(/[&<"']/g, char => ({ '&': '&amp;', '<': '&lt;', '"': '&quot;', "'": '&#39;' })[char])
+  if (Array.isArray(tree)) return tree.map(node => staticMarkup(node, renderComponent)).join('')
+  if (typeof tree === 'string' || typeof tree === 'number') return escape(tree)
+  if (!tree?.type) return ''
+  if (typeof tree.type === 'function') return staticMarkup(renderComponent(tree), renderComponent)
+  const attrs = Object.entries(tree.props).filter(([key, value]) =>
+    !['key', 'ref', 'style'].includes(key) && typeof value !== 'function' && value != null && value !== false)
+    .map(([key, value]) => ' ' + (key === 'className' ? 'class' : key) + '="' + escape(value) + '"').join('')
+  const tag = '<' + tree.type + attrs + '>'
+  if (tree.type === 'input') return tag
+  const content = tree.type === 'style' ? tree.children.join('') : staticMarkup(tree.children, renderComponent)
+  return tag + content + '</' + tree.type + '>'
+}
+
+test('Chromium keeps the sidebar workspace inside the DSH height chain across container widths, themes and languages', async () => {
+  const browser = findChromiumBrowser()
+  assert.ok(browser, 'local Chromium is required for the sidebar layout regression')
+  const templates = {}
+  for (const lang of ['zh', 'en']) {
+    const { list, states } = conversationFixture(lang, 12)
+    const state = { ...states.current, runs: Array(4).fill(states.current.runs).flat() }
+    const app = loadClient(async url => reply(url.includes('/conversations') ? list : state))
+    const t = translate(app[lang])
+    const workspace = app.mount(app.ConversationWorkspace, { monitorSessionId: 'current', t })
+    const tree = workspace.render()
+    const content = find(tree, node => node.type === app.ConversationRuns)[0]
+    const runs = app.mount(app.ConversationRuns, content.props)
+    runs.render()
+    await flush()
+    const instances = []
+    templates[lang] = conversationHostMarkup(t('section.title'), staticMarkup(workspace.render(), node => {
+      if (node.type === app.ConversationRuns) return runs.render()
+      const instance = app.mount(node.type, node.props)
+      instances.push(instance)
+      return instance.render()
+    }))
+    for (const instance of instances) instance.unmount()
+    runs.unmount()
+    workspace.unmount()
+  }
+  const layoutScript = `
+    const templates = ${JSON.stringify(templates).replaceAll('<', '\\u003c')};
+    const results = [];
+    const visible = node => node.getClientRects().length > 0;
+    for (const lang of ['zh', 'en']) for (const theme of ['light', 'dark']) {
+      document.body.dataset.theme = theme;
+      document.querySelector('#fixture').innerHTML = templates[lang];
+      const panel = document.querySelector('.host-panel');
+      const root = document.querySelector('.agm-conversations');
+      const grid = root.querySelector('.agm-conversation-layout');
+      const nav = grid.querySelector('nav');
+      const list = nav.querySelector('.agm-conversation-scroll');
+      const row = list.querySelector('.agm-conversation-row');
+      const search = nav.querySelector('input');
+      const main = grid.querySelector('.agm-conversation-main');
+      const pane = main.querySelector('.agm-conversation-pane');
+      const back = main.querySelector('.agm-conversation-back');
+      for (const width of [280, 300, 313, 360, 420, 600, 900]) for (const view of ['list', 'content']) {
+        panel.style.width = width + 'px';
+        grid.dataset.view = view;
+        pane.scrollTop = 70;
+        const right = pane.scrollTop;
+        list.scrollTop = 70;
+        const fits = node => !visible(node) || node.scrollWidth <= node.clientWidth + 1;
+        const within = (child, parent) => {
+          if (!visible(child)) return true;
+          const inner = child.getBoundingClientRect(), outer = parent.getBoundingClientRect();
+          return inner.width > 0 && inner.left >= outer.left && inner.right <= outer.right;
+        };
+        results.push({
+          lang, theme, width, view, nav: visible(nav), main: visible(main), back: visible(back),
+          navWidth: nav.getBoundingClientRect().width, rootHeight: root.clientHeight,
+          available: panel.clientHeight - 38, listTop: list.scrollTop, paneTop: pane.scrollTop,
+          hostTop: document.querySelector('.host-tab-host-body').scrollTop, pageTop: window.scrollY,
+          fits: [root, grid, nav, list, main, pane].every(fits)
+            && within(search, nav) && within(row, nav) && within(back, main),
+          independent: right === pane.scrollTop,
+          colors: [getComputedStyle(nav).backgroundColor, getComputedStyle(search).color],
+        });
+        list.scrollTop = pane.scrollTop = 0;
+      }
+    }
+    document.querySelector('#result').textContent = JSON.stringify(results);
+  `
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'agm-conversations-layout-'))
+  try {
+    const file = path.join(temp, 'layout.html')
+    fs.writeFileSync(file, '<!doctype html><meta charset="utf-8"><style>' + conversationHostCSS + '</style>'
+      + '<div id="fixture"></div><pre id="result" hidden></pre><script>' + layoutScript + '</script>')
+    const launched = spawnSync(browser, [
+      '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--disable-extensions',
+      '--user-data-dir=' + path.join(temp, 'profile'), '--window-size=1100,580', '--dump-dom', pathToFileURL(file).href,
+    ], { encoding: 'utf8', timeout: 45000, maxBuffer: 8 * 1024 * 1024, windowsHide: true })
+    assert.equal(launched.status, 0, launched.error?.message || launched.stderr)
+    const match = /<pre id="result" hidden="">(.*?)<\/pre>/.exec(launched.stdout)
+    assert.ok(match, 'Chromium emitted measured dimensions')
+    const results = JSON.parse(match[1])
+    assert.equal(results.length, 56)
+    for (const item of results) {
+      const wide = item.width >= 580
+      const label = [item.lang, item.theme, item.width, item.view].join('/')
+      assert.equal(item.nav, wide || item.view === 'list', label)
+      assert.equal(item.main, wide || item.view === 'content', label)
+      assert.equal(item.back, !wide && item.view === 'content', label)
+      assert.equal(item.rootHeight, item.available, label)
+      if (wide) assert.equal(item.navWidth, 224, label)
+      if (item.nav) assert.ok(item.listTop > 0, label + ' list scrolls')
+      if (item.main) assert.ok(item.paneTop > 0, label + ' content scrolls')
+      assert.ok(item.fits && item.independent, label + ' fits and scrolls independently')
+      assert.equal(item.hostTop + item.pageTop, 0, label)
+    }
+    assert.notDeepEqual(results[0].colors, results[14].colors)
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true })
+  }
+})

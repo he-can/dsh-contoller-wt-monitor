@@ -714,11 +714,13 @@ test('i18n dictionaries and locale JSON files have full key parity for interacti
   ]
   const detailsKeys = Object.keys(zh).filter(k => k.startsWith('details.'))
   const enDetailsKeys = Object.keys(en).filter(k => k.startsWith('details.'))
+  const conversationKeys = Object.keys(zh).filter(k => k.startsWith('conversations.')).concat('tab.description').sort()
+  assert.deepEqual(conversationKeys, Object.keys(en).filter(k => k.startsWith('conversations.')).concat('tab.description').sort())
   assert.ok(detailsKeys.length >= 25)
   assert.deepEqual(detailsKeys.sort(), enDetailsKeys.sort())
-  assert.deepEqual(localeZhKeys, [...zhNewKeys, ...lifecycleKeys, ...detailsKeys].sort())
-  assert.deepEqual(localeEnKeys, [...enNewKeys, ...lifecycleKeys, ...detailsKeys].sort())
-  for (const key of [...lifecycleKeys, ...detailsKeys]) {
+  assert.deepEqual(localeZhKeys, [...zhNewKeys, ...lifecycleKeys, ...detailsKeys, ...conversationKeys].sort())
+  assert.deepEqual(localeEnKeys, [...enNewKeys, ...lifecycleKeys, ...detailsKeys, ...conversationKeys].sort())
+  for (const key of [...lifecycleKeys, ...detailsKeys, ...conversationKeys]) {
     assert.equal(localeZh[key], zh[key], `locale/zh.json matches client.js zh for ${key}`)
     assert.equal(localeEn[key], en[key], `locale/en.json matches client.js en for ${key}`)
   }

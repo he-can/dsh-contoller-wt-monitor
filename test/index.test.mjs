@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { EventEmitter } from 'node:events'
-import { apply, attachUserResponseListeners, createWatchdogNotifier, createCompletionNotifier, createInteractionNotifier, buildCachedStateSegments, serializeCachedState, COMPLETION_MESSAGE_SOURCE, INTERACTION_MESSAGE_SOURCE, STATE_PATH, OPTIONS_PATH, DEFAULTS_PATH, CANCEL_PATH, ANSWER_PATH, DETAILS_PATH } from '../index.js'
+import { apply, attachUserResponseListeners, createWatchdogNotifier, createCompletionNotifier, createInteractionNotifier, buildCachedStateSegments, serializeCachedState, COMPLETION_MESSAGE_SOURCE, INTERACTION_MESSAGE_SOURCE, STATE_PATH, CONVERSATIONS_PATH, OPTIONS_PATH, DEFAULTS_PATH, CANCEL_PATH, ANSWER_PATH, DETAILS_PATH } from '../index.js'
 import { RUN_TOOL_NAME } from '../lib/ai-tools.js'
 import { Monitor } from '../lib/monitor.js'
 import { Launcher } from '../lib/launcher.js'
@@ -129,7 +129,7 @@ function createHost({ withTools = true, config = {}, workingDirectory = null } =
 test('Host registers state, options, defaults, cancel and answer routes plus optional AI tools, without a launch route', () => {
   const host = createHost()
   try {
-    assert.deepEqual(host.routes.map(route => route.path), [STATE_PATH, OPTIONS_PATH, DEFAULTS_PATH, CANCEL_PATH, ANSWER_PATH, DETAILS_PATH])
+    assert.deepEqual(host.routes.map(route => route.path), [STATE_PATH, CONVERSATIONS_PATH, OPTIONS_PATH, DEFAULTS_PATH, CANCEL_PATH, ANSWER_PATH, DETAILS_PATH])
     assert.equal(host.routes.some(route => route.path.includes('launch')), false)
     assert.ok(host.routes.every(route => route.auth === 'required' && route.kind === 'exact'))
     const answerRoute = host.routes.find(route => route.path === ANSWER_PATH)
@@ -155,7 +155,7 @@ test('Host registers state, options, defaults, cancel and answer routes plus opt
 test('Host keeps monitoring and settings routes when the optional tools service is absent', () => {
   const host = createHost({ withTools: false })
   try {
-    assert.deepEqual(host.routes.map(route => route.path), [STATE_PATH, OPTIONS_PATH, DEFAULTS_PATH, CANCEL_PATH, ANSWER_PATH, DETAILS_PATH])
+    assert.deepEqual(host.routes.map(route => route.path), [STATE_PATH, CONVERSATIONS_PATH, OPTIONS_PATH, DEFAULTS_PATH, CANCEL_PATH, ANSWER_PATH, DETAILS_PATH])
     assert.equal(host.registered.length, 0)
   } finally {
     host.dispose()
@@ -186,6 +186,55 @@ function callRoute(route, { method, url, body, headers, peer = { principal: { ki
     if (method === 'POST') req.emit('end')
   })
 }
+
+test('Conversations route returns only owner-visible navigation metadata and validates requests before reading it', async () => {
+  const host = createHost()
+  try {
+    const route = host.routes.find(item => item.path === CONVERSATIONS_PATH)
+    assert.equal(route.auth, 'required')
+    const url = CONVERSATIONS_PATH + '?sessionId=current'
+    host.launcher.now = () => 9000
+    const empty = await callRoute(route, { method: 'GET', url })
+    assert.deepEqual(empty.body, { generatedAt: 9000, currentSessionId: 'current', conversations: [] })
+    host.launcher.runs.set('run', {
+      sessionId: 'history', status: 'done', harness: 'codex', model: 'model', effort: 'high',
+      cwd: 'C:/private-parent/demo', startedAt: 100, updatedAt: 500,
+      prompt: 'Safe fixture title ' + 'x'.repeat(150) + ' PROMPT_TAIL',
+      summary: 'SECRET_SUMMARY', steps: ['SECRET_STEP'], requests: ['SECRET_ANSWER'],
+    })
+    let reads = 0
+    const list = host.launcher.listConversations.bind(host.launcher)
+    host.launcher.listConversations = (...args) => { reads += 1; return list(...args) }
+    for (const peer of [null, { principal: { kind: 'guest' } }]) {
+      const result = await callRoute(route, { method: 'GET', url, peer })
+      assert.equal(result.status, 403)
+      assert.deepEqual(result.body, { error: 'forbidden' })
+    }
+    const method = await callRoute(route, { method: 'POST', url })
+    assert.equal(method.status, 405)
+    assert.equal(method.headers.allow, 'GET')
+    for (const suffix of ['', '?sessionId=', '?sessionId=bad%2Fpath', '?sessionId=current&sessionId=history', '?sessionId=' + 'a'.repeat(129)]) {
+      const result = await callRoute(route, { method: 'GET', url: CONVERSATIONS_PATH + suffix })
+      assert.equal(result.status, 400)
+      assert.deepEqual(result.body, { error: 'invalidSession' })
+    }
+    assert.equal(reads, 0)
+    const result = await callRoute(route, { method: 'GET', url })
+    assert.equal(result.status, 200)
+    assert.equal(result.headers['cache-control'], 'no-store')
+    assert.equal(reads, 1)
+    const [entry] = result.body.conversations
+    assert.equal(entry.title.length, 110)
+    assert.match(entry.title, /^Safe fixture title/)
+    assert.deepEqual(entry, {
+      sessionId: 'history', isCurrent: false, title: entry.title, workspace: 'demo', worktree: false,
+      harness: 'codex', model: 'model', effort: 'high', runCount: 1, runningCount: 0, updatedAt: 500, status: 'done',
+    })
+    assert.doesNotMatch(result.raw, /private-parent|PROMPT_TAIL|SECRET_/)
+  } finally {
+    host.dispose()
+  }
+})
 
 test('Options and defaults routes expose and persist subagent settings', async () => {
   const temp = fs.mkdtempSync(path.join(import.meta.dirname, '.tmp-index-'))

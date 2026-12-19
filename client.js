@@ -9,7 +9,7 @@ window.__ModuleLoader__.load({
     const zh = {
       'section.title': '外部运行',
       'tab.title': '外部运行',
-      'tab.description': '在右侧边栏标签页中监控本会话的 Antigravity 与 Codex 运行',
+      'tab.description': '在右侧边栏浏览本机有外部运行记录的会话',
       'sidebar.open': '在侧边栏打开',
       'sidebar.openHint': '在右侧边栏以标签页打开「外部运行」',
       'meta.updated': '更新于 {time}',
@@ -64,6 +64,17 @@ window.__ModuleLoader__.load({
       'sidebar.noSummary': '没有可用的最终回答',
       'sidebar.expandTask': '展开任务',
       'sidebar.collapseTask': '收起任务',
+      'conversations.title': '会话',
+      'conversations.back': '会话列表',
+      'conversations.search': '搜索会话…',
+      'conversations.current': '当前会话',
+      'conversations.count': '{count} 个会话',
+      'conversations.runs': '{count} 次运行',
+      'conversations.noWorkspace': '未找到目录',
+      'conversations.untitled': '外部运行会话',
+      'conversations.empty': '暂无外部运行会话',
+      'conversations.noResults': '没有匹配的会话',
+      'conversations.worktree': '工作树',
       'tokens.input': '输入 {n}',
       'tokens.cache': '缓存 {n}',
       'tokens.output': '输出 {n}',
@@ -215,7 +226,7 @@ window.__ModuleLoader__.load({
     const en = {
       'section.title': 'External runs',
       'tab.title': 'External runs',
-      'tab.description': 'Monitor this session\'s Antigravity and Codex runs in a right sidebar tab',
+      'tab.description': 'Browse local conversations with external runs in the right sidebar',
       'sidebar.open': 'Open in sidebar',
       'sidebar.openHint': 'Open External runs as a right sidebar tab',
       'meta.updated': 'Updated {time}',
@@ -270,6 +281,17 @@ window.__ModuleLoader__.load({
       'sidebar.noSummary': 'No final answer available',
       'sidebar.expandTask': 'Expand task',
       'sidebar.collapseTask': 'Collapse task',
+      'conversations.title': 'Conversations',
+      'conversations.back': 'Conversations',
+      'conversations.search': 'Search conversations…',
+      'conversations.current': 'Current',
+      'conversations.count': '{count} total',
+      'conversations.runs': 'Runs: {count}',
+      'conversations.noWorkspace': 'No workspace',
+      'conversations.untitled': 'External run conversation',
+      'conversations.empty': 'No conversations with external runs',
+      'conversations.noResults': 'No matching conversations',
+      'conversations.worktree': 'Worktree',
       'tokens.input': 'in {n}',
       'tokens.cache': 'cache {n}',
       'tokens.output': 'out {n}',
@@ -663,6 +685,55 @@ window.__ModuleLoader__.load({
 .agm-section[data-agm-surface='sidebar'] { --agm-codex: var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-error-primary)); height: 100%; min-height: 0; box-sizing: border-box; overflow-y: auto; overflow-x: hidden; padding: 10px 12px 24px; gap: 10px; scrollbar-width: thin; background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-1)); }
 .agm-section[data-agm-surface='sidebar'] > * { flex-shrink: 0; }
 .agm-section[data-agm-surface='sidebar'] > .agm-runs-list { align-self: center; width: 100%; max-width: 640px; gap: 24px; padding-top: 4px; }
+.agm-section.agm-conversations { --agm-codex: var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-error-primary)); container: agm-conversations / inline-size; height: 100%; min-height: 0; padding: 0; overflow: hidden; background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-1)); }
+.agm-conversation-layout { display: grid; grid-template-columns: minmax(0, 1fr); flex: 1; min-height: 0; min-width: 0; }
+.agm-conversation-nav, .agm-conversation-main { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.agm-conversation-nav { background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 78%, var(--dsw-alias-bg-layer-3)); }
+.agm-conversation-layout[data-view='content'] > .agm-conversation-nav, .agm-conversation-layout[data-view='list'] > .agm-conversation-main { display: none; }
+.agm-conversation-scroll { min-height: 0; min-width: 0; overflow: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: thin; }
+.agm-conversation-nav .agm-conversation-scroll { flex: 1; padding: 4px 10px 12px; }
+.agm-conversation-pane { display: flex; flex: 1; flex-direction: column; gap: 12px; padding: 12px 12px 22px; }
+.agm-conversation-pane > * { flex-shrink: 0; margin-inline: auto; width: 100%; max-width: 640px; box-sizing: border-box; }
+.agm-conversation-pane > .agm-runs-list { gap: 24px; }
+.agm-conversation-tools, .agm-conversation-header { flex: none; padding: 12px; min-width: 0; }
+.agm-conversation-header { border-bottom: 1px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2)); background: var(--dsw-alias-bg-layer-1); }
+.agm-conversation-heading { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: 2px 8px; margin-bottom: 8px; }
+.agm-conversation-heading h2, .agm-conversation-header h2 { margin: 0; font-size: 14px; font-weight: 650; overflow-wrap: anywhere; }
+.agm-conversation-header h2 { font-size: 16px; line-height: 1.3; }
+.agm-conversation-header h2:focus { outline-offset: 2px; }
+.agm-conversation-info { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; margin-top: 4px; overflow-wrap: anywhere; }
+.agm-conversation-search { position: relative; display: block; }
+.agm-conversation-search svg { position: absolute; inset-inline-start: 8px; top: 8px; color: var(--dsw-alias-label-secondary); pointer-events: none; }
+.agm-conversation-search input { box-sizing: border-box; width: 100%; height: 32px; padding: 0 8px 0 28px; border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--agm-radius-sm); background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font: inherit; }
+.agm-conversation-search input::placeholder { color: var(--dsw-alias-label-secondary); }
+.agm-conversation-group { margin-bottom: 10px; }
+.agm-conversation-group h3 { display: flex; align-items: center; gap: 6px; margin: 0 2px 4px; padding: 4px; font-size: 11px; font-weight: 650; color: var(--dsw-alias-label-secondary); }
+.agm-conversation-group h3 > span:first-of-type { flex: 1; overflow-wrap: anywhere; }
+.agm-conversation-group ul { display: grid; gap: 3px; list-style: none; padding: 0; margin: 0; }
+.agm-conversation-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 6px; width: 100%; padding: 7px 8px; text-align: start; color: inherit; font: inherit; border: 1px solid transparent; border-radius: var(--agm-radius-md); background: transparent; cursor: pointer; }
+.agm-conversation-row:hover { background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-3)); }
+.agm-conversation-row[aria-current='true'] { background: var(--dsw-alias-bg-layer-1); border-color: var(--dsw-alias-border-l2); box-shadow: inset 2px 0 var(--agm-focus); }
+.agm-conversation-row:focus-visible, .agm-conversation-search input:focus-visible { outline: 2px solid var(--agm-focus); outline-offset: 1px; }
+.agm-conversation-title, .agm-conversation-model { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agm-conversation-title { font-weight: 600; }
+.agm-conversation-meta { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; color: var(--dsw-alias-label-secondary); font-size: 10px; }
+.agm-conversation-model { min-width: 0; max-width: 100%; }
+.agm-conversation-badge { padding: 0 5px; border-radius: 999px; background: var(--dsw-alias-bg-layer-3); color: var(--dsw-alias-label-primary); }
+.agm-conversation-dot { border-radius: 50%; width: 7px; height: 7px; background: var(--dsw-alias-label-tertiary); }
+.agm-conversation-dot[data-status='done'] { background: var(--dsw-alias-state-success-primary); }
+.agm-conversation-dot[data-status='failed'] { background: var(--dsw-alias-state-error-primary); }
+.agm-conversation-dot[data-status='interrupted'] { background: var(--dsw-alias-state-warn-primary); }
+.agm-conversation-dot[data-status='running'] { background: var(--dsw-alias-state-business-primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-state-business-primary) 22%, transparent); }
+.agm-conversation-icon { flex-shrink: 0; }
+.agm-conversation-back { margin-bottom: 8px; min-height: 28px; }
+.agm-conversation-current-link { margin-top: 8px; min-height: 28px; }
+@container agm-conversations (min-width: 580px) {
+  .agm-conversation-layout { grid-template-columns: 224px minmax(0, 1fr); }
+  .agm-conversation-layout[data-view] > .agm-conversation-nav, .agm-conversation-layout[data-view] > .agm-conversation-main { display: flex; }
+  .agm-conversation-nav { border-inline-end: 1px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2)); }
+  .agm-conversation-back { display: none; }
+  .agm-conversation-header, .agm-conversation-pane { padding-inline: 18px; }
+}
 .agm-turn { --agm-accent: var(--agm-ag); --agm-reply-accent: var(--agm-accent); display: flex; flex-direction: column; gap: 7px; min-width: 0; overflow-wrap: anywhere; }
 .agm-turn[data-harness='codex'] { --agm-accent: var(--agm-codex); }
 .agm-turn[data-status='failed'] { --agm-reply-accent: var(--dsw-alias-state-error-primary); }
@@ -2896,73 +2967,10 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
     }
 
     function MonitorSection({ monitorSessionId, t, surface, openInSidebar, canOpenInSidebar }) {
-      const [snapshot, setSnapshot] = React.useState(null)
-      const [failure, setFailure] = React.useState('')
+      const { snapshot, failure } = useMonitorPoll(monitorUrl('state', monitorSessionId))
       const rootRef = React.useRef(null)
       const defaultsExpandedRef = React.useRef(false)
       const revealFrameRef = React.useRef(0)
-      React.useEffect(() => {
-        let stopped = false
-        let timer = null
-        let delay = 1000
-        let loading = false
-        let etag = ''
-        const isHidden = () => typeof document !== 'undefined' && document.hidden === true
-        const schedule = () => {
-          if (stopped) return
-          if (timer) clearTimeout(timer)
-          timer = setTimeout(load, isHidden() ? Math.max(delay, 5000) : delay)
-        }
-        const load = async () => {
-          if (stopped || loading) return
-          loading = true
-          try {
-            const query = monitorSessionId ? '?sessionId=' + encodeURIComponent(String(monitorSessionId)) : ''
-            const fetchInit = { credentials: 'same-origin', cache: 'no-store' }
-            if (etag) fetchInit.headers = { 'if-none-match': etag }
-            const response = await fetch('/antigravity-monitor/state' + query, fetchInit)
-            if (response.status === 304) {
-              if (!stopped) setFailure('')
-              return
-            }
-            if (!response.ok) throw new Error('HTTP ' + response.status)
-            const nextEtag = response.headers && typeof response.headers.get === 'function' ? (response.headers.get('etag') || '') : ''
-            const data = await response.json()
-            if (stopped) return
-            etag = nextEtag
-            setSnapshot(data)
-            setFailure('')
-            if (data.poll && data.poll.intervalMs) delay = Math.max(250, data.poll.intervalMs)
-          } catch (error) {
-            if (!stopped) setFailure(String((error && error.message) || error))
-          } finally {
-            loading = false
-            schedule()
-          }
-        }
-        const onVisibilityChange = () => {
-          if (stopped) return
-          if (isHidden()) {
-            if (loading) return
-            schedule()
-          } else if (!loading) {
-            if (timer) clearTimeout(timer)
-            timer = null
-            load()
-          }
-        }
-        if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
-          document.addEventListener('visibilitychange', onVisibilityChange)
-        }
-        load()
-        return () => {
-          stopped = true
-          if (timer) clearTimeout(timer)
-          if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
-            document.removeEventListener('visibilitychange', onVisibilityChange)
-          }
-        }
-      }, [monitorSessionId])
       const findPanelScroller = () => {
         const root = rootRef.current
         if (!root || typeof document === 'undefined' || typeof getComputedStyle !== 'function') return null
@@ -3099,6 +3107,92 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
           ]) : null,
         ]) : null,
         h(DefaultsForm, { key: 'defaults', monitorSessionId, t, onOpenChange: handleDefaultsOpenChange }),
+        ...monitorRunContent({ snapshot, runs, failure, sessionWarning, monitorSessionId, t, surface }),
+      ])
+    }
+    function monitorUrl(endpoint, sessionId) {
+      return '/antigravity-monitor/' + endpoint + (sessionId ? '?sessionId=' + encodeURIComponent(String(sessionId)) : '')
+    }
+    function useMonitorPoll(url, conversations = false) {
+      const [result, setResult] = React.useState(null)
+      React.useEffect(() => {
+        if (!url) return
+        let stopped = false
+        let timer = null
+        let delay = conversations ? 5000 : 1000
+        const aborter = typeof AbortController === 'function' ? new AbortController() : null
+        let loading = false
+        let etag = ''
+        let failed = false
+        const isHidden = () => typeof document !== 'undefined' && document.hidden === true
+        const schedule = () => {
+          if (stopped) return
+          if (timer) clearTimeout(timer)
+          timer = setTimeout(load, isHidden() ? Math.max(delay, 5000) : delay)
+        }
+        const load = async () => {
+          if (stopped || loading) return
+          loading = true
+          try {
+            const fetchInit = { credentials: 'same-origin', cache: 'no-store' }
+            if (aborter) fetchInit.signal = aborter.signal
+            if (etag) fetchInit.headers = { 'if-none-match': etag }
+            const response = await fetch(url, fetchInit)
+            if (response.status === 304) {
+              if (!stopped && failed) setResult(previous => ({ ...previous, failure: '' }))
+              failed = false
+              return
+            }
+            if (!response.ok) throw new Error('HTTP ' + response.status)
+            const nextEtag = response.headers && typeof response.headers.get === 'function' ? (response.headers.get('etag') || '') : ''
+            const data = await response.json()
+            if (stopped) return
+            etag = nextEtag
+            failed = false
+            setResult({ url, snapshot: data, failure: '' })
+            if (conversations) {
+              delay = data.conversations?.some(item => item.runningCount > 0) ? 2000 : 5000
+            } else if (data.poll?.intervalMs) delay = Math.max(250, data.poll.intervalMs)
+          } catch (error) {
+            failed = true
+            if (!stopped) setResult(previous => ({
+              url,
+              snapshot: previous?.url === url ? previous.snapshot : null,
+              failure: String((error && error.message) || error),
+            }))
+          } finally {
+            loading = false
+            schedule()
+          }
+        }
+        const onVisibilityChange = () => {
+          if (stopped) return
+          if (isHidden()) {
+            if (loading) return
+            schedule()
+          } else if (!loading) {
+            if (timer) clearTimeout(timer)
+            timer = null
+            load()
+          }
+        }
+        if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+          document.addEventListener('visibilitychange', onVisibilityChange)
+        }
+        load()
+        return () => {
+          stopped = true
+          if (aborter) aborter.abort()
+          if (timer) clearTimeout(timer)
+          if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+            document.removeEventListener('visibilitychange', onVisibilityChange)
+          }
+        }
+      }, [url, conversations])
+      return result?.url === url ? result : { snapshot: null, failure: '' }
+    }
+    function monitorRunContent({ snapshot, runs, failure, sessionWarning, monitorSessionId, t, surface }) {
+      return [
         sessionWarning ? h('div', { className: 'agm-note agm-session-note', 'data-kind': 'warn', key: 'session' }, sessionWarning) : null,
         failure ? h('div', { className: 'agm-error', key: 'failure' }, t('error.title', { message: failure })) : null,
         !snapshot && !failure ? h('div', { className: 'agm-loading-row', key: 'loading', role: 'status' }, [
@@ -3120,10 +3214,148 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
         snapshot && snapshot.diagnostics && snapshot.diagnostics.length
           ? h('div', { className: 'agm-note', 'data-kind': 'muted', key: 'diag' }, snapshot.diagnostics.join(' | '))
           : null,
-      ])
+      ]
     }
     function MonitorSidebarTab({ monitorSessionId, t }) {
-      return h(MonitorSection, { monitorSessionId, t, surface: 'sidebar' })
+      return h(ConversationWorkspace, { key: monitorSessionId, monitorSessionId, t })
+    }
+    function conversationIcon(path) {
+      return h('svg', {
+        className: 'agm-conversation-icon', width: 15, height: 15, viewBox: '0 0 16 16',
+        fill: 'none', stroke: 'currentColor', strokeWidth: 1.35,
+        strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true',
+      }, h('path', { d: path }))
+    }
+    function ConversationList({ conversations, failure, loading, selectedId, currentId, onSelect, t }) {
+      const [search, setSearch] = React.useState('')
+      const query = search.trim().toLowerCase()
+      const groups = new Map()
+      let count = 0
+      for (const item of conversations) {
+        const workspace = item.workspace || t('conversations.noWorkspace')
+        const title = item.title || t('conversations.untitled')
+        if (query && !title.toLowerCase().includes(query) && !workspace.toLowerCase().includes(query)) continue
+        if (!groups.has(workspace)) groups.set(workspace, [])
+        groups.get(workspace).push({ ...item, title })
+        count += 1
+      }
+      return h('nav', { className: 'agm-conversation-nav', 'aria-label': t('conversations.title') },
+        h('div', { className: 'agm-conversation-tools' },
+          h('div', { className: 'agm-conversation-heading' },
+            h('h2', null, t('conversations.title')),
+            h('span', { className: 'agm-note', role: 'status' }, t('conversations.count', { count }))),
+          h('label', { className: 'agm-conversation-search' },
+            conversationIcon('M11 11l3 3M12 7a5 5 0 1 1-10 0 5 5 0 0 1 10 0Z'),
+            h('input', {
+              type: 'search', value: search, placeholder: t('conversations.search'),
+              'aria-label': t('conversations.search'), onChange: event => setSearch(event.target.value),
+            })),
+          currentId && currentId !== selectedId && !conversations.some(item => item.sessionId === currentId)
+            ? h('button', {
+              type: 'button', className: 'agm-sidebar-open agm-conversation-current-link',
+              onClick: () => onSelect(currentId),
+            }, t('conversations.current')) : null),
+        h('div', { className: 'agm-conversation-scroll' },
+          failure ? h('div', { className: 'agm-error', role: 'status' }, t('error.title', { message: failure })) : null,
+          count === 0 && (!failure || query) ? h('p', { className: 'agm-note' }, t(loading
+            ? 'refresh.loading'
+            : query ? 'conversations.noResults' : 'conversations.empty')) : null,
+          Array.from(groups, ([workspace, entries]) => h('section', { className: 'agm-conversation-group', key: workspace },
+            h('h3', null,
+              conversationIcon('M2 4h4l1.5 1.5H14v7H2z'),
+              h('span', null, workspace),
+              h('span', { 'aria-label': t('conversations.count', { count: entries.length }) }, entries.length)),
+            h('ul', null, entries.map(item => {
+              const model = [item.harness ? harnessName(item.harness) : '', item.model].filter(Boolean).join(' · ')
+              const status = item.status ? t('status.' + item.status) : ''
+              return h('li', { key: item.sessionId },
+                h('button', {
+                  type: 'button', className: 'agm-conversation-row',
+                  'aria-current': item.sessionId === selectedId ? 'true' : undefined,
+                  onClick: () => onSelect(item.sessionId),
+                },
+                h('span', { className: 'agm-conversation-title', title: item.title }, item.title),
+                h('span', { className: 'agm-conversation-dot', role: 'img', 'aria-label': status, title: status, 'data-status': item.status }),
+                h('span', { className: 'agm-conversation-meta' },
+                  item.isCurrent ? h('span', { className: 'agm-conversation-badge' }, t('conversations.current')) : null,
+                  item.worktree ? h('span', { className: 'agm-conversation-badge' }, t('conversations.worktree')) : null,
+                  model ? h('span', { className: 'agm-conversation-model', title: model }, model) : null,
+                  h('span', null, clock(item.updatedAt, true)),
+                  h('span', null, t('conversations.runs', { count: item.runCount })))))
+            }))))))
+    }
+    function fallbackConversation(sessionId, snapshot) {
+      const runs = snapshot?.runs
+      if (!sessionId || !runs?.length) return null
+      const first = runs[0]
+      const cwd = first.cwd || snapshot.session?.cwd
+      const runningCount = runs.filter(run => run.status === 'running').length
+      return {
+        sessionId, isCurrent: true, title: String(first.title || '').slice(0, 110),
+        workspace: typeof cwd === 'string' ? cwd.split(/[\\/]+/).filter(Boolean).at(-1) : '',
+        worktree: first.workspace?.mode === 'worktree',
+        harness: first.harness, model: first.model, effort: first.effort,
+        updatedAt: first.updatedAt || first.startedAt, runCount: runs.length, runningCount,
+        status: runningCount ? 'running' : first.status,
+      }
+    }
+    function ConversationRuns({ sessionId, publishCurrent, t }) {
+      const { snapshot, failure } = useMonitorPoll(monitorUrl('state', sessionId))
+      React.useEffect(() => {
+        if (snapshot && publishCurrent) publishCurrent(fallbackConversation(sessionId, snapshot))
+      }, [sessionId, snapshot, publishCurrent])
+      const runs = Array.isArray(snapshot?.runs) ? snapshot.runs : []
+      return monitorRunContent({ snapshot, runs, failure, monitorSessionId: sessionId, t, surface: 'sidebar' })
+    }
+    function ConversationWorkspace({ monitorSessionId, t }) {
+      const [selectedId, setSelectedId] = React.useState(monitorSessionId)
+      const [view, setView] = React.useState('content')
+      const [currentFallback, setCurrentFallback] = React.useState(null)
+      const root = React.useRef(null)
+      const scroller = React.useRef(null)
+      const shouldFocus = React.useRef(false)
+      const { snapshot, failure } = useMonitorPoll(monitorSessionId ? monitorUrl('conversations', monitorSessionId) : '', true)
+      const conversations = Array.isArray(snapshot?.conversations) ? snapshot.conversations : []
+      const items = currentFallback && !conversations.some(item => item.sessionId === monitorSessionId)
+        ? [currentFallback, ...conversations]
+        : conversations
+      const selected = items.find(item => item.sessionId === selectedId)
+      const isCurrent = selectedId === monitorSessionId
+      React.useEffect(() => {
+        if (!shouldFocus.current) return
+        shouldFocus.current = false
+        const selector = view === 'list' ? '.agm-conversation-search input' : '.agm-conversation-header h2'
+        root.current?.querySelector(selector)?.focus({ preventScroll: true })
+      }, [view])
+      const select = sessionId => {
+        if (view === 'list') shouldFocus.current = true
+        if (selectedId !== sessionId && scroller.current) scroller.current.scrollTop = 0
+        setSelectedId(sessionId)
+        setView('content')
+      }
+      return h('div', { className: 'agm-section agm-conversations', 'data-agm-section': '', 'data-agm-surface': 'workspace', ref: root },
+        h('style', null, CSS),
+        h('div', { className: 'agm-conversation-layout', 'data-view': view },
+          h(ConversationList, {
+            conversations: items, selectedId, currentId: monitorSessionId, onSelect: select, failure,
+            loading: Boolean(monitorSessionId && !snapshot && !failure), t,
+          }),
+          h('section', { className: 'agm-conversation-main', 'aria-label': t('section.title') },
+            h('header', { className: 'agm-conversation-header' },
+              h('button', {
+                type: 'button', className: 'agm-sidebar-open agm-conversation-back',
+                onClick: () => { shouldFocus.current = true; setView('list') },
+              }, conversationIcon('M7 3 2 8l5 5M2 8h12'), t('conversations.back')),
+              h('h2', { tabIndex: -1 }, selected?.title || selected?.workspace || t(isCurrent ? 'conversations.current' : 'conversations.untitled')),
+              h('div', { className: 'agm-conversation-info agm-note' },
+                isCurrent && (selected?.title || selected?.workspace)
+                  ? h('span', { className: 'agm-conversation-badge' }, t('conversations.current')) : null,
+                selected?.workspace ? h('span', null, selected.workspace) : null,
+                selected ? h('span', null, t('conversations.runs', { count: selected.runCount })) : null,
+                selected?.updatedAt ? h('span', null, clock(selected.updatedAt, true)) : null)),
+            h('div', { className: 'agm-conversation-scroll agm-conversation-pane', ref: scroller },
+              h(DefaultsForm, { monitorSessionId, t }),
+              h(ConversationRuns, { key: selectedId, sessionId: selectedId, publishCurrent: isCurrent ? setCurrentFallback : null, t })))))
     }
     return {
       inject: ['slots', 'locale'],

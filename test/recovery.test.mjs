@@ -64,6 +64,45 @@ function savedDefaults({ allowSubagents = false, maxDepth = 0, maxConcurrent = 2
   }
 }
 
+test('conversation listing combines ledger history and live runs once per session without writing state', () => {
+  const now = 9000
+  const archived = (id, sessionId, updatedAt, extra = {}) => ({
+    id, sessionId, harness: 'codex', status: 'done', startedAt: 10, updatedAt, title: id, ...extra,
+  })
+  let writes = 0
+  const launcher = new Launcher({
+    now: () => now,
+    store: {
+      load: () => ({ schemaVersion: 2, outbox: [], runs: [
+        archived('current-old', 'current', 20),
+        archived('project-first', 'project', 80),
+        archived('project-latest', 'project', 200, { cwd: 'C:\\private\\client-worktree\\', workspace: { mode: 'worktree' } }),
+        archived('restarted', 'other', 90, { status: 'running', cwd: '/private/repo/' }),
+      ] }),
+      save: () => { writes += 1 },
+    },
+  })
+  // Hydration can reconcile a stale running record once. Listing is strictly read-only.
+  const previousWrites = writes
+  const previousRevision = launcher.revision
+  launcher.runs.set('project-live', archived('project-live', 'project', 100, { status: 'running' }))
+  launcher.runs.set('new-live', archived('fresh', 'new', 100, { status: 'failed', cwd: '/', lastActivityAt: 240 }))
+  assert.deepEqual(launcher.listConversations('current').conversations.map(item => ({
+    id: item.sessionId, title: item.title, workspace: item.workspace, count: item.runCount,
+    running: item.runningCount, status: item.status, current: item.isCurrent, worktree: item.worktree,
+  })), [
+    { id: 'current', title: 'current-old', workspace: '', count: 1, running: 0, status: 'done', current: true, worktree: false },
+    { id: 'new', title: 'fresh', workspace: '', count: 1, running: 0, status: 'failed', current: false, worktree: false },
+    { id: 'project', title: 'project-latest', workspace: 'client-worktree', count: 3, running: 1, status: 'running', current: false, worktree: true },
+    { id: 'other', title: 'restarted', workspace: 'repo', count: 1, running: 0, status: 'interrupted', current: false, worktree: false },
+  ])
+  assert.equal(writes, previousWrites)
+  assert.equal(launcher.revision, previousRevision)
+  assert.deepEqual(new Launcher({ now: () => now }).listConversations('current'), {
+    generatedAt: now, currentSessionId: 'current', conversations: [],
+  })
+})
+
 test('Launcher persists start snapshot, native id, terminal summary and reloads hydrated metadata without rerunning or timers', async () => {
   const dir = tempDir()
   const file = ledgerFilePath({ env: { DSH_HOME: dir } })
