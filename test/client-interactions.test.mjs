@@ -710,6 +710,7 @@ test('i18n dictionaries and locale JSON files have full key parity for interacti
     'control.turn', 'control.queued', 'control.source.continue', 'control.source.steerQueue',
     'control.recovered.history', 'control.recovered.interrupted',
     'defaults.permission.readonly', 'defaults.permission.auto', 'defaults.permission.allow', 'defaults.permissionNote',
+    'defaults.more.toggle', 'defaults.more.thresholdToggle',
     'sidebar.elapsed', 'sidebar.noSummary', 'sidebar.expandTask', 'sidebar.collapseTask',
   ]
   const detailsKeys = Object.keys(zh).filter(k => k.startsWith('details.'))

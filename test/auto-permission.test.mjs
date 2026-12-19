@@ -992,6 +992,9 @@ test('client DefaultsForm renders readonly/auto/allow in order with zh/en labels
     })
     tree = render()
 
+    for (const moreToggle of findAll(tree, (n) => hasClass(n, 'agm-defaults-more-toggle'))) moreToggle.props.onClick()
+    tree = render()
+
     const agyRow = findAll(tree, (n) => n.props?.['data-harness'] === 'antigravity' && hasClass(n, 'agm-defaults-row'))[0]
     const codexRow = findAll(tree, (n) => n.props?.['data-harness'] === 'codex' && hasClass(n, 'agm-defaults-row'))[0]
     const agyPermSelect = findAll(agyRow, (n) => n.type === 'select' && hasClass(n, 'agm-select'))[2]

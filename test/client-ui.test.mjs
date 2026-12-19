@@ -494,6 +494,22 @@ test('client styles avoid hardcoded hex colors and use distinct non-clashing har
   )
 })
 
+test('defaults more-settings toggles use quiet link-button styling, focus-visible and hidden-region rules', () => {
+  const css = clientCssText()
+  const toggle = cssRuleDeclarations(css, '.agm-defaults-more-toggle')
+  assert.equal(toggle.display, 'inline-flex')
+  assert.equal(toggle.background, 'transparent')
+  assert.equal(toggle.border, '0')
+  assert.equal(toggle['font-size'], '11px')
+  assert.equal(toggle['font-weight'], '500')
+  assert.match(toggle.color, /label-secondary/)
+  assert.match(css, /\.agm-defaults-more-toggle:focus-visible\s*\{[^\n]*outline:\s*2px solid var\(--agm-focus\)/)
+  assert.match(css, /\.agm-defaults-more-toggle\[aria-expanded='true'\] \.agm-defaults-more-toggle-caret\s*\{[^\n]*transform:\s*rotate\(180deg\)/)
+  assert.match(css, /\.agm-defaults-more\[hidden\], \.agm-defaults-threshold\[hidden\]\s*\{[^\n]*display:\s*none/)
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{[^\n]*\.agm-defaults-more-toggle[^\n]*transition:\s*none/)
+  assert.equal(/#[0-9a-fA-F]{3,8}|%23[0-9a-fA-F]{3,8}|rgba?\(/.test(css), false, 'new fold styles stay token-only')
+})
+
 test('RunCard cleans AGENTS.md boilerplate titles, recovers real prompt, and allows expanding raw text', () => {
   const harness = runCardHarness()
   const { zh } = clientDictionaries()
@@ -2258,6 +2274,199 @@ test('RunCard expanded output and red/green diff panels stay bounded and interna
         assert.equal(card.stopOk, true, `${label}: stop button stays visible and unclipped`)
         assert.equal(card.preBounded, true, `${label}: command output pre is height-bounded and internally scrollable`)
         assert.equal(card.diffBounded, true, `${label}: diff view is height-bounded and internally scrollable`)
+      }
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  }
+})
+
+function defaultsFoldLayoutFixture(lang) {
+  const d = clientDictionaries()[lang]
+  const opt = (value, label) => `<option value="${value}">${label}</option>`
+  const row = (name, harnessName, model, effort) => `
+    <div class="agm-defaults-row" data-harness="${name}">
+      <div class="agm-defaults-harness">${harnessName}</div>
+      <div class="agm-defaults-grid" data-layout="harness">
+        <label class="agm-field"><span class="agm-field-label">${d['defaults.model']}</span><span class="agm-select-wrap"><select class="agm-select">${opt(model, model)}</select><span class="agm-select-chevron">▾</span></span></label>
+        <label class="agm-field"><span class="agm-field-label">${d['defaults.effort']}</span><span class="agm-select-wrap"><select class="agm-select">${opt(effort, effort)}</select><span class="agm-select-chevron">▾</span></span></label>
+      </div>
+      <button type="button" class="agm-defaults-more-toggle" aria-expanded="false" aria-controls="agm-defaults-more-${name}"><span>${d['defaults.more.toggle']}</span><span class="agm-defaults-more-toggle-caret" aria-hidden="true">▾</span></button>
+      <div class="agm-defaults-more" id="agm-defaults-more-${name}" hidden>
+        <label class="agm-field agm-field-inline"><span class="agm-field-label">${d['defaults.permission']}</span><span class="agm-select-wrap"><select class="agm-select">${opt('readonly', d['defaults.permission.readonly'])}${opt('auto', d['defaults.permission.auto'])}${opt('allow', d['defaults.permission.allow'])}</select><span class="agm-select-chevron">▾</span></span></label>
+        <div class="agm-note" data-kind="muted">${d['defaults.permissionNote']}</div>
+        <div class="agm-subagent">
+          <label class="agm-checkbox"><input type="checkbox" checked><span>${d['defaults.subagents.allow']}</span></label>
+          <div class="agm-defaults-grid">
+            <label class="agm-field"><span class="agm-field-label">${d['defaults.subagents.maxDepth']}</span><input type="number" class="agm-number" value="1"></label>
+            <label class="agm-field"><span class="agm-field-label">${d['defaults.subagents.maxConcurrent']}</span><input type="number" class="agm-number" value="4"></label>
+          </div>
+          <div class="agm-note" data-kind="callout">${d['defaults.subagents.antigravityNote']}</div>
+        </div>
+      </div>
+    </div>`
+  return `<!doctype html>
+<html lang="${lang}"><head><meta charset="utf-8"><title>AGM defaults fold layout regression</title>
+<style>
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+:root {
+  --dsw-radius-sm: 6px; --dsw-radius-md: 8px;
+  --dsw-alias-state-business-primary: #1a6dff; --dsw-alias-state-business-tertiary: rgba(26,109,255,.12);
+  --dsw-alias-state-success-primary: #14865a; --dsw-alias-state-success-tertiary: rgba(20,134,90,.12);
+  --dsw-alias-state-error-primary: #d93025; --dsw-alias-state-warn-primary: #b46a00;
+  --dsw-alias-state-warn-tertiary: rgba(180,106,0,.1); --dsw-alias-state-warn-label: #8a5200;
+  --dsw-alias-label-primary: #17191c; --dsw-alias-label-secondary: #4b525c; --dsw-alias-label-tertiary: #737b87;
+  --dsw-alias-border-l1: #e3e6eb; --dsw-alias-border-l2: #cfd4dc; --dsw-alias-border-l3: #adb5c0;
+  --dsw-alias-bg-layer-1: #ffffff; --dsw-alias-bg-layer-2: #f5f6f8; --dsw-alias-bg-layer-3: #eceef2;
+  --dsw-alias-button-primary-fill: #17191c; --dsw-alias-button-primary-hover: #30343a; --dsw-alias-button-primary-label: #ffffff;
+  --dsw-alias-interactive-bg-hover: #eef0f3; --dsw-alias-state-purple-primary: #9858e8;
+  --dsw-font-family: "Segoe UI", "Microsoft YaHei", sans-serif; --dsw-font-mono: Consolas, monospace;
+}
+</style>
+<style>${clientCssText()}</style></head><body>
+<div id="host" style="width: 300px; height: 900px;">
+  <div class="agm-section" id="section" data-agm-surface="sidebar">
+    <div class="agm-defaults" id="defaults" data-expanded="true">
+      <div class="agm-defaults-head" data-expanded="true">
+        <button type="button" class="agm-defaults-toggle" aria-expanded="true"><span class="agm-defaults-toggle-title">${d['defaults.title']}</span><span class="agm-defaults-toggle-caret" aria-hidden="true">▾</span></button>
+        <button type="button" class="agm-defaults-refresh" aria-busy="false" data-busy="false"><span class="agm-defaults-refresh-label">${d['defaults.refresh']}</span></button>
+      </div>
+      <form class="agm-defaults-form" id="agm-defaults-form">
+        <div class="agm-note" data-kind="muted">${d['defaults.hint']}</div>
+        ${row('antigravity', 'Antigravity', 'Gemini 4 Neon', 'Medium')}
+        ${row('codex', 'Codex', 'GPT-5.4', 'High')}
+        <button type="button" class="agm-defaults-more-toggle" aria-expanded="false" aria-controls="agm-defaults-advanced"><span>${d['defaults.more.thresholdToggle']}</span><span class="agm-defaults-more-toggle-caret" aria-hidden="true">▾</span></button>
+        <div class="agm-defaults-threshold" id="agm-defaults-advanced" hidden>
+          <label class="agm-field"><span class="agm-field-label">${d['defaults.autoCompactThreshold']}</span><input type="number" class="agm-number agm-threshold" value="320000"></label>
+          <div class="agm-note" data-kind="callout">${d['defaults.autoCompactNote']}</div>
+        </div>
+        <div class="agm-defaults-actions"><button type="submit" class="agm-defaults-save">${d['defaults.save']}</button></div>
+      </form>
+    </div>
+  </div>
+</div>
+<pre id="agm-fold-layout-result"></pre>
+<script>
+(function () {
+  var host = document.getElementById('host')
+  var section = document.getElementById('section')
+  var defaults = document.getElementById('defaults')
+  var form = document.getElementById('agm-defaults-form')
+  function round(n) { return Math.round(n * 100) / 100 }
+  function isVisible(el) { return el.getClientRects().length > 0 && getComputedStyle(el).display !== 'none' }
+  function visibleCounts(scope) {
+    var selects = Array.prototype.slice.call(scope.querySelectorAll('select')).filter(isVisible)
+    var inputs = Array.prototype.slice.call(scope.querySelectorAll('input')).filter(isVisible)
+    return { selects: selects.length, inputs: inputs.length, selectValues: selects.map(function (el) { return el.value }) }
+  }
+  function snapshot() {
+    var toggles = Array.prototype.slice.call(form.querySelectorAll('.agm-defaults-more-toggle'))
+    return {
+      defaultsHeight: round(defaults.getBoundingClientRect().height),
+      formClientHeight: form.clientHeight,
+      formScrollHeight: form.scrollHeight,
+      formClientWidth: form.clientWidth,
+      formScrollWidth: form.scrollWidth,
+      sectionClientWidth: section.clientWidth,
+      sectionScrollWidth: section.scrollWidth,
+      docScrollWidth: document.documentElement.scrollWidth,
+      innerWidth: innerWidth,
+      ag: visibleCounts(form.querySelector('[data-harness="antigravity"]')),
+      codex: visibleCounts(form.querySelector('[data-harness="codex"]')),
+      allInputs: visibleCounts(form).inputs,
+      moreDisplay: getComputedStyle(document.getElementById('agm-defaults-more-antigravity')).display,
+      thresholdDisplay: getComputedStyle(document.getElementById('agm-defaults-advanced')).display,
+      toggleCount: toggles.length,
+      toggleOk: toggles.every(function (el) {
+        return el.tagName === 'BUTTON' && el.getAttribute('type') === 'button'
+          && el.getAttribute('aria-controls') && document.getElementById(el.getAttribute('aria-controls'))
+          && el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().width > 0
+      }),
+      toggleFontSize: getComputedStyle(toggles[0]).fontSize,
+      toggleDisplay: getComputedStyle(toggles[0]).display,
+      expandedFlags: toggles.map(function (el) { return el.getAttribute('aria-expanded') }),
+    }
+  }
+  function setExpanded(name, on) {
+    var region = document.getElementById('agm-defaults-more-' + name)
+    var toggle = form.querySelector('[aria-controls="agm-defaults-more-' + name + '"]')
+    region.hidden = !on
+    toggle.setAttribute('aria-expanded', on ? 'true' : 'false')
+  }
+  function setThreshold(on) {
+    document.getElementById('agm-defaults-advanced').hidden = !on
+    form.querySelector('[aria-controls="agm-defaults-advanced"]').setAttribute('aria-expanded', on ? 'true' : 'false')
+  }
+  function measure(width) {
+    host.style.width = width + 'px'
+    setExpanded('antigravity', false)
+    setExpanded('codex', false)
+    setThreshold(false)
+    form.scrollTop = 0
+    var collapsed = snapshot()
+    setExpanded('antigravity', true)
+    var expanded = snapshot()
+    setThreshold(true)
+    var allExpanded = snapshot()
+    return { width: width, collapsed: collapsed, expanded: expanded, allExpanded: allExpanded }
+  }
+  document.getElementById('agm-fold-layout-result').textContent = JSON.stringify([300, 313, 560, 860].map(measure))
+})()
+</script></body></html>`
+}
+
+test('defaults fold layout stays a fixed 360px scrolling window with no horizontal overflow at 300/313/560/860 in zh and en', (t) => {
+  const browser = findChromiumBrowser()
+  if (!browser) {
+    t.skip('No local Chromium browser found for the defaults fold layout regression; set AGM_TEST_BROWSER to run it')
+    return
+  }
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agm-defaults-fold-layout-'))
+  try {
+    for (const lang of ['zh', 'en']) {
+      const htmlFile = path.join(tmp, 'fold-' + lang + '.html')
+      fs.writeFileSync(htmlFile, defaultsFoldLayoutFixture(lang), 'utf8')
+      const run = spawnSync(browser, [
+        '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--disable-extensions',
+        '--user-data-dir=' + path.join(tmp, 'profile-' + lang),
+        '--window-size=1000,900', '--virtual-time-budget=1500', '--dump-dom',
+        'file:///' + htmlFile.replace(/\\/g, '/'),
+      ], { encoding: 'utf8', timeout: 45000, maxBuffer: 8 * 1024 * 1024, windowsHide: true })
+      assert.equal(run.error, undefined, lang + ': headless browser launched: ' + (run.error && run.error.message))
+      assert.equal(run.status, 0, lang + ': headless browser exit status; stderr: ' + String(run.stderr || '').slice(0, 800))
+      const match = /<pre id="agm-fold-layout-result">([\s\S]*?)<\/pre>/.exec(run.stdout)
+      assert.ok(match, lang + ': fold layout result serialized into DOM')
+      const decoded = match[1].replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&')
+      const cases = JSON.parse(decoded)
+      assert.deepEqual(cases.map(item => item.width), [300, 313, 560, 860])
+      for (const item of cases) {
+        const label = lang + '/' + item.width
+        for (const state of [item.collapsed, item.expanded, item.allExpanded]) {
+          assert.equal(state.defaultsHeight, 360, label + ': expanded defaults window stays fixed at 360px')
+          assert.ok(state.formScrollHeight > state.formClientHeight, label + ': the form viewport remains scrollable')
+          assert.ok(state.formScrollWidth <= state.formClientWidth + 1, label + ': form has no horizontal overflow: ' + state.formScrollWidth + '>' + state.formClientWidth)
+          assert.ok(state.sectionScrollWidth <= state.sectionClientWidth + 1, label + ': sidebar root has no horizontal overflow')
+          assert.ok(state.docScrollWidth <= state.innerWidth + 1, label + ': document has no horizontal overflow')
+          assert.equal(state.toggleCount, 3, label + ': three labelled more-settings buttons render')
+          assert.equal(state.toggleOk, true, label + ': every toggle is a type=button with an existing aria-controls target and fits its text')
+          assert.equal(state.toggleFontSize, '11px', label + ': quiet low-emphasis toggle text')
+          assert.notEqual(state.toggleDisplay, 'none', label + ': toggle is a plain link-style inline control')
+        }
+        assert.deepEqual(item.collapsed.expandedFlags, ['false', 'false', 'false'], label + ': all entries are aria-expanded=false by default')
+        assert.equal(item.collapsed.moreDisplay, 'none', label + ': hidden advanced region is not rendered visibly')
+        assert.equal(item.collapsed.thresholdDisplay, 'none', label + ': hidden threshold region is not rendered visibly')
+        assert.deepEqual(item.collapsed.ag, { selects: 2, inputs: 0, selectValues: ['Gemini 4 Neon', 'Medium'] }, label + ': antigravity shows only model + effort by default')
+        assert.deepEqual(item.collapsed.codex, { selects: 2, inputs: 0, selectValues: ['GPT-5.4', 'High'] }, label + ': codex shows only model + effort by default')
+        assert.equal(item.collapsed.allInputs, 0, label + ': no inputs are visible in the default folded state')
+        assert.equal(item.expanded.moreDisplay, 'flex', label + ': expanding antigravity reveals its advanced region')
+        assert.equal(item.expanded.thresholdDisplay, 'none', label + ': its expansion does not open the shared threshold region')
+        assert.equal(item.expanded.ag.selects, 3, label + ': antigravity reveals its permission select only')
+        assert.equal(item.expanded.codex.selects, 2, label + ': codex stays folded after antigravity opens')
+        assert.equal(item.expanded.expandedFlags[0], 'true', label + ': antigravity aria-expanded reflects its own state')
+        assert.equal(item.expanded.expandedFlags[1], 'false', label + ': codex aria-expanded stays false')
+        assert.equal(item.allExpanded.thresholdDisplay, 'flex', label + ': the shared threshold entry expands')
+        assert.equal(item.allExpanded.allInputs, 4, label + ': the opened harness and threshold show their original inputs')
       }
     }
   } finally {
