@@ -24,7 +24,40 @@ window.__ModuleLoader__.load({
       'status.running': '运行中',
       'status.done': '已完成',
       'status.failed': '失败',
-      'status.interrupted': '已中断（待核实）',
+      'status.interrupted': '已中断·结果待核实',
+      'control.turn': '第 {count} 轮',
+      'control.queued': '排队 {count} 条',
+      'control.source.continue': '续跑',
+      'control.source.steerQueue': '排队转入',
+      'control.recovered.history': '账本历史',
+      'control.recovered.interrupted': '已从账本恢复',
+      'details.title': '输出与变更',
+      'details.chip': '输出 {count}',
+      'details.chipFailed': '输出 {count} · {failed} 失败',
+      'details.failedCount': '{count} 失败',
+      'details.loading': '加载输出中…',
+      'details.waiting': '等待命令输出或文件变更…',
+      'details.empty': '本次运行没有记录到命令输出或文件变更。',
+      'details.unavailable.hydrated': '账本历史不保留实时输出与 Diff。',
+      'details.unavailable.cleared': '运行已停止，实时输出缓存已清理。',
+      'details.unavailable.generic': '当前运行没有可用的详细输出。',
+      'details.dropped': '已折叠更早的 {count} 条输出',
+      'details.truncated': '输出过长，已截断（省略 {chars} 字符）',
+      'details.truncatedBadge': '已截断',
+      'details.partialDiff': '局部/摘要 Diff（工具未提供完整文件补丁）',
+      'details.loadFailed': '输出加载失败（{message}）。',
+      'details.retry': '重试',
+      'details.exitCode': '退出 {code}',
+      'details.kind.command': '命令',
+      'details.kind.test': '测试',
+      'details.kind.diff': 'Diff',
+      'details.kind.read': '读取',
+      'details.kind.tool': '工具',
+      'details.status.running': '运行中',
+      'details.status.passed': '通过',
+      'details.status.failed': '失败',
+      'details.status.done': '完成',
+      'details.testUnverified': '未确认退出码',
       'summary': '总结',
       'lastStep': '最后一步',
       'tokens.input': '输入 {n}',
@@ -193,7 +226,40 @@ window.__ModuleLoader__.load({
       'status.running': 'Running',
       'status.done': 'Done',
       'status.failed': 'Failed',
-      'status.interrupted': 'Interrupted (verify)',
+      'status.interrupted': 'Interrupted · verify',
+      'control.turn': 'Turn {count}',
+      'control.queued': '{count} queued',
+      'control.source.continue': 'Continued',
+      'control.source.steerQueue': 'From queue',
+      'control.recovered.history': 'Ledger history',
+      'control.recovered.interrupted': 'Recovered',
+      'details.title': 'Output & changes',
+      'details.chip': '{count} outputs',
+      'details.chipFailed': '{count} outputs · {failed} failed',
+      'details.failedCount': '{count} failed',
+      'details.loading': 'Loading output…',
+      'details.waiting': 'Waiting for command output or file changes…',
+      'details.empty': 'No command output or file changes recorded.',
+      'details.unavailable.hydrated': 'Live output and diffs are not retained for ledger history.',
+      'details.unavailable.cleared': 'Run stopped; live output buffer was cleared.',
+      'details.unavailable.generic': 'Detailed output is unavailable for this run.',
+      'details.dropped': '{count} earlier items dropped',
+      'details.truncated': 'Output truncated ({chars} chars omitted)',
+      'details.truncatedBadge': 'Truncated',
+      'details.partialDiff': 'Partial/summary diff (full unified patch not provided)',
+      'details.loadFailed': 'Failed to load output ({message}).',
+      'details.retry': 'Retry',
+      'details.exitCode': 'exit {code}',
+      'details.kind.command': 'Command',
+      'details.kind.test': 'Test',
+      'details.kind.diff': 'Diff',
+      'details.kind.read': 'Read',
+      'details.kind.tool': 'Tool',
+      'details.status.running': 'Running',
+      'details.status.passed': 'Passed',
+      'details.status.failed': 'Failed',
+      'details.status.done': 'Done',
+      'details.testUnverified': 'Exit code unverified',
       'summary': 'Summary',
       'lastStep': 'Last step',
       'tokens.input': 'in {n}',
@@ -413,6 +479,55 @@ window.__ModuleLoader__.load({
 .agm-chip { display: inline-flex; align-items: center; padding: 0 5px; border-radius: 4px; background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-3)); color: var(--dsw-alias-label-secondary); font-size: 10.5px; line-height: 1.55; max-width: 100%; overflow-wrap: anywhere; }
 .agm-chip[data-kind='effort'] { color: var(--dsw-alias-label-tertiary); }
 .agm-sub-time { margin-left: auto; color: var(--dsw-alias-label-tertiary); font-size: 10.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.agm-control-strip { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; min-width: 0; max-width: 100%; }
+.agm-control-badge { display: inline-flex; align-items: center; gap: 3px; max-width: 100%; min-width: 0; padding: 0 6px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 999px; background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-3)); color: var(--dsw-alias-label-secondary); font-size: 10px; font-weight: 500; line-height: 1.55; font-variant-numeric: tabular-nums; white-space: normal; overflow-wrap: anywhere; }
+.agm-control-badge[data-kind='turn'] { color: var(--dsw-alias-label-primary); font-weight: 600; }
+.agm-control-badge[data-kind='source'] { border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 26%, transparent); background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 8%, transparent); color: var(--dsw-alias-state-business-primary); }
+.agm-control-badge[data-kind='queue'] { border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 38%, transparent); background: var(--dsw-alias-state-business-tertiary, color-mix(in srgb, var(--dsw-alias-state-business-primary) 13%, transparent)); color: var(--dsw-alias-state-business-primary); font-weight: 600; }
+.agm-control-badge[data-kind='approval'], .agm-control-badge[data-kind='question'] { border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-error-primary)) 36%, transparent); background: var(--dsw-alias-state-warn-tertiary, color-mix(in srgb, var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-error-primary)) 12%, transparent)); color: var(--dsw-alias-state-warn-label, var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-error-primary))); font-weight: 600; }
+.agm-control-badge[data-kind='recovered'][data-tone='warn'] { border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-error-primary)) 34%, transparent); background: var(--dsw-alias-state-warn-tertiary, color-mix(in srgb, var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-error-primary)) 10%, transparent)); color: var(--dsw-alias-state-warn-label, var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-error-primary))); }
+.agm-control-badge[data-kind='recovered'][data-tone='muted'] { color: var(--dsw-alias-label-tertiary); }
+.agm-control-badge[data-kind='output'] { color: var(--dsw-alias-label-secondary); }
+.agm-control-badge[data-kind='output'][data-tone='error'] { border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 38%, transparent); background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent); color: var(--dsw-alias-state-error-primary); font-weight: 600; }
+.agm-details { display: flex; flex-direction: column; gap: 5px; min-width: 0; max-width: 100%; border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--agm-radius-sm); background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-3)); overflow: hidden; }
+.agm-details-toggle { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; width: 100%; min-width: 0; padding: 6px 8px; border: 0; background: transparent; color: var(--dsw-alias-label-primary); font: inherit; font-size: 11px; font-weight: 600; text-align: left; cursor: pointer; transition: background-color 140ms ease; }
+.agm-details-toggle:hover { background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-3)); }
+.agm-details-toggle:focus-visible { outline: 2px solid var(--agm-focus); outline-offset: -2px; }
+.agm-details-toggle[aria-expanded='true'] .agm-details-caret { transform: rotate(180deg); }
+.agm-details-caret { display: inline-flex; align-items: center; justify-content: center; margin-left: auto; color: var(--dsw-alias-label-tertiary); transition: transform 150ms ease; flex-shrink: 0; }
+.agm-details-count { display: inline-flex; align-items: center; padding: 0 5px; border-radius: 999px; background: var(--dsw-alias-bg-layer-3, var(--dsw-alias-bg-layer-1)); color: var(--dsw-alias-label-secondary); font-size: 10px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.5; }
+.agm-details-fail { display: inline-flex; align-items: center; padding: 0 5px; border-radius: 999px; background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 13%, transparent); color: var(--dsw-alias-state-error-primary); font-size: 10px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.5; }
+.agm-details-body { display: flex; flex-direction: column; gap: 6px; padding: 0 7px 7px; min-width: 0; max-width: 100%; }
+.agm-artifact-list { display: flex; flex-direction: column; gap: 5px; min-width: 0; max-width: 100%; }
+.agm-artifact { display: flex; flex-direction: column; gap: 4px; min-width: 0; max-width: 100%; padding: 5px 7px; border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--agm-radius-sm); background: var(--dsw-alias-bg-layer-1); }
+.agm-artifact[data-status='failed'] { border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 42%, var(--dsw-alias-border-l1)); }
+.agm-artifact[data-status='passed'] { border-color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 35%, var(--dsw-alias-border-l1)); }
+.agm-artifact-head { display: flex; align-items: flex-start; gap: 5px; flex-wrap: wrap; width: 100%; min-width: 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.agm-artifact-head:focus-visible { outline: 2px solid var(--agm-focus); outline-offset: 2px; border-radius: 4px; }
+.agm-artifact-kind { display: inline-flex; align-items: center; padding: 0 5px; border-radius: 4px; background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-3)); color: var(--dsw-alias-label-secondary); font-size: 10px; font-weight: 600; line-height: 1.55; flex-shrink: 0; }
+.agm-artifact-kind[data-kind='test'] { background: var(--dsw-alias-state-business-tertiary, color-mix(in srgb, var(--dsw-alias-state-business-primary) 12%, transparent)); color: var(--dsw-alias-state-business-primary); }
+.agm-artifact-kind[data-kind='diff'] { background: color-mix(in srgb, var(--agm-codex) 12%, transparent); color: var(--agm-codex); }
+.agm-artifact-title { flex: 1 1 110px; min-width: 0; max-width: 100%; font-family: var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); font-size: 10.5px; font-weight: 500; color: var(--dsw-alias-label-primary); line-height: 1.4; white-space: normal; overflow-wrap: anywhere; word-break: break-word; }
+.agm-artifact-title[data-clamped='true'] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; line-clamp: 1; overflow: hidden; }
+.agm-artifact-badges { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; min-width: 0; max-width: 100%; margin-left: auto; }
+.agm-artifact-status { display: inline-flex; align-items: center; gap: 4px; padding: 0 5px; border-radius: 999px; font-size: 10px; font-weight: 600; line-height: 1.55; background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-3)); color: var(--dsw-alias-label-tertiary); white-space: normal; overflow-wrap: anywhere; }
+.agm-artifact-status[data-status='running'] { background: var(--dsw-alias-state-business-tertiary, color-mix(in srgb, var(--dsw-alias-state-business-primary) 13%, transparent)); color: var(--dsw-alias-state-business-primary); }
+.agm-artifact-status[data-status='running']::before { content: ''; width: 5px; height: 5px; border-radius: 999px; background: currentColor; flex-shrink: 0; animation: agm-pulse 1.5s ease-in-out infinite; }
+.agm-artifact-status[data-status='passed'] { background: var(--dsw-alias-state-success-tertiary, color-mix(in srgb, var(--dsw-alias-state-success-primary) 13%, transparent)); color: var(--dsw-alias-state-success-primary); }
+.agm-artifact-status[data-status='failed'] { background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 13%, transparent); color: var(--dsw-alias-state-error-primary); }
+.agm-artifact-meta { color: var(--dsw-alias-label-tertiary); font-size: 10px; font-variant-numeric: tabular-nums; white-space: normal; overflow-wrap: anywhere; }
+.agm-diff-stat { display: inline-flex; align-items: center; gap: 3px; font-family: var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); font-size: 10px; font-variant-numeric: tabular-nums; }
+.agm-diff-add-num { color: var(--dsw-alias-state-success-primary); font-weight: 600; }
+.agm-diff-del-num { color: var(--dsw-alias-state-error-primary); font-weight: 600; }
+.agm-artifact-preview { margin: 0; padding: 4px 6px; max-width: 100%; min-width: 0; border-radius: 4px; background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-3)); color: var(--dsw-alias-label-secondary); font-family: var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); font-size: 10px; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+.agm-output-pre { margin: 0; padding: 6px 8px; max-width: 100%; min-width: 0; max-height: 220px; overflow: auto; border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--agm-radius-sm); background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-1)); color: var(--dsw-alias-label-primary); font-family: var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); font-size: 10.5px; line-height: 1.45; white-space: pre; tab-size: 2; scrollbar-width: thin; }
+.agm-diff-view { display: flex; flex-direction: column; max-width: 100%; min-width: 0; max-height: 240px; overflow: auto; border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--agm-radius-sm); background: var(--dsw-alias-bg-layer-1); font-family: var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); font-size: 10.5px; line-height: 1.45; scrollbar-width: thin; }
+.agm-diff-line { padding: 0 7px; white-space: pre; min-width: max-content; }
+.agm-diff-line[data-kind='add'] { background: var(--dsw-alias-state-success-tertiary, color-mix(in srgb, var(--dsw-alias-state-success-primary) 13%, transparent)); color: var(--dsw-alias-state-success-primary); }
+.agm-diff-line[data-kind='del'] { background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent); color: var(--dsw-alias-state-error-primary); }
+.agm-diff-line[data-kind='hunk'] { background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-3)); color: var(--dsw-alias-state-business-primary); font-weight: 500; }
+.agm-diff-line[data-kind='meta'] { color: var(--dsw-alias-label-tertiary); font-weight: 600; }
+.agm-diff-line[data-kind='ctx'] { color: var(--dsw-alias-label-secondary); }
 .agm-head-summary { color: var(--dsw-alias-label-tertiary); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .agm-head-summary[data-kind='summary'] { padding: 4px 7px; border-left: 2px solid var(--dsw-alias-border-l2); border-radius: 0 var(--agm-radius-sm) var(--agm-radius-sm) 0; background: var(--dsw-alias-bg-layer-2, transparent); color: var(--dsw-alias-label-secondary); font-size: 11.5px; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
 .agm-head-summary[data-tone='warn'] { border-left-color: var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-error-primary)); background: var(--dsw-alias-state-warn-tertiary, color-mix(in srgb, var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-error-primary)) 9%, transparent)); color: var(--dsw-alias-state-warn-label, var(--dsw-alias-state-warn-primary, var(--dsw-alias-label-primary))); }
@@ -602,10 +717,10 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
 .agm-history-qa-row { display: flex; flex-direction: column; gap: 1px; min-width: 0; font-size: 11px; line-height: 1.4; }
 .agm-history-q { color: var(--dsw-alias-label-tertiary); overflow-wrap: anywhere; word-break: break-word; }
 .agm-history-a { color: var(--dsw-alias-label-primary); font-weight: 500; overflow-wrap: anywhere; word-break: break-word; }
-.agm-section[data-agm-surface='sidebar']::-webkit-scrollbar, aside .agm-section[data-agm-surface='panel']::-webkit-scrollbar, .agm-defaults-form::-webkit-scrollbar, .agm-steps::-webkit-scrollbar, .agm-summary-text::-webkit-scrollbar, .agm-interaction-summary::-webkit-scrollbar { width: 6px; height: 6px; }
-.agm-section[data-agm-surface='sidebar']::-webkit-scrollbar-thumb, aside .agm-section[data-agm-surface='panel']::-webkit-scrollbar-thumb, .agm-defaults-form::-webkit-scrollbar-thumb, .agm-steps::-webkit-scrollbar-thumb, .agm-summary-text::-webkit-scrollbar-thumb, .agm-interaction-summary::-webkit-scrollbar-thumb { border-radius: 999px; background: var(--dsw-alias-border-l2); }
-.agm-section[data-agm-surface='sidebar']::-webkit-scrollbar-thumb:hover, aside .agm-section[data-agm-surface='panel']::-webkit-scrollbar-thumb:hover, .agm-defaults-form::-webkit-scrollbar-thumb:hover, .agm-steps::-webkit-scrollbar-thumb:hover, .agm-summary-text::-webkit-scrollbar-thumb:hover, .agm-interaction-summary::-webkit-scrollbar-thumb:hover { background: var(--dsw-alias-border-l3, var(--dsw-alias-label-tertiary)); }
-@media (prefers-reduced-motion: reduce) { .agm-status[data-status='running']::before, .agm-awaiting::before, .agm-spinner, .agm-defaults-probing::before, .agm-defaults-refresh[data-busy='true'] .agm-defaults-refresh-icon, .agm-skeleton-bar, .agm-skeleton-input { animation: none; } .agm-card, .agm-caret, .agm-context-fill, .agm-defaults-head, .agm-defaults-toggle, .agm-defaults-toggle-caret, .agm-defaults-refresh, .agm-defaults-save, .agm-select, .agm-number, .agm-sidebar-open, .agm-stop, .agm-expand-btn, .agm-select-chevron, .agm-choice-btn, .agm-q-option, .agm-q-submit, .agm-input, .agm-textarea { transition: none; } }
+.agm-section[data-agm-surface='sidebar']::-webkit-scrollbar, aside .agm-section[data-agm-surface='panel']::-webkit-scrollbar, .agm-defaults-form::-webkit-scrollbar, .agm-steps::-webkit-scrollbar, .agm-summary-text::-webkit-scrollbar, .agm-interaction-summary::-webkit-scrollbar, .agm-output-pre::-webkit-scrollbar, .agm-diff-view::-webkit-scrollbar { width: 6px; height: 6px; }
+.agm-section[data-agm-surface='sidebar']::-webkit-scrollbar-thumb, aside .agm-section[data-agm-surface='panel']::-webkit-scrollbar-thumb, .agm-defaults-form::-webkit-scrollbar-thumb, .agm-steps::-webkit-scrollbar-thumb, .agm-summary-text::-webkit-scrollbar-thumb, .agm-interaction-summary::-webkit-scrollbar-thumb, .agm-output-pre::-webkit-scrollbar-thumb, .agm-diff-view::-webkit-scrollbar-thumb { border-radius: 999px; background: var(--dsw-alias-border-l2); }
+.agm-section[data-agm-surface='sidebar']::-webkit-scrollbar-thumb:hover, aside .agm-section[data-agm-surface='panel']::-webkit-scrollbar-thumb:hover, .agm-defaults-form::-webkit-scrollbar-thumb:hover, .agm-steps::-webkit-scrollbar-thumb:hover, .agm-summary-text::-webkit-scrollbar-thumb:hover, .agm-interaction-summary::-webkit-scrollbar-thumb:hover, .agm-output-pre::-webkit-scrollbar-thumb:hover, .agm-diff-view::-webkit-scrollbar-thumb:hover { background: var(--dsw-alias-border-l3, var(--dsw-alias-label-tertiary)); }
+@media (prefers-reduced-motion: reduce) { .agm-status[data-status='running']::before, .agm-awaiting::before, .agm-artifact-status[data-status='running']::before, .agm-spinner, .agm-defaults-probing::before, .agm-defaults-refresh[data-busy='true'] .agm-defaults-refresh-icon, .agm-skeleton-bar, .agm-skeleton-input { animation: none; } .agm-card, .agm-caret, .agm-details-caret, .agm-details-toggle, .agm-context-fill, .agm-defaults-head, .agm-defaults-toggle, .agm-defaults-toggle-caret, .agm-defaults-refresh, .agm-defaults-save, .agm-select, .agm-number, .agm-sidebar-open, .agm-stop, .agm-expand-btn, .agm-select-chevron, .agm-choice-btn, .agm-q-option, .agm-q-submit, .agm-input, .agm-textarea { transition: none; } }
 `
     const DEFAULTS_ERROR_CODES = [
       'invalidBody', 'invalidDefaults', 'invalidHarness', 'invalidModel', 'invalidEffort', 'invalidPermission',
@@ -1345,6 +1460,109 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
       }
       return parts.join(' · ')
     }
+    function normalizeRunControl(run) {
+      const raw = run && run.control && typeof run.control === 'object' ? run.control : null
+      const turnCount = raw && Number.isInteger(raw.turnCount) && raw.turnCount >= 1 ? raw.turnCount : 1
+      const cont = raw && raw.continuation && typeof raw.continuation === 'object' ? raw.continuation : null
+      const source = cont && (cont.source === 'continue' || cont.source === 'steer-queue') ? cont.source : 'start'
+      const queuedCount = raw && Number.isInteger(raw.queuedCount) && raw.queuedCount > 0 ? raw.queuedCount : 0
+      const pendingApprovalCount = raw && Number.isInteger(raw.pendingApprovalCount) && raw.pendingApprovalCount > 0 ? raw.pendingApprovalCount : 0
+      const pendingQuestionCount = raw && Number.isInteger(raw.pendingQuestionCount) && raw.pendingQuestionCount > 0 ? raw.pendingQuestionCount : 0
+      const recovered = Boolean(raw && raw.recovered === true)
+      const nativeShortId = raw && typeof raw.nativeShortId === 'string' ? raw.nativeShortId.trim() : ''
+      return {
+        hasControl: Boolean(raw),
+        turnCount,
+        source,
+        queuedCount,
+        pendingApprovalCount,
+        pendingQuestionCount,
+        recovered,
+        nativeShortId,
+      }
+    }
+    function normalizeOutputSummary(run) {
+      const raw = run && run.outputSummary && typeof run.outputSummary === 'object' ? run.outputSummary : null
+      return {
+        hasSummary: Boolean(raw),
+        available: Boolean(raw && raw.available === true),
+        total: raw && Number.isInteger(raw.total) && raw.total > 0 ? raw.total : 0,
+        dropped: raw && Number.isInteger(raw.dropped) && raw.dropped > 0 ? raw.dropped : 0,
+        running: raw && Number.isInteger(raw.running) && raw.running > 0 ? raw.running : 0,
+        failed: raw && Number.isInteger(raw.failed) && raw.failed > 0 ? raw.failed : 0,
+        truncated: Boolean(raw && raw.truncated === true),
+        revision: raw && Number.isInteger(raw.revision) && raw.revision >= 0 ? raw.revision : 0,
+      }
+    }
+    function diffLineKind(line) {
+      if (line.startsWith('+++') || line.startsWith('---')) return 'meta'
+      if (line.startsWith('@@')) return 'hunk'
+      if (line.startsWith('+')) return 'add'
+      if (line.startsWith('-')) return 'del'
+      return 'ctx'
+    }
+    function artifactPreviewText(item) {
+      const source = item && typeof item.text === 'string' && item.text ? item.text : ''
+      if (!source) return ''
+      const lines = source.split('\n')
+      const kept = (item.kind === 'command' || item.kind === 'test') ? lines.slice(-3) : lines.slice(0, 3)
+      return kept.join('\n').trim()
+    }
+    function ArtifactItem({ item, expanded, onToggle, t }) {
+      const kind = ['command', 'test', 'diff', 'read', 'tool'].includes(item.kind) ? item.kind : 'tool'
+      const status = ['running', 'passed', 'failed', 'done'].includes(item.status) ? item.status : 'done'
+      const label = item.command || item.path || item.title || t('details.kind.' + kind)
+      const hasDiff = typeof item.diff === 'string' && item.diff.length > 0
+      const hasText = typeof item.text === 'string' && item.text.length > 0
+      const hasContent = hasDiff || hasText
+      const preview = !expanded && !hasDiff ? artifactPreviewText(item) : ''
+      const exitLabel = Number.isInteger(item.exitCode) ? t('details.exitCode', { code: item.exitCode }) : ''
+      const durLabel = item.durationMs !== null && item.durationMs !== undefined ? duration(item.durationMs) : ''
+      const unverifiedTest = kind === 'test' && status === 'done' && item.exitCode === null
+      const diffLines = expanded && hasDiff ? item.diff.split('\n') : []
+      return h('div', {
+        className: 'agm-artifact',
+        'data-kind': kind,
+        'data-status': status,
+        'data-artifact-id': item.id,
+      }, [
+        h('button', {
+          type: 'button',
+          className: 'agm-artifact-head',
+          'aria-expanded': expanded,
+          onClick: () => onToggle(item.id),
+          key: 'head',
+        }, [
+          h('span', { className: 'agm-artifact-kind', 'data-kind': kind, key: 'kind' }, t('details.kind.' + kind)),
+          h('span', {
+            className: 'agm-artifact-title',
+            'data-clamped': !expanded ? 'true' : undefined,
+            key: 'title',
+          }, label),
+          h('span', { className: 'agm-artifact-badges', key: 'badges' }, [
+            item.diffStats ? h('span', { className: 'agm-diff-stat', key: 'dstat' }, [
+              h('span', { className: 'agm-diff-add-num', key: 'a' }, '+' + (item.diffStats.added || 0)),
+              h('span', { className: 'agm-diff-del-num', key: 'r' }, '-' + (item.diffStats.removed || 0)),
+            ]) : null,
+            exitLabel ? h('span', { className: 'agm-artifact-meta', key: 'exit' }, exitLabel) : null,
+            durLabel ? h('span', { className: 'agm-artifact-meta', key: 'dur' }, durLabel) : null,
+            item.truncated ? h('span', { className: 'agm-artifact-meta', key: 'trunc' }, t('details.truncatedBadge')) : null,
+            h('span', { className: 'agm-artifact-status', 'data-status': status, key: 'status' }, t('details.status.' + status)),
+          ]),
+        ]),
+        unverifiedTest ? h('div', { className: 'agm-note', 'data-kind': 'muted', key: 'unverified' }, t('details.testUnverified')) : null,
+        preview ? h('pre', { className: 'agm-artifact-preview', key: 'preview' }, preview) : null,
+        expanded && hasDiff ? h('div', { className: 'agm-diff-view', key: 'diff' }, diffLines.map((line, index) => (
+          h('div', { className: 'agm-diff-line', 'data-kind': diffLineKind(line), key: index }, line || ' ')
+        ))) : null,
+        expanded && item.diffStats && item.diffStats.partial ? h('div', { className: 'agm-note', 'data-kind': 'muted', key: 'partial' }, t('details.partialDiff')) : null,
+        expanded && hasText && !hasDiff ? h('pre', { className: 'agm-output-pre', key: 'output' }, item.text) : null,
+        expanded && item.truncated && item.omittedChars > 0
+          ? h('div', { className: 'agm-note', 'data-kind': 'muted', key: 'trunc-note' }, t('details.truncated', { chars: number(item.omittedChars) }))
+          : null,
+        expanded && !hasContent ? h('div', { className: 'agm-note', 'data-kind': 'muted', key: 'empty' }, status === 'running' ? t('details.waiting') : t('details.empty')) : null,
+      ])
+    }
     function RunCard({ run, t, monitorSessionId }) {
       const tokens = run.tokens || { input: 0, cacheRead: 0, output: 0, total: 0 }
       const steps = run.steps || []
@@ -1361,6 +1579,15 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
       const [titleExpanded, setTitleExpanded] = React.useState(false)
       const [deliveredMap, setDeliveredMap] = React.useState({})
       const seenPendingRef = React.useRef({})
+      const [detailsOpen, setDetailsOpen] = React.useState(false)
+      const [detailsData, setDetailsData] = React.useState(null)
+      const [detailsLoading, setDetailsLoading] = React.useState(false)
+      const [detailsError, setDetailsError] = React.useState('')
+      const [expandedItems, setExpandedItems] = React.useState({})
+      const [detailsRetrySeq, setDetailsRetrySeq] = React.useState(0)
+      const detailsCycleRef = React.useRef({
+        seq: 0, inFlight: false, timer: null, abort: null, etag: '', revision: -1, retryCount: 0, lastKey: '',
+      })
       const pendingRequests = requests.filter(req => req && req.status === 'pending' && !deliveredMap[req.requestId])
       const unseenPending = pendingRequests.some(req => !seenPendingRef.current[req.requestId])
       const isOpen = open || unseenPending
@@ -1388,6 +1615,122 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
           if (!open) setOpen(true)
         }
       }, [pendingKey])
+      const outputSummary = normalizeOutputSummary(run)
+      const canFetchDetails = Boolean(monitorSessionId && run.key && (outputSummary.available || outputSummary.total > 0))
+      React.useEffect(() => {
+        const cycle = detailsCycleRef.current
+        const clearCycleTimer = () => {
+          if (cycle.timer !== null && cycle.timer !== undefined && typeof clearTimeout === 'function') {
+            clearTimeout(cycle.timer)
+          }
+          cycle.timer = null
+        }
+        const abortCycle = () => {
+          if (cycle.abort) {
+            try { cycle.abort.abort() } catch { /* already settled */ }
+          }
+          cycle.abort = null
+        }
+        if (!isOpen || !detailsOpen || !canFetchDetails) {
+          cycle.seq += 1
+          cycle.inFlight = false
+          clearCycleTimer()
+          abortCycle()
+          return undefined
+        }
+        const runKey = String(run.key)
+        if (cycle.lastKey !== runKey) {
+          cycle.lastKey = runKey
+          cycle.etag = ''
+          cycle.revision = -1
+          cycle.retryCount = 0
+        }
+        let cancelled = false
+        const fetchDetails = async () => {
+          if (cancelled || cycle.inFlight) return
+          cycle.inFlight = true
+          const seq = ++cycle.seq
+          if (cycle.revision < 0) setDetailsLoading(true)
+          const aborter = typeof AbortController === 'function' ? new AbortController() : null
+          cycle.abort = aborter
+          const init = { credentials: 'same-origin', cache: 'no-store' }
+          if (aborter) init.signal = aborter.signal
+          if (cycle.etag) init.headers = { 'if-none-match': cycle.etag }
+          try {
+            const url = '/antigravity-monitor/details?sessionId=' + encodeURIComponent(String(monitorSessionId))
+              + '&runId=' + encodeURIComponent(runKey)
+            const response = await fetch(url, init)
+            if (cancelled || seq !== cycle.seq) return
+            if (response.status === 304) {
+              cycle.retryCount = 0
+              setDetailsError('')
+              return
+            }
+            if (!response.ok) {
+              let errCode = ''
+              try {
+                const errData = await response.json()
+                if (errData && typeof errData.error === 'string') errCode = errData.error
+              } catch { /* ignore */ }
+              throw new Error(errCode || ('HTTP ' + response.status))
+            }
+            const nextEtag = response.headers && typeof response.headers.get === 'function'
+              ? (response.headers.get('etag') || '')
+              : ''
+            const data = await response.json()
+            if (cancelled || seq !== cycle.seq) return
+            const nextRev = data && Number.isInteger(data.revision) ? data.revision : 0
+            if (cycle.revision >= 0 && nextRev < cycle.revision) return
+            cycle.etag = nextEtag
+            cycle.revision = nextRev
+            cycle.retryCount = 0
+            setDetailsData(data)
+            setDetailsError('')
+          } catch (error) {
+            if (cancelled || seq !== cycle.seq) return
+            cycle.retryCount += 1
+            setDetailsError(String((error && error.message) || error || 'network'))
+          } finally {
+            if (seq === cycle.seq) {
+              cycle.inFlight = false
+              cycle.abort = null
+              setDetailsLoading(false)
+              if (!cancelled && status === 'running' && typeof setTimeout === 'function') {
+                const delay = cycle.retryCount > 0
+                  ? Math.min(1200 * (2 ** Math.min(cycle.retryCount, 3)), 5000)
+                  : 1200
+                clearCycleTimer()
+                cycle.timer = setTimeout(() => {
+                  cycle.timer = null
+                  if (!cancelled) fetchDetails()
+                }, delay)
+              }
+            }
+          }
+        }
+        fetchDetails()
+        return () => {
+          cancelled = true
+          cycle.seq += 1
+          cycle.inFlight = false
+          clearCycleTimer()
+          abortCycle()
+        }
+      }, [isOpen, detailsOpen, canFetchDetails, status, monitorSessionId, run.key, outputSummary.revision, detailsRetrySeq])
+      const toggleDetails = () => {
+        setDetailsOpen(prev => !prev)
+      }
+      const toggleArtifactItem = (id) => {
+        setExpandedItems(prev => ({ ...prev, [id]: !prev[id] }))
+      }
+      const retryDetails = () => {
+        const cycle = detailsCycleRef.current
+        cycle.etag = ''
+        cycle.revision = -1
+        cycle.retryCount = 0
+        setDetailsError('')
+        setDetailsRetrySeq(prev => prev + 1)
+      }
       const toggle = () => {
         touched.current = true
         setOpen(!isOpen)
@@ -1481,14 +1824,30 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
       const warningList = warningItems.some(Boolean)
         ? h('div', { className: 'agm-warnings', key: 'warnings', role: 'status' }, warningItems)
         : null
+      const control = normalizeRunControl(run)
+      const displayShortId = control.nativeShortId || run.shortId || ''
       const firstPending = pendingRequests[0] || null
-      const pendingKind = firstPending ? (firstPending.type === 'question' ? 'question' : 'approval') : ''
-      const pendingKindLabel = firstPending
+      let pendingApprovals = 0
+      let pendingQuestions = 0
+      if (requests.length > 0) {
+        for (const req of pendingRequests) {
+          if (req.type === 'question') pendingQuestions += 1
+          else pendingApprovals += 1
+        }
+      } else {
+        pendingApprovals = control.pendingApprovalCount
+        pendingQuestions = control.pendingQuestionCount
+      }
+      const totalPendingCount = requests.length > 0 ? pendingRequests.length : (pendingApprovals + pendingQuestions)
+      const pendingKind = firstPending
+        ? (firstPending.type === 'question' ? 'question' : 'approval')
+        : (pendingApprovals > 0 ? 'approval' : (pendingQuestions > 0 ? 'question' : ''))
+      const pendingKindLabel = pendingKind
         ? t(pendingKind === 'question' ? 'interaction.awaitingAnswer' : 'interaction.awaitingApproval')
         : ''
-      const pendingBadgeLabel = firstPending
-        ? (pendingRequests.length > 1
-          ? t('interaction.awaitingCount', { label: pendingKindLabel, count: pendingRequests.length })
+      const pendingBadgeLabel = pendingKind
+        ? (totalPendingCount > 1
+          ? t('interaction.awaitingCount', { label: pendingKindLabel, count: totalPendingCount })
           : pendingKindLabel)
         : ''
       const pendingHeadSummary = firstPending
@@ -1496,9 +1855,82 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
           ? t('interaction.pendingHeadSummary', { kind: pendingKindLabel, title: firstPending.title })
           : pendingKindLabel)
         : ''
+      const showSplitPending = pendingApprovals > 0 && pendingQuestions > 0
+      const controlBadges = []
+      if (control.hasControl) {
+        controlBadges.push(h('span', {
+          key: 'turn',
+          className: 'agm-control-badge',
+          'data-kind': 'turn',
+        }, t('control.turn', { count: control.turnCount })))
+      }
+      if (control.source === 'continue') {
+        controlBadges.push(h('span', {
+          key: 'source',
+          className: 'agm-control-badge',
+          'data-kind': 'source',
+          'data-source': 'continue',
+        }, t('control.source.continue')))
+      } else if (control.source === 'steer-queue') {
+        controlBadges.push(h('span', {
+          key: 'source',
+          className: 'agm-control-badge',
+          'data-kind': 'source',
+          'data-source': 'steer-queue',
+        }, t('control.source.steerQueue')))
+      }
+      if (control.queuedCount > 0) {
+        controlBadges.push(h('span', {
+          key: 'queue',
+          className: 'agm-control-badge',
+          'data-kind': 'queue',
+        }, t('control.queued', { count: control.queuedCount })))
+      }
+      if (showSplitPending) {
+        controlBadges.push(h('span', {
+          key: 'pending-approval',
+          className: 'agm-control-badge',
+          'data-kind': 'approval',
+        }, t('interaction.awaitingCount', { label: t('interaction.awaitingApproval'), count: pendingApprovals })))
+        controlBadges.push(h('span', {
+          key: 'pending-question',
+          className: 'agm-control-badge',
+          'data-kind': 'question',
+        }, t('interaction.awaitingCount', { label: t('interaction.awaitingAnswer'), count: pendingQuestions })))
+      }
+      if (control.recovered) {
+        controlBadges.push(h('span', {
+          key: 'recovered',
+          className: 'agm-control-badge',
+          'data-kind': 'recovered',
+          'data-tone': status === 'interrupted' ? 'warn' : 'muted',
+        }, t(status === 'interrupted' ? 'control.recovered.interrupted' : 'control.recovered.history')))
+      }
+      const effectiveDetailsSummary = detailsData && detailsData.summary ? detailsData.summary : outputSummary
+      const outputTotal = Math.max(outputSummary.total, effectiveDetailsSummary.total || 0)
+      const outputFailed = Math.max(outputSummary.failed, effectiveDetailsSummary.failed || 0)
+      const outputRunning = status === 'running' ? Math.max(outputSummary.running, effectiveDetailsSummary.running || 0) : 0
+      if (outputTotal > 0) {
+        controlBadges.push(h('span', {
+          key: 'output',
+          className: 'agm-control-badge',
+          'data-kind': 'output',
+          'data-tone': outputFailed > 0 ? 'error' : undefined,
+        }, outputFailed > 0
+          ? t('details.chipFailed', { count: outputTotal, failed: outputFailed })
+          : t('details.chip', { count: outputTotal })))
+      }
+      const showDetailsSection = Boolean(outputSummary.available || outputTotal > 0 || control.recovered)
+      const detailItems = detailsData && Array.isArray(detailsData.items) ? detailsData.items : []
+      const detailDropped = detailsData && detailsData.summary && Number.isInteger(detailsData.summary.dropped)
+        ? detailsData.summary.dropped
+        : outputSummary.dropped
+      const detailUnavailableReason = detailsData && detailsData.available === false
+        ? (detailsData.reason || 'generic')
+        : (!canFetchDetails ? (control.recovered ? 'hydrated' : 'generic') : '')
       const actionsWide = Boolean(stopRequested || stopFailure)
       const orderedSteps = steps.length > 1 ? [...steps].reverse() : steps
-      const showSubRow = Boolean(run.shortId || modelName || effortName || shortTime || (!isOpen && (firstPending || runSummary || summary)))
+      const showSubRow = Boolean(displayShortId || modelName || effortName || shortTime || controlBadges.length > 0 || (!isOpen && (firstPending || runSummary || summary)))
       return h('li', {
         className: 'agm-card',
         'data-status': status,
@@ -1521,7 +1953,7 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
                 ]),
               ]),
               h('span', { className: 'agm-harness' }, harnessName(run.harness)),
-              firstPending ? h('span', {
+              pendingKind ? h('span', {
                 key: 'awaiting',
                 className: 'agm-awaiting',
                 'data-kind': pendingKind,
@@ -1547,14 +1979,15 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
           ]) : null,
         ]),
         showSubRow ? h('div', { className: 'agm-card-sub', key: 'sub', onClick: toggle }, [
-          (run.shortId || modelName || effortName || shortTime) ? h('div', { className: 'agm-sub-meta', key: 'meta' }, [
-            run.shortId ? h('span', { className: 'agm-id', key: 'id' }, run.shortId) : null,
+          (displayShortId || modelName || effortName || shortTime) ? h('div', { className: 'agm-sub-meta', key: 'meta' }, [
+            displayShortId ? h('span', { className: 'agm-id', key: 'id' }, displayShortId) : null,
             (modelName || effortName) ? h('span', { className: 'agm-model', key: 'model', title: modelText || run.model || '' }, [
               modelName ? h('span', { className: 'agm-chip', 'data-kind': 'model', key: 'm' }, modelName) : null,
               effortName ? h('span', { className: 'agm-chip', 'data-kind': 'effort', key: 'e' }, effortName) : null,
             ]) : null,
             !isOpen && shortTime ? h('span', { className: 'agm-sub-time', key: 'time', title: updatedTime || undefined }, shortTime) : null,
           ]) : null,
+          controlBadges.length > 0 ? h('div', { className: 'agm-control-strip', key: 'control' }, controlBadges) : null,
           !isOpen && (firstPending || runSummary || summary)
             ? h('span', {
               className: 'agm-head-summary',
@@ -1625,6 +2058,48 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
               ]) : null,
             ]) : null,
             updatedTime ? h('div', { className: 'agm-metrics-footer', key: 'time' }, updatedTime) : null,
+          ]) : null,
+          showDetailsSection ? h('div', { className: 'agm-details', 'data-open': detailsOpen ? 'true' : 'false', key: 'details' }, [
+            h('button', {
+              type: 'button',
+              className: 'agm-details-toggle',
+              'aria-expanded': detailsOpen,
+              onClick: toggleDetails,
+              key: 'toggle',
+            }, [
+              h('span', { key: 'label' }, t('details.title')),
+              outputTotal > 0 ? h('span', { className: 'agm-details-count', key: 'count' }, String(outputTotal)) : null,
+              outputRunning > 0 ? h('span', { className: 'agm-spinner', 'aria-hidden': 'true', key: 'spin' }) : null,
+              outputFailed > 0 ? h('span', { className: 'agm-details-fail', key: 'fail' }, t('details.failedCount', { count: outputFailed })) : null,
+              h('span', { className: 'agm-details-caret', 'aria-hidden': 'true', key: 'caret' }, h(ChevronIcon, { size: 11 })),
+            ]),
+            detailsOpen ? h('div', { className: 'agm-details-body', key: 'body' }, [
+              detailUnavailableReason && detailItems.length === 0 ? h('div', { className: 'agm-note', 'data-kind': 'muted', key: 'unavail' },
+                t(detailUnavailableReason === 'hydrated'
+                  ? 'details.unavailable.hydrated'
+                  : (detailUnavailableReason === 'cleared' ? 'details.unavailable.cleared' : 'details.unavailable.generic'))) : null,
+              detailsLoading && !detailsData && !detailUnavailableReason ? h('div', { className: 'agm-loading-row', key: 'loading', role: 'status' }, [
+                h('span', { className: 'agm-spinner', 'aria-hidden': 'true', key: 'spin' }),
+                h('span', { className: 'agm-note', key: 'text' }, t('details.loading')),
+              ]) : null,
+              detailsError ? h('div', { className: 'agm-error', role: 'alert', key: 'error' }, [
+                t('details.loadFailed', { message: detailsError }), ' ',
+                h('button', { type: 'button', className: 'agm-link-button', onClick: retryDetails }, t('details.retry')),
+              ]) : null,
+              detailDropped > 0 ? h('div', { className: 'agm-note', 'data-kind': 'muted', key: 'dropped' }, t('details.dropped', { count: detailDropped })) : null,
+              detailItems.length > 0 ? h('div', { className: 'agm-artifact-list', key: 'list' }, detailItems.map(item => (
+                h(ArtifactItem, {
+                  key: item.id,
+                  item,
+                  expanded: Boolean(expandedItems[item.id]),
+                  onToggle: toggleArtifactItem,
+                  t,
+                })
+              ))) : null,
+              !detailUnavailableReason && !detailsLoading && !detailsError && detailItems.length === 0
+                ? h('div', { className: 'agm-note', 'data-kind': 'muted', key: 'empty' }, status === 'running' ? t('details.waiting') : t('details.empty'))
+                : null,
+            ]) : null,
           ]) : null,
           errorText ? h('div', { className: 'agm-error', key: 'error' }, errorText) : null,
           orderedSteps.length > 0 ? h('ol', { className: 'agm-steps', key: 'steps' }, [

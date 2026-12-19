@@ -704,13 +704,21 @@ test('i18n dictionaries and locale JSON files have full key parity for interacti
   const localeEnKeys = Object.keys(localeEn).filter(k => k !== 'meta').sort()
   const lifecycleKeys = [
     'status.interrupted', 'run.error.interrupted',
+    'control.turn', 'control.queued', 'control.source.continue', 'control.source.steerQueue',
+    'control.recovered.history', 'control.recovered.interrupted',
     'defaults.permission.readonly', 'defaults.permission.auto', 'defaults.permission.allow', 'defaults.permissionNote',
   ]
-  assert.deepEqual(localeZhKeys, [...zhNewKeys, ...lifecycleKeys].sort())
-  assert.deepEqual(localeEnKeys, [...enNewKeys, ...lifecycleKeys].sort())
-  for (const key of lifecycleKeys) {
+  const detailsKeys = Object.keys(zh).filter(k => k.startsWith('details.'))
+  const enDetailsKeys = Object.keys(en).filter(k => k.startsWith('details.'))
+  assert.ok(detailsKeys.length >= 25)
+  assert.deepEqual(detailsKeys.sort(), enDetailsKeys.sort())
+  assert.deepEqual(localeZhKeys, [...zhNewKeys, ...lifecycleKeys, ...detailsKeys].sort())
+  assert.deepEqual(localeEnKeys, [...enNewKeys, ...lifecycleKeys, ...detailsKeys].sort())
+  for (const key of [...lifecycleKeys, ...detailsKeys]) {
     assert.equal(localeZh[key], zh[key], `locale/zh.json matches client.js zh for ${key}`)
     assert.equal(localeEn[key], en[key], `locale/en.json matches client.js en for ${key}`)
+  }
+  for (const key of lifecycleKeys) {
     assert.notEqual(zh[key], en[key], `${key} is localized in both languages`)
   }
 
@@ -776,4 +784,295 @@ test('CSS and narrow 300px/313px structure enforce wrapping, min-width:0, and to
     assert.ok(h.byClass(wrapper, 'agm-awaiting').length === 1)
     assert.ok(h.byClass(wrapper, 'agm-interaction').length === 2)
   }
+})
+
+test('RunCard renders control strip badges (turn, continuation source, queued, split pending, recovered, masked id) in zh and en without leaking raw externalId', () => {
+  const { zh, en } = clientDictionaries()
+  const tZh = translate(zh)
+  const tEn = translate(en)
+  const rawExternalId = 'thread-secret-raw-9876543210abcdef'
+  const masked = 'thread-s…cdef'
+
+  const h = mountedRunCardHarness()
+  const running = baseRun({
+    status: 'running',
+    externalId: rawExternalId,
+    shortId: 'should-not-win',
+    launchId: 'l-ctrl',
+    cancellable: true,
+    control: {
+      turnCount: 3,
+      queuedCount: 2,
+      pendingApprovalCount: 1,
+      pendingQuestionCount: 1,
+      continuation: { round: 3, source: 'steer-queue' },
+      recovered: false,
+      nativeShortId: masked,
+    },
+    requests: [
+      makeApprovalRequest({ requestId: 'a1' }),
+      makeQuestionRequest({ requestId: 'q1' }),
+    ],
+  })
+  const treeZh = h.render(running, tZh, 's1')
+  const idNode = h.byClass(treeZh, 'agm-id')[0]
+  assert.equal(h.textOf(idNode), masked)
+  assert.equal(idNode.props.title, undefined, 'id node must not expose raw externalId in title')
+  assert.equal(h.textOf(treeZh).includes(rawExternalId), false, 'raw externalId never appears in DOM text')
+  const stripZh = h.byClass(treeZh, 'agm-control-strip')[0]
+  assert.ok(stripZh)
+  assert.match(h.textOf(stripZh), /第 3 轮/)
+  assert.match(h.textOf(stripZh), /排队转入/)
+  assert.match(h.textOf(stripZh), /排队 2 条/)
+  assert.match(h.textOf(stripZh), /等待审批 \(1\)/)
+  assert.match(h.textOf(stripZh), /等待回答 \(1\)/)
+  assert.equal(h.byClass(treeZh, 'agm-stop').length, 1)
+
+  const treeEn = h.render(running, tEn, 's1')
+  const stripEn = h.byClass(treeEn, 'agm-control-strip')[0]
+  assert.match(h.textOf(stripEn), /Turn 3/)
+  assert.match(h.textOf(stripEn), /From queue/)
+  assert.match(h.textOf(stripEn), /2 queued/)
+  assert.match(h.textOf(stripEn), /Awaiting approval \(1\)/)
+  assert.match(h.textOf(stripEn), /Awaiting answer \(1\)/)
+
+  // First start omits continuation source label
+  const hStart = mountedRunCardHarness()
+  const startTree = hStart.render(baseRun({
+    status: 'running',
+    control: {
+      turnCount: 1,
+      queuedCount: 0,
+      pendingApprovalCount: 0,
+      pendingQuestionCount: 0,
+      continuation: { round: 1, source: 'start' },
+      recovered: false,
+      nativeShortId: masked,
+    },
+    requests: [],
+  }), tZh, 's1')
+  assert.equal(hStart.findAll(startTree, n => n.props && n.props['data-kind'] === 'source').length, 0)
+  assert.equal(hStart.findAll(startTree, n => n.props && n.props['data-kind'] === 'queue').length, 0)
+  assert.equal(hStart.findAll(startTree, n => n.props && n.props['data-kind'] === 'recovered').length, 0)
+
+  // Hydrated interrupted and done history keep control strip visible when collapsed
+  const hRec = mountedRunCardHarness()
+  const recInterrupted = hRec.render(baseRun({
+    status: 'interrupted',
+    externalId: rawExternalId,
+    errorCode: 'interrupted',
+    control: {
+      turnCount: 2,
+      queuedCount: 0,
+      pendingApprovalCount: 0,
+      pendingQuestionCount: 0,
+      continuation: { round: 2, source: 'continue' },
+      recovered: true,
+      nativeShortId: masked,
+    },
+    requests: [],
+  }), tZh, 's1')
+  assert.equal(hRec.byClass(recInterrupted, 'agm-card-head')[0].props['aria-expanded'], false)
+  const recStrip = hRec.byClass(recInterrupted, 'agm-control-strip')[0]
+  assert.match(hRec.textOf(recStrip), /第 2 轮/)
+  assert.match(hRec.textOf(recStrip), /续跑/)
+  assert.match(hRec.textOf(recStrip), /已从账本恢复/)
+  assert.equal(hRec.textOf(hRec.byClass(recInterrupted, 'agm-status')[0]), zh['status.interrupted'])
+  assert.equal(hRec.byClass(recInterrupted, 'agm-stop').length, 0)
+
+  const hHist = mountedRunCardHarness()
+  const recDone = hHist.render(baseRun({
+    status: 'done',
+    control: {
+      turnCount: 1,
+      queuedCount: 0,
+      pendingApprovalCount: 0,
+      pendingQuestionCount: 0,
+      continuation: { round: 1, source: 'start' },
+      recovered: true,
+      nativeShortId: masked,
+    },
+    requests: [],
+  }), tEn, 's1')
+  assert.match(hHist.textOf(hHist.byClass(recDone, 'agm-control-strip')[0]), /Ledger history/)
+
+  // Control-only pending fallback (no run.requests array)
+  const hCtrlOnly = mountedRunCardHarness()
+  const ctrlPending = hCtrlOnly.render(baseRun({
+    status: 'running',
+    requests: [],
+    control: {
+      turnCount: 1,
+      queuedCount: 0,
+      pendingApprovalCount: 0,
+      pendingQuestionCount: 2,
+      continuation: { round: 1, source: 'start' },
+      recovered: false,
+      nativeShortId: masked,
+    },
+  }), tZh, 's1')
+  assert.equal(hCtrlOnly.textOf(hCtrlOnly.byClass(ctrlPending, 'agm-awaiting')[0]), '等待回答 (2)')
+})
+
+test('RunCard Output & changes panel fetches on demand, polls while running, preserves item expansion, ignores stale revisions, renders diff/truncation/retry, and stops polling on done', async () => {
+  const { zh, en } = clientDictionaries()
+  const tZh = translate(zh)
+  const tEn = translate(en)
+
+  const calls = []
+  let mode = 'rev1'
+  let resolveSlow = null
+  const fetchImpl = (url, init = {}) => {
+    calls.push({ url, init })
+    if (mode === 'failOnce') {
+      mode = 'rev2'
+      return Promise.resolve({ ok: false, status: 500, json: async () => ({ error: 'detailsUnavailable' }) })
+    }
+    if (mode === '304') {
+      return Promise.resolve({ ok: false, status: 304, headers: { get: () => 'W/"d-launch:r1-running-2"' } })
+    }
+    if (mode === 'staleRev') {
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        headers: { get: () => 'W/"d-launch:r1-running-1"' },
+        json: async () => ({
+          available: true,
+          revision: 1,
+          summary: { available: true, total: 1, dropped: 0, running: 1, failed: 0, truncated: false, revision: 1 },
+          items: [{ id: 'a1', seq: 1, kind: 'command', title: 'stale', command: 'stale', status: 'running', exitCode: null, text: 'STALE', diff: '', diffStats: null, truncated: false, omittedChars: 0 }],
+        }),
+      })
+    }
+    if (mode === 'rev2') {
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        headers: { get: () => 'W/"d-launch:r1-running-2"' },
+        json: async () => ({
+          available: true,
+          revision: 2,
+          summary: { available: true, total: 3, dropped: 1, running: 0, failed: 1, truncated: true, revision: 2 },
+          items: [
+            {
+              id: 'a1', seq: 1, kind: 'test', title: 'node --test', command: 'node --test', status: 'failed',
+              exitCode: 1, durationMs: 320, text: '<script>alert(1)</script>\nFAIL line', diff: '', diffStats: null,
+              testBasis: 'command+exitCode', truncated: true, omittedChars: 1200,
+            },
+            {
+              id: 'a2', seq: 2, kind: 'diff', title: 'src/a.js', path: 'src/a.js', status: 'done',
+              exitCode: null, text: '', diff: '--- a/src/a.js\n+++ b/src/a.js\n@@ -1,1 +1,1 @@\n-old()\n+new()\n',
+              diffStats: { added: 1, removed: 1, partial: true }, truncated: false, omittedChars: 0,
+            },
+            {
+              id: 'a3', seq: 3, kind: 'test', title: 'pytest -q', command: 'pytest -q', status: 'done',
+              exitCode: null, text: 'done without code', diff: '', diffStats: null, truncated: false, omittedChars: 0,
+            },
+          ],
+        }),
+      })
+    }
+    return new Promise((resolve) => {
+      resolveSlow = () => resolve({
+        ok: true,
+        status: 200,
+        headers: { get: () => 'W/"d-launch:r1-running-1"' },
+        json: async () => ({
+          available: true,
+          revision: 1,
+          summary: { available: true, total: 1, dropped: 0, running: 1, failed: 0, truncated: false, revision: 1 },
+          items: [
+            { id: 'a1', seq: 1, kind: 'test', title: 'node --test', command: 'node --test', status: 'running', exitCode: null, text: 'line 1\n', diff: '', diffStats: null, truncated: false, omittedChars: 0 },
+          ],
+        }),
+      })
+    })
+  }
+
+  const h = mountedRunCardHarness(fetchImpl)
+  const run = baseRun({
+    key: 'launch:r1',
+    status: 'running',
+    launchId: 'r1',
+    cancellable: true,
+    control: { turnCount: 1, queuedCount: 0, pendingApprovalCount: 0, pendingQuestionCount: 0, continuation: { round: 1, source: 'start' }, recovered: false, nativeShortId: 'thre…-1' },
+    outputSummary: { available: true, total: 1, dropped: 0, running: 1, failed: 0, truncated: false, revision: 1 },
+  })
+
+  // Collapsed details by default -> zero /details fetch
+  let tree = h.render(run, tZh, 'sess-1')
+  assert.equal(calls.length, 0, 'details section does not fetch while collapsed')
+  assert.match(h.textOf(h.byClass(tree, 'agm-control-strip')[0]), /输出 1/)
+
+  // Expand details -> triggers /antigravity-monitor/details
+  h.byClass(tree, 'agm-details-toggle')[0].props.onClick()
+  tree = h.render(run, tZh, 'sess-1')
+  assert.equal(calls.length, 1)
+  assert.match(calls[0].url, /^\/antigravity-monitor\/details\?sessionId=sess-1&runId=launch%3Ar1$/)
+  resolveSlow()
+  await flush()
+  tree = h.render(run, tZh, 'sess-1')
+  assert.equal(h.byClass(tree, 'agm-artifact').length, 1)
+
+  // Expand first artifact item -> preserved across subsequent rev2 update!
+  h.byClass(tree, 'agm-artifact-head')[0].props.onClick()
+  tree = h.render(run, tZh, 'sess-1')
+  assert.equal(h.byClass(tree, 'agm-artifact-head')[0].props['aria-expanded'], true)
+  assert.equal(h.byClass(tree, 'agm-output-pre').length, 1)
+
+  // Next poll fails -> shows local error + retry button without breaking card or Stop button
+  mode = 'failOnce'
+  const runRev2 = { ...run, outputSummary: { ...run.outputSummary, total: 3, failed: 1, running: 0, revision: 2 } }
+  tree = h.render(runRev2, tZh, 'sess-1')
+  await flush()
+  tree = h.render(runRev2, tZh, 'sess-1')
+  assert.equal(h.byClass(tree, 'agm-stop').length, 1, 'stop button stays intact on details error')
+  assert.ok(h.byClass(tree, 'agm-link-button').length >= 1, 'retry button shown')
+
+  // Retry succeeds with rev2 -> keeps a1 expanded, renders red/green diff, partial diff, truncation, unverified test
+  h.byClass(tree, 'agm-link-button')[0].props.onClick()
+  tree = h.render(runRev2, tZh, 'sess-1')
+  await flush()
+  tree = h.render(runRev2, tZh, 'sess-1')
+  assert.equal(h.byClass(tree, 'agm-artifact').length, 3)
+  assert.equal(h.byClass(tree, 'agm-artifact-head')[0].props['aria-expanded'], true, 'expanded item state survives poll update')
+  assert.match(h.textOf(h.byClass(tree, 'agm-output-pre')[0]), /<script>alert\(1\)<\/script>/)
+  assert.match(h.textOf(tree), /已截断（省略/)
+  assert.match(h.textOf(tree), /已折叠更早的 1 条输出/)
+  assert.match(h.textOf(tree), /未确认退出码/)
+
+  // Expand diff artifact -> red/green diff lines & partial diff note rendered
+  h.byClass(tree, 'agm-artifact-head')[1].props.onClick()
+  tree = h.render(runRev2, tZh, 'sess-1')
+  const diffLines = h.byClass(tree, 'agm-diff-line')
+  assert.ok(diffLines.some(n => n.props['data-kind'] === 'add' && h.textOf(n) === '+new()'))
+  assert.ok(diffLines.some(n => n.props['data-kind'] === 'del' && h.textOf(n) === '-old()'))
+  assert.ok(diffLines.some(n => n.props['data-kind'] === 'hunk'))
+  assert.match(h.textOf(tree), /局部\/摘要 Diff/)
+
+  // Stale lower revision response must NOT overwrite rev2
+  mode = 'staleRev'
+  const runDone = { ...runRev2, status: 'done', cancellable: false, launchId: undefined }
+  tree = h.render(runDone, tZh, 'sess-1')
+  await flush()
+  tree = h.render(runDone, tZh, 'sess-1')
+  assert.equal(h.byClass(tree, 'agm-artifact').length, 3, 'stale rev 1 did not overwrite rev 2')
+  assert.equal(h.byClass(tree, 'agm-details-toggle')[0].props['aria-expanded'], true, 'details section stays open when run finishes')
+
+  // Hydrated run shows localized unavailable message in English without fetching
+  const hydratedCalls = []
+  const hHydrated = mountedRunCardHarness(async (u) => { hydratedCalls.push(u); return { ok: true, status: 200, json: async () => ({}) } })
+  const hydratedRun = baseRun({
+    key: 'launch:hist',
+    status: 'done',
+    control: { turnCount: 2, queuedCount: 0, pendingApprovalCount: 0, pendingQuestionCount: 0, continuation: { round: 2, source: 'continue' }, recovered: true, nativeShortId: 'thre…-h' },
+    outputSummary: { available: false, total: 0, dropped: 0, running: 0, failed: 0, truncated: false, revision: 0 },
+  })
+  let ht = hHydrated.render(hydratedRun, tEn, 'sess-1')
+  hHydrated.byClass(ht, 'agm-card-head')[0].props.onClick()
+  ht = hHydrated.render(hydratedRun, tEn, 'sess-1')
+  hHydrated.byClass(ht, 'agm-details-toggle')[0].props.onClick()
+  ht = hHydrated.render(hydratedRun, tEn, 'sess-1')
+  assert.equal(hydratedCalls.length, 0, 'hydrated history does not poll /details')
+  assert.match(hHydrated.textOf(ht), /not retained for ledger history/)
 })
