@@ -608,6 +608,11 @@ window.__ModuleLoader__.load({
 .agm-md :not(pre) > code { padding: .08em .3em; }
 .agm-md-pre { box-sizing: border-box; max-width: 100%; overflow-x: auto; white-space: pre; overflow-wrap: normal; scrollbar-width: thin; padding: 8px 10px; line-height: 1.5; }
 .agm-md-pre[data-language]::before { content: attr(data-language); display: block; color: var(--dsw-alias-label-secondary); font-size: .9em; margin-bottom: 4px; }
+.agm-md-table-wrap { max-width: 100%; min-width: 0; overflow-x: auto; scrollbar-width: thin; }
+.agm-md-table { border-collapse: collapse; border-spacing: 0; width: max-content; min-width: 100%; font-size: .96em; line-height: 1.45; }
+.agm-md-table th, .agm-md-table td { border: 1px solid var(--dsw-alias-border-l2); padding: 4px 8px; vertical-align: top; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.agm-md-table th { background: var(--dsw-alias-bg-layer-3, var(--dsw-alias-bg-layer-2)); color: var(--dsw-alias-label-primary); font-weight: 600; }
+.agm-md-table tbody tr:nth-child(even) { background: var(--dsw-alias-bg-layer-2); }
 .agm-line { color: var(--dsw-alias-label-secondary); font-size: 11.5px; line-height: 1.4; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 .agm-label { color: var(--dsw-alias-label-tertiary); }
 .agm-usage { color: var(--dsw-alias-label-tertiary); font-size: 11px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
@@ -1774,16 +1779,77 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
       return stack[0].children
     }
 
+    // GFM pipe tables: pipes inside `code` spans or escaped as \| never split a cell.
+    function markdownTableCells(line) {
+      const text = line.trim()
+      const cells = []
+      let cell = ''
+      let tick = 0
+      for (let i = 0; i < text.length;) {
+        const ch = text[i]
+        if (ch === '\\' && text[i + 1] === '|') { cell += '|'; i += 2; continue }
+        if (ch === '`') {
+          let run = 1
+          while (text[i + run] === '`') run++
+          tick = !tick ? run : (tick === run ? 0 : tick)
+          cell += text.slice(i, i + run)
+          i += run
+          continue
+        }
+        if (ch === '|' && !tick) { cells.push(cell); cell = ''; i++; continue }
+        cell += ch
+        i++
+      }
+      cells.push(cell)
+      if (text.startsWith('|')) cells.shift()
+      if (cells.length > 1 && !cells[cells.length - 1].trim()) cells.pop()
+      return cells.map(cell => cell.trim())
+    }
+
+    function markdownTableAlign(line) {
+      if (!line.includes('|')) return null
+      const cells = markdownTableCells(line)
+      const align = []
+      for (const cell of cells) {
+        const text = cell.trim()
+        if (!/^:?-+:?$/.test(text)) return null
+        const left = text.startsWith(':')
+        const right = text.endsWith(':')
+        align.push(left ? (right ? 'center' : 'left') : (right ? 'right' : undefined))
+      }
+      return align.length ? align : null
+    }
+
     // Only inline elements fit the clamped preview. Keep links inert inside the panel toggle.
     function markdownPreview(text) {
       const rows = []
-      for (const line of text.split(/\r\n?|\n/)) {
+      const lines = text.split(/\r\n?|\n/)
+      const push = (content, tag) => {
+        if (rows.length) rows.push('\n')
+        rows.push(h(tag, { key: rows.length }, markdownInline(content, 'preview')))
+      }
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i]
         if (!line.trim() || /^ {0,3}(?:`{3,}|~{3,}|(?:-{3,}|\*{3,}|_{3,})\s*$)/.test(line)) continue
+        const align = markdownTableAlign(lines[i + 1] || '')
+        if (align && !/^ {0,3}#{1,6}\s+/.test(line) && !/^ {0,3}(?:[-*+]|\d{1,9}\.)\s+/.test(line) && !/^ {0,3}>/.test(line)) {
+          const cells = source => markdownTableCells(source).slice(0, align.length).join(' · ')
+          push(cells(line), 'strong')
+          let j = i + 2
+          let shown = 0
+          while (j < lines.length && lines[j].trim() && lines[j].includes('|')) {
+            if (shown < 5) push(cells(lines[j]), 'span')
+            shown++
+            j++
+          }
+          if (shown > 5) push('…', 'span')
+          i = j - 1
+          continue
+        }
         const heading = /^ {0,3}#{1,6}\s+/.test(line)
         const content = line.replace(/^ {0,3}> ?/, '').replace(/^ {0,3}[-*]\s+/, '• ')
           .replace(/(^|\s)#{1,6}\s+/g, '$1')
-        if (rows.length) rows.push('\n')
-        rows.push(h(heading ? 'strong' : 'span', { key: rows.length }, markdownInline(content, 'preview')))
+        push(content, heading ? 'strong' : 'span')
       }
       return rows
     }
@@ -1806,6 +1872,30 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
         const heading = line.match(/^ {0,3}(#{1,6})[ \t]+(.+)$/)
         const item = line.match(listItem)
         if (line.trim() && !fence && !heading && !item && !rule.test(line) && !quote.test(line)) {
+          const align = markdownTableAlign(lines[i] || '')
+          if (align) {
+            flush()
+            const key = blocks.length
+            const width = align.length
+            const cell = (tag, value, c) => h(tag, {
+              key: c,
+              'data-align': align[c],
+              style: align[c] ? { textAlign: align[c] } : undefined,
+            }, markdownInline(value))
+            const fill = cells => cells.slice(0, width).concat(Array(Math.max(0, width - cells.length)).fill(''))
+            const header = fill(markdownTableCells(line)).map((value, c) => cell('th', value, c))
+            i++
+            const rows = []
+            while (i < lines.length && lines[i].trim() && lines[i].includes('|')) {
+              const cells = fill(markdownTableCells(lines[i++]))
+              rows.push(h('tr', { key: rows.length }, cells.map((value, c) => cell('td', value, c))))
+            }
+            blocks.push(h('div', { className: 'agm-md-table-wrap', key },
+              h('table', { className: 'agm-md-table' },
+                h('thead', null, h('tr', null, header)),
+                h('tbody', null, rows))))
+            continue
+          }
           paragraph.push(line)
           continue
         }
