@@ -727,6 +727,10 @@ window.__ModuleLoader__.load({
 .agm-conversation-pane > .agm-runs-list { gap: 24px; }
 .agm-conversation-tools, .agm-conversation-header { flex: none; padding: 12px; min-width: 0; }
 .agm-conversation-header { border-bottom: 1px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2)); background: var(--dsw-alias-bg-layer-1); }
+.agm-conversation-context { flex: none; min-width: 0; padding: 7px 12px 8px; border-bottom: 1px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2)); background: var(--dsw-alias-bg-layer-1); }
+.agm-conversation-context .agm-context { padding-top: 0; border-top: 0; gap: 5px; }
+.agm-conversation-context .agm-context-label { font-size: 11.5px; }
+.agm-conversation-context .agm-context-bar { height: 5px; }
 .agm-conversation-heading { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: 2px 8px; margin-bottom: 8px; }
 .agm-conversation-heading h2, .agm-conversation-header h2 { margin: 0; font-size: 14px; font-weight: 650; overflow-wrap: anywhere; }
 .agm-conversation-header h2 { font-size: 16px; line-height: 1.3; }
@@ -762,7 +766,7 @@ window.__ModuleLoader__.load({
   .agm-conversation-layout[data-view] > .agm-conversation-nav, .agm-conversation-layout[data-view] > .agm-conversation-main { display: flex; }
   .agm-conversation-nav { border-inline-end: 1px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2)); }
   .agm-conversation-back { display: none; }
-  .agm-conversation-header, .agm-conversation-pane { padding-inline: 18px; }
+  .agm-conversation-header, .agm-conversation-pane, .agm-conversation-context { padding-inline: 18px; }
 }
 .agm-turn { --agm-accent: var(--agm-ag); --agm-reply-accent: var(--agm-accent); display: flex; flex-direction: column; gap: 7px; min-width: 0; overflow-wrap: anywhere; }
 .agm-turn[data-harness='codex'] { --agm-accent: var(--agm-codex); }
@@ -910,6 +914,71 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
       return Math.floor(ms / 60000) + 'm ' + Math.round((ms % 60000) / 1000) + 's'
     }
     function number(value) { return Number(value || 0).toLocaleString() }
+    function contextUsageInfo(context) {
+      const hasContextUsed = Boolean(context && typeof context === 'object' && Number.isFinite(context.used) && context.used >= 0)
+      if (!hasContextUsed) return null
+      const hasContextWindow = Boolean(Number.isFinite(context.window) && context.window > 0)
+      const percent = hasContextWindow
+        ? (Number.isFinite(context.percent) ? context.percent : Math.round((context.used / context.window) * 100))
+        : null
+      const percentClamped = percent === null ? null : Math.max(0, Math.min(100, percent))
+      const level = percent === null ? '' : (percent >= 85 ? 'high' : (percent >= 70 ? 'warn' : 'normal'))
+      return { context, hasContextWindow, percent, percentClamped, level }
+    }
+    function contextUsageText(view, t) {
+      return view.hasContextWindow
+        ? t('context.known', { used: number(view.context.used), window: number(view.context.window), percent: view.percent })
+        : t('context.noWindow', { used: number(view.context.used) })
+    }
+    function contextUsageNode(context, t, keyPrefix, alone) {
+      const view = contextUsageInfo(context)
+      if (!view) return null
+      return h('div', { className: 'agm-context', 'data-alone': alone ? 'true' : undefined, key: keyPrefix }, [
+        h('div', { className: 'agm-context-label', 'data-field': 'context', 'data-level': view.level || undefined, key: keyPrefix + '-label' }, contextUsageText(view, t)),
+        view.percentClamped !== null ? h('div', { className: 'agm-context-bar', key: keyPrefix + '-bar', 'aria-hidden': 'true' }, [
+          h('div', {
+            className: 'agm-context-fill',
+            'data-level': view.level,
+            'data-nonzero': view.percentClamped > 0 ? 'true' : 'false',
+            style: { width: view.percentClamped + '%' },
+            key: keyPrefix + '-fill',
+          }),
+        ]) : null,
+      ])
+    }
+    function contextRunTime(run) {
+      const updated = Number(run && run.updatedAt)
+      if (Number.isFinite(updated)) return updated
+      const started = Number(run && run.startedAt)
+      return Number.isFinite(started) ? started : -Infinity
+    }
+    function pickContextRun(runs) {
+      if (!Array.isArray(runs)) return null
+      const valid = runs.filter(run => run && contextUsageInfo(run.context))
+      if (!valid.length) return null
+      const running = valid.filter(run => run.status === 'running')
+      if (running.length) {
+        let newest = running[0]
+        for (const run of running) {
+          if (contextRunTime(run) > contextRunTime(newest)) newest = run
+        }
+        return newest
+      }
+      return valid[0]
+    }
+    function conversationContextNode(runs, t) {
+      const run = pickContextRun(runs)
+      if (!run) return null
+      const view = contextUsageInfo(run.context)
+      const text = contextUsageText(view, t)
+      return h('div', {
+        className: 'agm-conversation-context',
+        role: 'group',
+        'aria-label': text,
+        title: text,
+        'data-context-run': run.key || '',
+      }, contextUsageNode(run.context, t, 'top-context'))
+    }
     function toolStatusLabel(t, status) {
       if (status === 'failed') return t('tool.failed')
       if (status === 'running') return t('tool.running')
@@ -2055,23 +2124,8 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
         }
       }
       const canCancel = status === 'running' && run.cancellable === true && typeof run.launchId === 'string' && run.launchId.length > 0
-      const context = run.context
-      const hasContextUsed = Boolean(context && typeof context === 'object' && Number.isFinite(context.used) && context.used >= 0)
-      const hasContextWindow = Boolean(hasContextUsed && Number.isFinite(context.window) && context.window > 0)
-      const contextPercent = hasContextWindow
-        ? (Number.isFinite(context.percent) ? context.percent : Math.round((context.used / context.window) * 100))
-        : null
-      const contextPercentClamped = contextPercent === null ? null : Math.max(0, Math.min(100, contextPercent))
-      const contextLevel = contextPercent === null ? '' : (contextPercent >= 85 ? 'high' : (contextPercent >= 70 ? 'warn' : 'normal'))
-      const contextText = hasContextUsed
-        ? (hasContextWindow
-          ? t('context.known', {
-            used: number(context.used),
-            window: number(context.window),
-            percent: contextPercent,
-          })
-          : t('context.noWindow', { used: number(context.used) }))
-        : ''
+      const contextView = contextUsageInfo(run.context)
+      const contextText = contextView ? contextUsageText(contextView, t) : ''
       const modelName = run.modelFamily || run.model || ''
       const effortName = run.effort || ''
       const modelText = runModelText(t, run)
@@ -2326,7 +2380,7 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
         h('span', { className: 'agm-label' }, t('lastStep') + ': '),
         summary,
       ]) : null
-      const metrics = (hasTokens || contextText || (!sidebar && (status === 'running' || updatedTime))) ? h('div', { className: 'agm-metrics', key: 'metrics' }, [
+      const metrics = (hasTokens || (!sidebar && (contextText || status === 'running' || updatedTime))) ? h('div', { className: 'agm-metrics', key: 'metrics' }, [
         hasTokens ? h('div', { className: 'agm-stats-grid', key: 'usage' }, [
           h('span', { className: 'agm-stat', key: 'in' }, t('tokens.input', { n: number(tokens.input) })),
           h('span', { className: 'agm-stat', key: 'cache' }, t('tokens.cache', { n: number(tokens.cacheRead) })),
@@ -2336,17 +2390,7 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
           h('span', { className: 'agm-spinner', 'aria-hidden': 'true', key: 'spin' }),
           h('span', { key: 'label' }, t('refresh.loading')),
         ]) : null),
-        contextText ? h('div', { className: 'agm-context', 'data-alone': !hasTokens && status !== 'running' ? 'true' : undefined, key: 'context-wrap' }, [
-          h('div', { className: 'agm-context-label', 'data-field': 'context', 'data-level': contextLevel || undefined, key: 'context' }, contextText),
-          contextPercentClamped !== null ? h('div', { className: 'agm-context-bar', key: 'bar', 'aria-hidden': 'true' }, [
-            h('div', {
-              className: 'agm-context-fill',
-              'data-level': contextLevel,
-              'data-nonzero': contextPercentClamped > 0 ? 'true' : 'false',
-              style: { width: contextPercentClamped + '%' },
-            }),
-          ]) : null,
-        ]) : null,
+        !sidebar && contextText ? contextUsageNode(run.context, t, 'context-wrap', !hasTokens && status !== 'running') : null,
         !sidebar && updatedTime ? h('div', { className: 'agm-metrics-footer', key: 'time' }, updatedTime) : null,
       ]) : null
       const details = showDetailsSection ? h('div', { className: 'agm-details', 'data-open': detailsOpen ? 'true' : 'false', key: 'details' }, [
@@ -3457,8 +3501,7 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
         status: runningCount ? 'running' : first.status,
       }
     }
-    function ConversationRuns({ sessionId, publishCurrent, t }) {
-      const { snapshot, failure } = useMonitorPoll(monitorUrl('state', sessionId))
+    function ConversationRuns({ sessionId, snapshot, failure, publishCurrent, t }) {
       React.useEffect(() => {
         if (snapshot && publishCurrent) publishCurrent(fallbackConversation(sessionId, snapshot))
       }, [sessionId, snapshot, publishCurrent])
@@ -3473,6 +3516,8 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
       const scroller = React.useRef(null)
       const shouldFocus = React.useRef(false)
       const { snapshot, failure } = useMonitorPoll(monitorSessionId ? monitorUrl('conversations', monitorSessionId) : '', true)
+      const { snapshot: stateSnapshot, failure: stateFailure } = useMonitorPoll(selectedId ? monitorUrl('state', selectedId) : '')
+      const stateRuns = Array.isArray(stateSnapshot?.runs) ? stateSnapshot.runs : []
       const conversations = Array.isArray(snapshot?.conversations) ? snapshot.conversations : []
       const items = currentFallback && !conversations.some(item => item.sessionId === monitorSessionId)
         ? [currentFallback, ...conversations]
@@ -3511,9 +3556,10 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
                 selected?.workspace ? h('span', null, selected.workspace) : null,
                 selected ? h('span', null, t('conversations.runs', { count: selected.runCount })) : null,
                 selected?.updatedAt ? h('span', null, clock(selected.updatedAt, true)) : null)),
+            conversationContextNode(stateRuns, t),
             h('div', { className: 'agm-conversation-scroll agm-conversation-pane', ref: scroller },
               h(DefaultsForm, { monitorSessionId, t }),
-              h(ConversationRuns, { key: selectedId, sessionId: selectedId, publishCurrent: isCurrent ? setCurrentFallback : null, t })))))
+              h(ConversationRuns, { key: selectedId, sessionId: selectedId, snapshot: stateSnapshot, failure: stateFailure, publishCurrent: isCurrent ? setCurrentFallback : null, t })))))
     }
     return {
       inject: ['slots', 'locale'],
