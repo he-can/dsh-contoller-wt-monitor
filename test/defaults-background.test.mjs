@@ -65,6 +65,37 @@ function textOf(node) {
   return ''
 }
 
+function visibleFindAll(node, predicate, hidden = false, found = []) {
+  if (!node || typeof node !== 'object') return found
+  if (Array.isArray(node)) {
+    for (const item of node) visibleFindAll(item, predicate, hidden, found)
+    return found
+  }
+  const hiddenHere = Boolean(hidden || (node.props && node.props.hidden === true))
+  if (!hiddenHere && predicate(node)) found.push(node)
+  visibleFindAll(node.children || [], predicate, hiddenHere, found)
+  return found
+}
+
+const moreToggleOf = (tree, harness) => {
+  const toggles = findAll(rowOf(tree, harness), node => hasClass(node, 'agm-defaults-more-toggle'))
+  assert.equal(toggles.length, 1, 'expected one more settings toggle for ' + harness)
+  return toggles[0]
+}
+
+const thresholdToggleOf = (tree) => {
+  const toggles = findAll(tree, node => hasClass(node, 'agm-defaults-more-toggle') && node.props['aria-controls'] === 'agm-defaults-advanced')
+  assert.equal(toggles.length, 1, 'expected one shared threshold toggle')
+  return toggles[0]
+}
+
+const revealDefaultsSections = (harness, tree) => {
+  moreToggleOf(tree, 'antigravity').props.onClick()
+  moreToggleOf(tree, 'codex').props.onClick()
+  thresholdToggleOf(tree).props.onClick()
+  return harness.render()
+}
+
 const fallbackModel = (harness) => harness === 'antigravity'
   ? {
       id: 'gemini-4-neon', name: 'Gemini 4 Neon', defaultEffort: 'high',
@@ -331,6 +362,8 @@ test('DefaultsForm shows the full enabled form while probing, polls until final 
   assert.match(textOf(one(tree, 'agm-defaults-probing')), /正在后台探测可用模型/)
   assert.equal(findAll(tree, node => hasClass(node, 'agm-note') && node.props['data-kind'] === 'warn').length, 0, 'pending is not presented as a probe failure')
   assert.equal(byClass(tree, 'agm-error').length, 0)
+  assert.equal(visibleFindAll(tree, node => node.type === 'select').length, 4, 'first fold shows only the two model/effort selects per CLI')
+  tree = revealDefaultsSections(harness, tree)
   let agRow = rowOf(tree, 'antigravity')
   let agSelects = selectsOf(agRow)
   assert.deepEqual(agSelects.map(select => select.props.value), ['gemini-4-neon', 'high', 'readonly'])
@@ -366,6 +399,7 @@ test('DefaultsForm shows the full enabled form while probing, polls until final 
 test('polling failure keeps the pending form editable and retries; a hung first snapshot times out to an explicit retryable state', async () => {
   const harness = defaultsHarness()
   let { tree } = await openPending(harness)
+  tree = revealDefaultsSections(harness, tree)
   await harness.fireNextTimer()
   assert.equal(harness.optionsRequests().length, 2)
   await harness.optionsRequests()[1].fail(new Error('temporary network failure'))
@@ -418,6 +452,7 @@ test('polling failure keeps the pending form editable and retries; a hung first 
 test('final live data refreshes only untouched fields, while a late fallback warning appears only after probing finishes', async () => {
   const harness = defaultsHarness()
   let { tree } = await openPending(harness)
+  tree = revealDefaultsSections(harness, tree)
   let agRow = rowOf(tree, 'antigravity')
   selectsOf(agRow)[2].props.onChange({ target: { value: 'allow' } })
   tree = harness.render()
@@ -476,6 +511,7 @@ test('final live data refreshes only untouched fields, while a late fallback war
 test('saving during background probing posts immediately and committed values survive a stale final response already in flight', async () => {
   const harness = defaultsHarness()
   let { tree } = await openPending(harness)
+  tree = revealDefaultsSections(harness, tree)
   let agRow = rowOf(tree, 'antigravity')
   selectsOf(agRow)[2].props.onChange({ target: { value: 'allow' } })
   tree = harness.render()
@@ -558,6 +594,7 @@ test('saving during background probing posts immediately and committed values su
 test('final arriving mid-save cannot overwrite edits, and a failed save keeps dirty edits protected from later live data', async () => {
   const harness = defaultsHarness()
   let { tree } = await openPending(harness)
+  tree = revealDefaultsSections(harness, tree)
   let agRow = rowOf(tree, 'antigravity')
   selectsOf(agRow)[2].props.onChange({ target: { value: 'allow' } })
   one(harness.render(), 'agm-threshold').props.onChange({ target: { value: '222222' } })
@@ -797,6 +834,7 @@ test('refresh models button stays in the fixed header across collapsed, loading,
 test('manual refresh after fallback forces one probe, keeps edits protected, and shows the final live list or fallback warning', async () => {
   const harness = defaultsHarness()
   let { tree } = await openPending(harness, fallbackSnapshot())
+  tree = revealDefaultsSections(harness, tree)
   assert.equal(refreshButton(tree).props.disabled, false)
   assert.equal(warningNotes(tree).length, 1)
 
@@ -1072,6 +1110,7 @@ test('clicking refresh while collapsed expands the form and forces a probe; clos
 test('a forced refresh followed by saving reconciles with ordinary GETs and never re-sends refresh=1', async () => {
   const harness = defaultsHarness()
   let { tree } = await openPending(harness, fallbackSnapshot())
+  tree = revealDefaultsSections(harness, tree)
   refreshButton(tree).props.onClick()
   tree = harness.render()
   assert.equal(harness.optionsRequests().length, 2)
@@ -1129,4 +1168,198 @@ test('a forced refresh followed by saving reconciles with ordinary GETs and neve
   assert.equal(harness.pendingTimers().length, 0)
   assert.equal(harness.optionsRequests().filter(request => request.url.includes('refresh=1')).length, 1, 'only the manual trigger ever sends refresh=1')
   harness.unmount()
+})
+
+test('DefaultsForm shows only model and effort by default; more settings and threshold stay hidden behind labelled buttons', async () => {
+  const { zh, en } = dictionaries()
+  assert.equal(zh['defaults.more.toggle'], '更多设置（权限 · 子代理）')
+  assert.equal(en['defaults.more.toggle'], 'More settings (permission · subagents)')
+  assert.equal(zh['defaults.more.thresholdToggle'], '其他设置（自动压缩阈值）')
+  assert.equal(en['defaults.more.thresholdToggle'], 'Other settings (auto-compaction threshold)')
+  const localeDir = path.join(import.meta.dirname, '..', 'locale')
+  const localeZh = JSON.parse(fs.readFileSync(path.join(localeDir, 'zh.json'), 'utf8'))
+  const localeEn = JSON.parse(fs.readFileSync(path.join(localeDir, 'en.json'), 'utf8'))
+  for (const key of ['defaults.more.toggle', 'defaults.more.thresholdToggle']) {
+    assert.equal(localeZh[key], zh[key], 'locale/zh.json matches ' + key)
+    assert.equal(localeEn[key], en[key], 'locale/en.json matches ' + key)
+    assert.notEqual(zh[key], en[key], key + ' is localized in both languages')
+  }
+
+  const harness = defaultsHarness()
+  let tree = harness.render()
+  one(tree, 'agm-defaults-toggle').props.onClick()
+  tree = harness.render()
+  await harness.optionsRequests()[0].respond(pendingSnapshot())
+  tree = harness.render()
+
+  assert.equal(findAll(tree, node => hasClass(node, 'agm-defaults-more-toggle')).length, 3, 'two per-harness entries plus one shared threshold entry')
+  for (const name of ['antigravity', 'codex']) {
+    const row = rowOf(tree, name)
+    const visibleSelects = visibleFindAll(row, node => node.type === 'select')
+    assert.equal(visibleSelects.length, 2, name + ': only the model and effort selects are visible by default')
+    assert.deepEqual(visibleSelects.map(select => select.props.value), name === 'antigravity' ? ['gemini-4-neon', 'high'] : ['deepseek-v4.1-flash', 'high'])
+    assert.equal(visibleFindAll(row, node => node.type === 'input').length, 0, name + ': every subagent input is hidden by default')
+    assert.equal(visibleFindAll(row, node => hasClass(node, 'agm-note')).some(node => /permission|权限|subagent|子代理/i.test(textOf(node))), false, name + ': advanced notes stay hidden by default')
+
+    const toggle = moreToggleOf(tree, name)
+    assert.equal(toggle.type, 'button')
+    assert.equal(toggle.props.type, 'button')
+    assert.equal(toggle.props['aria-expanded'], false)
+    assert.equal(toggle.props['aria-controls'], 'agm-defaults-more-' + name)
+    assert.equal(textOf(toggle), zh['defaults.more.toggle'])
+    assert.equal(findAll(toggle, node => node.props && node.props['aria-hidden'] === 'true').length, 1, 'decorative caret is aria-hidden')
+    const region = findAll(row, node => node.props && node.props.id === 'agm-defaults-more-' + name)[0]
+    assert.ok(region, name + ': aria-controls target exists')
+    assert.equal(region.props.hidden, true)
+    assert.equal(findAll(region, node => node.type === 'select').length, 1, name + ': the permission select stays in the hidden region')
+    assert.equal(findAll(region, node => node.type === 'input' && node.props.type === 'checkbox').length, 1, name + ': the subagent checkbox stays in the hidden region')
+    assert.equal(findAll(region, node => node.type === 'input' && node.props.type === 'number').length, 2, name + ': the subagent number inputs stay in the hidden region')
+  }
+  assert.equal(visibleFindAll(tree, node => node.type === 'input').length, 0, 'no setting input is visible on first open')
+  assert.equal(visibleFindAll(tree, node => node.type === 'select').length, 4, 'exactly the two per-harness model/effort selects are visible')
+  assert.equal(visibleFindAll(tree, node => hasClass(node, 'agm-threshold')).length, 0, 'the threshold input is hidden by default')
+
+  const thresholdToggle = thresholdToggleOf(tree)
+  assert.equal(thresholdToggle.type, 'button')
+  assert.equal(thresholdToggle.props.type, 'button')
+  assert.equal(thresholdToggle.props['aria-expanded'], false)
+  assert.equal(thresholdToggle.props['aria-controls'], 'agm-defaults-advanced')
+  assert.equal(textOf(thresholdToggle), zh['defaults.more.thresholdToggle'])
+  const thresholdRegion = one(tree, 'agm-defaults-threshold')
+  assert.equal(thresholdRegion.props.id, 'agm-defaults-advanced')
+  assert.equal(thresholdRegion.props.hidden, true)
+  assert.equal(visibleFindAll(tree, node => node.props && node.props.id === 'agm-defaults-advanced').length, 0)
+  assert.equal(visibleFindAll(tree, node => hasClass(node, 'agm-defaults-save')).length, 1, 'the save action stays rendered and visible')
+  assert.equal(one(tree, 'agm-defaults-save').props.disabled, false)
+  harness.unmount()
+})
+
+test('each harness more-settings toggle expands only its own hidden region, re-collapses, and keeps edited values', async () => {
+  const harness = defaultsHarness()
+  let { tree } = await openPending(harness, liveSnapshot())
+  const regionOf = (current, name) => findAll(rowOf(current, name), node => node.props && node.props.id === 'agm-defaults-more-' + name)[0]
+
+  moreToggleOf(tree, 'antigravity').props.onClick()
+  tree = harness.render()
+  assert.equal(moreToggleOf(tree, 'antigravity').props['aria-expanded'], true)
+  assert.equal(moreToggleOf(tree, 'codex').props['aria-expanded'], false, 'Codex stays collapsed when Antigravity is expanded')
+  assert.equal(regionOf(tree, 'antigravity').props.hidden, false)
+  assert.equal(regionOf(tree, 'codex').props.hidden, true)
+  assert.equal(visibleFindAll(rowOf(tree, 'antigravity'), node => node.type === 'select').length, 3)
+  assert.equal(visibleFindAll(rowOf(tree, 'codex'), node => node.type === 'select').length, 2)
+  assert.equal(visibleFindAll(rowOf(tree, 'antigravity'), node => node.type === 'input').length, 3)
+
+  selectsOf(rowOf(tree, 'antigravity'))[2].props.onChange({ target: { value: 'allow' } })
+  tree = harness.render()
+  inputsOf(rowOf(tree, 'antigravity'))[1].props.onChange({ target: { value: '5' } })
+  inputsOf(rowOf(tree, 'antigravity'))[2].props.onChange({ target: { value: '3' } })
+  tree = harness.render()
+  inputsOf(rowOf(tree, 'antigravity'))[0].props.onChange({ target: { checked: false } })
+  tree = harness.render()
+  selectsOf(rowOf(tree, 'antigravity'))[1].props.onChange({ target: { value: 'high' } })
+  tree = harness.render()
+  assert.deepEqual(selectsOf(rowOf(tree, 'antigravity')).map(select => select.props.value), ['gemini-4-neon', 'high', 'allow'])
+
+  moreToggleOf(tree, 'antigravity').props.onClick()
+  tree = harness.render()
+  assert.equal(moreToggleOf(tree, 'antigravity').props['aria-expanded'], false)
+  assert.equal(regionOf(tree, 'antigravity').props.hidden, true)
+  assert.deepEqual(selectsOf(rowOf(tree, 'antigravity')).map(select => select.props.value), ['gemini-4-neon', 'high', 'allow'], 'collapse keeps edited values')
+  assert.equal(inputsOf(rowOf(tree, 'antigravity'))[0].props.checked, false)
+  assert.equal(inputsOf(rowOf(tree, 'antigravity'))[1].props.value, '5')
+  assert.equal(inputsOf(rowOf(tree, 'antigravity'))[2].props.value, '3')
+
+  moreToggleOf(tree, 'codex').props.onClick()
+  tree = harness.render()
+  assert.equal(moreToggleOf(tree, 'codex').props['aria-expanded'], true)
+  assert.equal(moreToggleOf(tree, 'antigravity').props['aria-expanded'], false, 'per-harness expansion states are independent')
+  assert.equal(visibleFindAll(rowOf(tree, 'codex'), node => node.type === 'select').length, 3)
+
+  moreToggleOf(tree, 'antigravity').props.onClick()
+  tree = harness.render()
+  assert.equal(moreToggleOf(tree, 'antigravity').props['aria-expanded'], true, 'reopening restores the expanded editor')
+  assert.deepEqual(selectsOf(rowOf(tree, 'antigravity')).map(select => select.props.value), ['gemini-4-neon', 'high', 'allow'], 'reopening still shows the edited values')
+
+  const savePromise = one(tree, 'agm-defaults-form').props.onSubmit({ preventDefault() {} })
+  tree = harness.render()
+  assert.equal(harness.saveRequests().length, 1)
+  const posted = JSON.parse(harness.saveRequests()[0].init.body)
+  assert.deepEqual(posted.harnesses.antigravity, {
+    model: 'gemini-4-neon', effort: 'high', permission: 'allow', allowSubagents: false, maxDepth: 5, maxConcurrent: 3,
+  })
+  assert.deepEqual(posted.harnesses.codex, {
+    model: 'live-codex', effort: 'high', permission: 'readonly', allowSubagents: true, maxDepth: 1, maxConcurrent: 4,
+  })
+  assert.equal(posted.autoCompactThresholdTokens, 320000)
+  await harness.saveRequests()[0].respond({ ok: true, pending: false, defaults: liveSnapshot().defaults, autoCompactThresholdTokens: 320000 })
+  await savePromise
+  harness.unmount()
+})
+
+test('the shared threshold entry is collapsed by default and toggles independently without losing its edit', async () => {
+  const harness = defaultsHarness()
+  let { tree } = await openPending(harness, liveSnapshot())
+  assert.equal(one(tree, 'agm-defaults-threshold').props.hidden, true)
+  assert.equal(visibleFindAll(tree, node => hasClass(node, 'agm-threshold')).length, 0)
+  thresholdToggleOf(tree).props.onClick()
+  tree = harness.render()
+  assert.equal(thresholdToggleOf(tree).props['aria-expanded'], true)
+  assert.equal(one(tree, 'agm-defaults-threshold').props.hidden, false)
+  assert.equal(visibleFindAll(tree, node => hasClass(node, 'agm-threshold')).length, 1)
+  assert.equal(one(tree, 'agm-threshold').props.value, '320000')
+  assert.equal(moreToggleOf(tree, 'antigravity').props['aria-expanded'], false, 'opening the threshold leaves harness more settings collapsed')
+
+  one(tree, 'agm-threshold').props.onChange({ target: { value: '123456' } })
+  tree = harness.render()
+  thresholdToggleOf(tree).props.onClick()
+  tree = harness.render()
+  assert.equal(thresholdToggleOf(tree).props['aria-expanded'], false)
+  assert.equal(one(tree, 'agm-defaults-threshold').props.hidden, true)
+  assert.equal(one(tree, 'agm-threshold').props.value, '123456', 'collapse keeps the edited threshold')
+  thresholdToggleOf(tree).props.onClick()
+  tree = harness.render()
+  assert.equal(one(tree, 'agm-threshold').props.value, '123456')
+
+  const savePromise = one(tree, 'agm-defaults-form').props.onSubmit({ preventDefault() {} })
+  tree = harness.render()
+  assert.equal(JSON.parse(harness.saveRequests()[0].init.body).autoCompactThresholdTokens, 123456)
+  await harness.saveRequests()[0].respond({ ok: true, pending: false, defaults: liveSnapshot().defaults, autoCompactThresholdTokens: 123456 })
+  await savePromise
+  harness.unmount()
+})
+
+test('validation failures reopen the hidden region that contains the offending field', async () => {
+  const harness = defaultsHarness()
+  let { tree } = await openPending(harness, liveSnapshot())
+  moreToggleOf(tree, 'antigravity').props.onClick()
+  tree = harness.render()
+  inputsOf(rowOf(tree, 'antigravity'))[1].props.onChange({ target: { value: '9' } })
+  tree = harness.render()
+  moreToggleOf(tree, 'antigravity').props.onClick()
+  tree = harness.render()
+  assert.equal(moreToggleOf(tree, 'antigravity').props['aria-expanded'], false)
+  one(tree, 'agm-defaults-form').props.onSubmit({ preventDefault() {} })
+  tree = harness.render()
+  assert.equal(byClass(tree, 'agm-error').length, 1)
+  assert.equal(textOf(one(tree, 'agm-error')), harness.t('defaults.error.invalidMaxDepth'))
+  assert.equal(moreToggleOf(tree, 'antigravity').props['aria-expanded'], true, 'the invalid harness section reopens')
+  assert.equal(findAll(rowOf(tree, 'antigravity'), node => node.props && node.props.id === 'agm-defaults-more-antigravity')[0].props.hidden, false)
+  assert.equal(moreToggleOf(tree, 'codex').props['aria-expanded'], false, 'other harness stays as the user left it')
+
+  const threshold = defaultsHarness()
+  let opened = await openPending(threshold, liveSnapshot())
+  thresholdToggleOf(opened.tree).props.onClick()
+  let thresholdTree = threshold.render()
+  one(thresholdTree, 'agm-threshold').props.onChange({ target: { value: '-5' } })
+  thresholdTree = threshold.render()
+  thresholdToggleOf(thresholdTree).props.onClick()
+  thresholdTree = threshold.render()
+  assert.equal(thresholdToggleOf(thresholdTree).props['aria-expanded'], false)
+  one(thresholdTree, 'agm-defaults-form').props.onSubmit({ preventDefault() {} })
+  thresholdTree = threshold.render()
+  assert.equal(textOf(one(thresholdTree, 'agm-error')), threshold.t('defaults.error.invalidAutoCompactThreshold'))
+  assert.equal(thresholdToggleOf(thresholdTree).props['aria-expanded'], true, 'the threshold section reopens on its validation error')
+  assert.equal(one(thresholdTree, 'agm-defaults-threshold').props.hidden, false)
+  harness.unmount()
+  threshold.unmount()
 })

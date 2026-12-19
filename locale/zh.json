@@ -15,6 +15,8 @@
   "defaults.permission.auto": "工作区内放行",
   "defaults.permission.allow": "完全允许",
   "defaults.permissionNote": "「只读」不可写入，拒绝审批；「工作区内放行」沿用外部 agent 自身工作区限制并自动放行审批（Antigravity 的 --sandbox 在部分 Windows 版本可能不可用；Codex 在工作区内自动执行、越界请求仍暂停询问）；「完全允许」会移除沙箱并自动放行全部审批，可触及工作区外文件、敏感操作与外部命令，仅在信任任务时使用。用户提问始终由你本人回答；可写权限在 Git 仓库内默认新建独立工作树，仓库外原地运行。只有用户能更改权限，AI 无法通过工具参数修改。",
+  "defaults.more.toggle": "更多设置（权限 · 子代理）",
+  "defaults.more.thresholdToggle": "其他设置（自动压缩阈值）",
   "interaction.awaitingApproval": "等待审批",
   "interaction.awaitingAnswer": "等待回答",
   "interaction.awaitingCount": "{label} ({count})",

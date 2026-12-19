@@ -120,6 +120,8 @@ window.__ModuleLoader__.load({
       'defaults.fallbackNote': '模型探测失败，当前显示内置回退列表；保存时不做模型校验。',
       'defaults.autoCompactNote': '自动压缩阈值：0 表示禁用；目前仅对 Codex 生效，Antigravity（agy acp 1.5.31）忽略该阈值，只显示上下文占用并使用默认压缩阈值。保存后对新启动的运行生效。',
       'defaults.autoCompactThreshold': '自动压缩阈值（token）',
+      'defaults.more.toggle': '更多设置（权限 · 子代理）',
+      'defaults.more.thresholdToggle': '其他设置（自动压缩阈值）',
       'defaults.error.invalidBody': '请求无效。',
       'defaults.error.invalidDefaults': '没有可保存的默认模型。',
       'defaults.error.invalidHarness': '外部 agent 无效。',
@@ -340,6 +342,8 @@ window.__ModuleLoader__.load({
       'defaults.fallbackNote': 'Model detection failed; showing the built-in fallback list and saving without model validation.',
       'defaults.autoCompactNote': 'Auto-compaction threshold: 0 disables it; it currently applies only to Codex, while Antigravity (agy acp 1.5.31) ignores this threshold and only displays context usage using its default compaction threshold. Changes take effect for newly started runs.',
       'defaults.autoCompactThreshold': 'Auto-compaction threshold (tokens)',
+      'defaults.more.toggle': 'More settings (permission · subagents)',
+      'defaults.more.thresholdToggle': 'Other settings (auto-compaction threshold)',
       'defaults.error.invalidBody': 'Invalid request.',
       'defaults.error.invalidDefaults': 'Nothing to save.',
       'defaults.error.invalidHarness': 'Invalid external agent.',
@@ -682,6 +686,13 @@ window.__ModuleLoader__.load({
 .agm-skeleton-input { height: 30px; width: 100%; border-radius: var(--agm-radius-sm); background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-3)); animation: agm-shimmer 1.4s ease-in-out infinite; }
 .agm-defaults-threshold { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding-top: 10px; border-top: 1px solid var(--dsw-alias-border-l1); }
 .agm-defaults-row { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding-top: 12px; border-top: 1px solid var(--dsw-alias-border-l1); }
+.agm-defaults-more-toggle { display: inline-flex; align-items: center; align-self: flex-start; gap: 4px; min-height: 20px; margin: 0; padding: 1px 0; border: 0; border-radius: 2px; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 11px; font-weight: 500; line-height: 1.4; text-align: left; cursor: pointer; }
+.agm-defaults-more-toggle:hover { color: var(--dsw-alias-label-primary); text-decoration: underline; text-underline-offset: 2px; }
+.agm-defaults-more-toggle:focus-visible { outline: 2px solid var(--agm-focus); outline-offset: 2px; }
+.agm-defaults-more-toggle-caret { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; color: var(--dsw-alias-label-tertiary); transition: transform 150ms ease; }
+.agm-defaults-more-toggle[aria-expanded='true'] .agm-defaults-more-toggle-caret { transform: rotate(180deg); }
+.agm-defaults-more { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.agm-defaults-more[hidden], .agm-defaults-threshold[hidden] { display: none; }
 .agm-defaults-harness { display: inline-flex; align-items: center; gap: 7px; color: var(--dsw-alias-label-primary); font-size: 12px; font-weight: 600; letter-spacing: 0.01em; }
 .agm-defaults-harness::before { content: ''; width: 7px; height: 7px; border-radius: 999px; background: var(--dsw-alias-label-tertiary); flex-shrink: 0; }
 .agm-defaults-row[data-harness='antigravity'] .agm-defaults-harness::before { background: var(--agm-ag); }
@@ -882,7 +893,7 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
 .agm-section[data-agm-surface='sidebar']::-webkit-scrollbar, aside .agm-section[data-agm-surface='panel']::-webkit-scrollbar, .agm-defaults-form::-webkit-scrollbar, .agm-steps::-webkit-scrollbar, .agm-summary-text::-webkit-scrollbar, .agm-interaction-summary::-webkit-scrollbar, .agm-output-pre::-webkit-scrollbar, .agm-diff-view::-webkit-scrollbar { width: 6px; height: 6px; }
 .agm-section[data-agm-surface='sidebar']::-webkit-scrollbar-thumb, aside .agm-section[data-agm-surface='panel']::-webkit-scrollbar-thumb, .agm-defaults-form::-webkit-scrollbar-thumb, .agm-steps::-webkit-scrollbar-thumb, .agm-summary-text::-webkit-scrollbar-thumb, .agm-interaction-summary::-webkit-scrollbar-thumb, .agm-output-pre::-webkit-scrollbar-thumb, .agm-diff-view::-webkit-scrollbar-thumb { border-radius: 999px; background: var(--dsw-alias-border-l2); }
 .agm-section[data-agm-surface='sidebar']::-webkit-scrollbar-thumb:hover, aside .agm-section[data-agm-surface='panel']::-webkit-scrollbar-thumb:hover, .agm-defaults-form::-webkit-scrollbar-thumb:hover, .agm-steps::-webkit-scrollbar-thumb:hover, .agm-summary-text::-webkit-scrollbar-thumb:hover, .agm-interaction-summary::-webkit-scrollbar-thumb:hover, .agm-output-pre::-webkit-scrollbar-thumb:hover, .agm-diff-view::-webkit-scrollbar-thumb:hover { background: var(--dsw-alias-border-l3, var(--dsw-alias-label-tertiary)); }
-@media (prefers-reduced-motion: reduce) { .agm-status[data-status='running']::before, .agm-awaiting::before, .agm-artifact-status[data-status='running']::before, .agm-spinner, .agm-defaults-probing::before, .agm-defaults-refresh[data-busy='true'] .agm-defaults-refresh-icon, .agm-skeleton-bar, .agm-skeleton-input { animation: none; } .agm-card, .agm-caret, .agm-details-caret, .agm-details-toggle, .agm-context-fill, .agm-defaults-head, .agm-defaults-toggle, .agm-defaults-toggle-caret, .agm-defaults-refresh, .agm-defaults-save, .agm-select, .agm-number, .agm-sidebar-open, .agm-stop, .agm-expand-btn, .agm-select-chevron, .agm-choice-btn, .agm-q-option, .agm-q-submit, .agm-input, .agm-textarea { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .agm-status[data-status='running']::before, .agm-awaiting::before, .agm-artifact-status[data-status='running']::before, .agm-spinner, .agm-defaults-probing::before, .agm-defaults-refresh[data-busy='true'] .agm-defaults-refresh-icon, .agm-skeleton-bar, .agm-skeleton-input { animation: none; } .agm-card, .agm-caret, .agm-details-caret, .agm-details-toggle, .agm-context-fill, .agm-defaults-head, .agm-defaults-toggle, .agm-defaults-toggle-caret, .agm-defaults-refresh, .agm-defaults-more-toggle, .agm-defaults-more-toggle-caret, .agm-defaults-save, .agm-select, .agm-number, .agm-sidebar-open, .agm-stop, .agm-expand-btn, .agm-select-chevron, .agm-choice-btn, .agm-q-option, .agm-q-submit, .agm-input, .agm-textarea { transition: none; } }
 `
     const DEFAULTS_ERROR_CODES = [
       'invalidBody', 'invalidDefaults', 'invalidHarness', 'invalidModel', 'invalidEffort', 'invalidPermission',
@@ -2464,6 +2475,8 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
       const [notice, setNotice] = React.useState('')
       const [failure, setFailure] = React.useState(null)
       const [threshold, setThreshold] = React.useState('')
+      const [moreOpen, setMoreOpen] = React.useState({ antigravity: false, codex: false })
+      const [thresholdOpen, setThresholdOpen] = React.useState(false)
       const optionsRef = React.useRef(null)
       const rowsRef = React.useRef(rows)
       const thresholdRef = React.useRef('')
@@ -2803,22 +2816,26 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
         if (!Number.isFinite(thresholdNumber) || thresholdNumber < 0) {
           setNotice('')
           setFailure({ code: 'invalidAutoCompactThreshold', status: 0 })
+          setThresholdOpen(true)
           return
         }
         const currentRows = rowsRef.current
         const harnessesToSave = {}
         let problem = null
+        let problemHarness = null
         for (const name of harnesses) {
           const selection = currentRows[name]
           if (selection && selection.model) {
             const maxDepth = parseSubagentNumber(selection.maxDepth, SUBAGENT_DEPTH_RANGE)
             if (maxDepth === null) {
               problem = { code: 'invalidMaxDepth', status: 0 }
+              problemHarness = name
               break
             }
             const maxConcurrent = parseSubagentNumber(selection.maxConcurrent, SUBAGENT_CONCURRENT_RANGE)
             if (maxConcurrent === null) {
               problem = { code: 'invalidMaxConcurrent', status: 0 }
+              problemHarness = name
               break
             }
             harnessesToSave[name] = {
@@ -2834,6 +2851,7 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
         if (problem) {
           setNotice('')
           setFailure(problem)
+          if (problemHarness) setMoreOpen(prev => (prev[problemHarness] ? prev : { ...prev, [problemHarness]: true }))
           return
         }
         const cycle = cycleRef.current
@@ -2928,26 +2946,27 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
         h('button', { type: 'button', className: 'agm-link-button', onClick: retryLoad, disabled: loading }, t('defaults.retry')),
       ]))
       const selectChevron = () => h('span', { className: 'agm-select-chevron', 'aria-hidden': 'true' }, h(ChevronIcon, { size: 12 }))
+      const defaultsMoreToggle = (key, id, expanded, onToggle, label) => h('button', {
+        key,
+        type: 'button',
+        className: 'agm-defaults-more-toggle',
+        'aria-expanded': expanded,
+        'aria-controls': id,
+        onClick: onToggle,
+      }, [
+        h('span', { key: 'text' }, label),
+        h('span', { key: 'caret', className: 'agm-defaults-more-toggle-caret', 'aria-hidden': 'true' }, [
+          h('svg', { width: 12, height: 12, viewBox: '0 0 12 12', fill: 'none' }, [
+            h('path', { d: 'M3 4.5L6 7.5L9 4.5', stroke: 'currentColor', strokeWidth: '1.4', strokeLinecap: 'round', strokeLinejoin: 'round' }),
+          ]),
+        ]),
+      ])
       if (options) {
         if (pending) {
           body.push(h('div', { className: 'agm-defaults-probing', key: 'probing', role: 'status' }, t('defaults.probing')))
         }
         body.push(h('div', { className: 'agm-note', 'data-kind': 'muted', key: 'hint' }, renderNoteContent(t('defaults.hint'))))
         if (anyFallback) body.push(h('div', { className: 'agm-note', 'data-kind': 'warn', key: 'fallback' }, renderNoteContent(t('defaults.fallbackNote'))))
-        body.push(h('div', { className: 'agm-defaults-threshold', key: 'threshold' }, [
-          h('label', { className: 'agm-field', key: 'field' }, [
-            h('span', { className: 'agm-field-label' }, t('defaults.autoCompactThreshold')),
-            h('input', {
-              type: 'number',
-              className: 'agm-number agm-threshold',
-              step: 'any',
-              value: threshold,
-              onChange: changeThreshold,
-              disabled: busy,
-            }),
-          ]),
-          h('div', { className: 'agm-note', 'data-kind': 'callout', key: 'auto-compact-note' }, renderNoteContent(t('defaults.autoCompactNote'))),
-        ]))
         for (const name of harnesses) {
           const harnessOptions = harnessOf(options, name)
           const models = harnessOptions && Array.isArray(harnessOptions.models) ? harnessOptions.models : []
@@ -2993,6 +3012,9 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
                   selectChevron(),
                 ]),
               ]),
+            ]),
+            defaultsMoreToggle('more-toggle', 'agm-defaults-more-' + name, Boolean(moreOpen[name]), () => setMoreOpen(prev => ({ ...prev, [name]: !prev[name] })), t('defaults.more.toggle')),
+            h('div', { className: 'agm-defaults-more', id: 'agm-defaults-more-' + name, key: 'more', hidden: !moreOpen[name] }, [
               h('label', { className: 'agm-field agm-field-inline', key: 'permission' }, [
                 h('span', { className: 'agm-field-label' }, t('defaults.permission')),
                 h('span', { className: 'agm-select-wrap' }, [
@@ -3009,52 +3031,67 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
                   selectChevron(),
                 ]),
               ]),
-            ]),
-            h('div', { className: 'agm-note', 'data-kind': normalizePermission(selection.permission) === 'allow' ? 'warn' : 'muted', key: 'permission-note' }, renderNoteContent(t('defaults.permissionNote'))),
-            h('div', { className: 'agm-subagent', key: 'subagent' }, [
-              h('label', { className: 'agm-checkbox', key: 'allow' }, [
-                h('input', {
-                  type: 'checkbox',
-                  checked: selection.allowSubagents !== false,
-                  onChange: changeSubagentToggle(name),
-                  disabled: busy,
-                }),
-                h('span', null, t('defaults.subagents.allow')),
-              ]),
-              h('div', { className: 'agm-defaults-grid', key: 'limits' }, [
-                h('label', { className: 'agm-field', key: 'depth' }, [
-                  h('span', { className: 'agm-field-label' }, t('defaults.subagents.maxDepth')),
+              h('div', { className: 'agm-note', 'data-kind': normalizePermission(selection.permission) === 'allow' ? 'warn' : 'muted', key: 'permission-note' }, renderNoteContent(t('defaults.permissionNote'))),
+              h('div', { className: 'agm-subagent', key: 'subagent' }, [
+                h('label', { className: 'agm-checkbox', key: 'allow' }, [
                   h('input', {
-                    type: 'number',
-                    className: 'agm-number',
-                    min: SUBAGENT_DEPTH_RANGE[0],
-                    max: SUBAGENT_DEPTH_RANGE[1],
-                    step: 1,
-                    value: selection.maxDepth === undefined ? '' : selection.maxDepth,
-                    onChange: changeSubagentNumber(name, 'maxDepth'),
-                    onBlur: blurSubagentNumber(name, 'maxDepth'),
-                    disabled: busy || selection.allowSubagents === false,
+                    type: 'checkbox',
+                    checked: selection.allowSubagents !== false,
+                    onChange: changeSubagentToggle(name),
+                    disabled: busy,
                   }),
+                  h('span', null, t('defaults.subagents.allow')),
                 ]),
-                h('label', { className: 'agm-field', key: 'concurrent' }, [
-                  h('span', { className: 'agm-field-label' }, t('defaults.subagents.maxConcurrent')),
-                  h('input', {
-                    type: 'number',
-                    className: 'agm-number',
-                    min: SUBAGENT_CONCURRENT_RANGE[0],
-                    max: SUBAGENT_CONCURRENT_RANGE[1],
-                    step: 1,
-                    value: selection.maxConcurrent === undefined ? '' : selection.maxConcurrent,
-                    onChange: changeSubagentNumber(name, 'maxConcurrent'),
-                    onBlur: blurSubagentNumber(name, 'maxConcurrent'),
-                    disabled: busy || selection.allowSubagents === false,
-                  }),
+                h('div', { className: 'agm-defaults-grid', key: 'limits' }, [
+                  h('label', { className: 'agm-field', key: 'depth' }, [
+                    h('span', { className: 'agm-field-label' }, t('defaults.subagents.maxDepth')),
+                    h('input', {
+                      type: 'number',
+                      className: 'agm-number',
+                      min: SUBAGENT_DEPTH_RANGE[0],
+                      max: SUBAGENT_DEPTH_RANGE[1],
+                      step: 1,
+                      value: selection.maxDepth === undefined ? '' : selection.maxDepth,
+                      onChange: changeSubagentNumber(name, 'maxDepth'),
+                      onBlur: blurSubagentNumber(name, 'maxDepth'),
+                      disabled: busy || selection.allowSubagents === false,
+                    }),
+                  ]),
+                  h('label', { className: 'agm-field', key: 'concurrent' }, [
+                    h('span', { className: 'agm-field-label' }, t('defaults.subagents.maxConcurrent')),
+                    h('input', {
+                      type: 'number',
+                      className: 'agm-number',
+                      min: SUBAGENT_CONCURRENT_RANGE[0],
+                      max: SUBAGENT_CONCURRENT_RANGE[1],
+                      step: 1,
+                      value: selection.maxConcurrent === undefined ? '' : selection.maxConcurrent,
+                      onChange: changeSubagentNumber(name, 'maxConcurrent'),
+                      onBlur: blurSubagentNumber(name, 'maxConcurrent'),
+                      disabled: busy || selection.allowSubagents === false,
+                    }),
+                  ]),
                 ]),
+                h('div', { className: 'agm-note', 'data-kind': 'callout', key: 'note' }, renderNoteContent(t(name === 'antigravity' ? 'defaults.subagents.antigravityNote' : 'defaults.subagents.codexNote'))),
               ]),
-              h('div', { className: 'agm-note', 'data-kind': 'callout', key: 'note' }, renderNoteContent(t(name === 'antigravity' ? 'defaults.subagents.antigravityNote' : 'defaults.subagents.codexNote'))),
             ]),
           ]))
         }
+        body.push(defaultsMoreToggle('threshold-toggle', 'agm-defaults-advanced', thresholdOpen, () => setThresholdOpen(prev => !prev), t('defaults.more.thresholdToggle')))
+        body.push(h('div', { className: 'agm-defaults-threshold', id: 'agm-defaults-advanced', key: 'threshold', hidden: !thresholdOpen }, [
+          h('label', { className: 'agm-field', key: 'field' }, [
+            h('span', { className: 'agm-field-label' }, t('defaults.autoCompactThreshold')),
+            h('input', {
+              type: 'number',
+              className: 'agm-number agm-threshold',
+              step: 'any',
+              value: threshold,
+              onChange: changeThreshold,
+              disabled: busy,
+            }),
+          ]),
+          h('div', { className: 'agm-note', 'data-kind': 'callout', key: 'auto-compact-note' }, renderNoteContent(t('defaults.autoCompactNote'))),
+        ]))
         body.push(h('div', { className: 'agm-defaults-actions', key: 'actions' }, [
           h('button', { type: 'submit', className: 'agm-defaults-save', disabled: busy },
             saving ? t('defaults.saving') : t('defaults.save')),

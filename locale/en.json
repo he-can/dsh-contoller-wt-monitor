@@ -15,6 +15,8 @@
   "defaults.permission.auto": "Workspace auto-approve",
   "defaults.permission.allow": "Full access",
   "defaults.permissionNote": "Read-only blocks edits and refuses approvals; Workspace auto-approve keeps each agent's workspace boundary and auto-approves requests (Antigravity's --sandbox may be unavailable on some Windows versions; Codex runs automatically inside the workspace and still pauses for out-of-workspace requests); Full access removes the sandbox and auto-approves all tool permissions, allowing access to files outside the workspace, sensitive actions and external commands—use only for trusted tasks. User questions always wait for you. Writable runs default to a new worktree inside Git and run in place elsewhere. Only you can change this permission; the AI cannot.",
+  "defaults.more.toggle": "More settings (permission · subagents)",
+  "defaults.more.thresholdToggle": "Other settings (auto-compaction threshold)",
   "interaction.awaitingApproval": "Awaiting approval",
   "interaction.awaitingAnswer": "Awaiting answer",
   "interaction.awaitingCount": "{label} ({count})",
