@@ -3,10 +3,11 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
+import os from 'node:os'
 import {
   createExternalToolDefinitions, formatModelList, listGitWorktrees, LIST_TOOL_NAME, LIST_RUNS_TOOL_NAME,
   parseWorktreeList, resolveWorktreeDirectory, RUN_TOOL_NAME, START_TOOL_NAME, STOP_TOOL_NAME, WAIT_TOOL_NAME,
-  STEER_TOOL_NAME, CONTINUE_TOOL_NAME,
+  STEER_TOOL_NAME, CONTINUE_TOOL_NAME, CLEANUP_WORKSPACE_TOOL_NAME,
 } from '../lib/ai-tools.js'
 import { Launcher, LaunchError } from '../lib/launcher.js'
 import { LaunchFailure } from '../lib/failure.js'
@@ -160,7 +161,7 @@ test('tool schemas expose no permission parameter and require agent and prompt',
   const { definitions, list, run, start, wait, listRuns, stop } = createDefinitions()
   assert.deepEqual(definitions.map(item => item.name), [
     LIST_TOOL_NAME, RUN_TOOL_NAME, START_TOOL_NAME, WAIT_TOOL_NAME, LIST_RUNS_TOOL_NAME, STOP_TOOL_NAME,
-    STEER_TOOL_NAME, CONTINUE_TOOL_NAME,
+    STEER_TOOL_NAME, CONTINUE_TOOL_NAME, CLEANUP_WORKSPACE_TOOL_NAME,
   ])
   for (const definition of definitions) {
     assert.equal(definition.parameters.type, 'object')
@@ -370,7 +371,7 @@ test('run tool rejects invalid directories without probing options or calling th
       (error) => /is not a registered git worktree root/.test(error.message)
         && /git worktrees could not be read for the session directory/.test(error.message)
         && /or the target directory/.test(error.message)
-        && /Omit directory to use the session working directory\./.test(error.message),
+        && /Omit directory to use the default workspace policy\./.test(error.message),
     )
     assert.equal(optionCalls, 0)
     assert.equal(runCalls, 0)
@@ -431,7 +432,7 @@ test('run tool accepts a registered worktree root when the session directory is 
       () => run.execute({ agent: 'codex', prompt: 'x', directory: sessionCwd }, createExec()),
       (error) => /is not a registered git worktree root/.test(error.message)
         && /git worktrees could not be read for the session directory/.test(error.message)
-        && /Omit directory to use the session working directory\./.test(error.message),
+        && /Omit directory to use the default workspace policy\./.test(error.message),
     )
     assert.deepEqual(listCalls, [sessionCwd, realSession])
     assert.equal(calls.length, 1)
@@ -473,7 +474,7 @@ test('listGitWorktrees and resolveWorktreeDirectory accept a real git worktree r
     t.skip('git is not available')
     return
   }
-  const temp = fs.mkdtempSync(path.join(import.meta.dirname, '.tmp-git-'))
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'agm-tools-git-'))
   const git = (cwd, args) => execFileSync('git', ['-C', cwd, ...args], {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],

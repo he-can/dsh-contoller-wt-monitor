@@ -1076,7 +1076,7 @@ html, body { margin: 0; padding: 0; }
         <label class="agm-field"><span class="agm-field-label">默认思考强度</span><span class="agm-select-wrap"><select class="agm-select">${option(effort)}</select></span></label>
         <label class="agm-field agm-field-inline"><span class="agm-field-label">权限</span><span class="agm-select-wrap"><select class="agm-select">${option('只读')}${option('允许')}</select></span></label>
       </div>
-      <div class="agm-note" data-kind="muted">「允许」允许外部 agent 修改文件、执行命令；这是用户级设置，AI 不能通过工具参数更改。</div>
+      <div class="agm-note" data-kind="muted">「允许」可修改文件和执行命令。Git 仓库内默认新建独立工作树，仓库外原地运行。只有用户能更改权限。</div>
       <div class="agm-subagent">
         <label class="agm-checkbox"><input type="checkbox" checked><span>允许执行子代理</span></label>
         <div class="agm-defaults-grid">
@@ -1451,7 +1451,7 @@ function asidePanelLayoutFixture() {
         <label class="agm-field"><span class="agm-field-label">默认思考强度</span><span class="agm-select-wrap"><select class="agm-select">${option(effort)}</select></span></label>
         <label class="agm-field agm-field-inline"><span class="agm-field-label">权限</span><span class="agm-select-wrap"><select class="agm-select">${option('只读')}${option('允许')}</select></span></label>
       </div>
-      <div class="agm-note" data-kind="muted">「允许」允许外部 agent 修改文件、执行命令；这是用户级设置，AI 不能通过工具参数更改。</div>
+      <div class="agm-note" data-kind="muted">「允许」可修改文件和执行命令。Git 仓库内默认新建独立工作树，仓库外原地运行。只有用户能更改权限。</div>
       <div class="agm-subagent">
         <label class="agm-checkbox"><input type="checkbox" checked><span>允许执行子代理</span></label>
         <div class="agm-defaults-grid">
@@ -1746,7 +1746,7 @@ html, body { margin: 0; padding: 0; }
             <label class="agm-field" data-probe="effort"><span class="agm-field-label">默认思考强度</span><span class="agm-select-wrap"><select class="agm-select"><option>Medium</option></select><span class="agm-select-chevron"></span></span></label>
             <label class="agm-field agm-field-inline" data-probe="permission"><span class="agm-field-label">权限</span><span class="agm-select-wrap"><select class="agm-select"><option value="readonly">只读</option><option value="allow">允许</option></select><span class="agm-select-chevron"></span></span></label>
           </div>
-          <div class="agm-note" data-kind="muted">「允许」允许外部 agent 修改文件、执行命令；这是用户级设置，AI 不能通过工具参数更改。</div>
+          <div class="agm-note" data-kind="muted">「允许」可修改文件和执行命令。Git 仓库内默认新建独立工作树，仓库外原地运行。只有用户能更改权限。</div>
           <div class="agm-subagent">
             <label class="agm-checkbox"><input type="checkbox" checked><span>允许执行子代理</span></label>
             <div class="agm-defaults-grid" data-probe="limits">

@@ -464,7 +464,7 @@ test('model tools list/wait an interrupted hydrated run and refuse explicit cont
       config: { defaultPermission: 'readonly', launchTimeoutMs: 60000, agtCommand: 'agy', codexCommand: 'codex' },
       getDirectory: () => dir,
     })
-    assert.equal(definitions.length, 8)
+    assert.equal(definitions.length, 9)
     const byName = (name) => definitions.find((definition) => definition.name === name)
     assert.match(byName(LIST_TOOL_NAME).description, /persistent ledger/)
     assert.match(byName(LIST_TOOL_NAME).description, /interrupted/)

@@ -1,10 +1,12 @@
 /** Host half: polls external agent logs, serves monitor and model-default state, and exposes AI tools. */
 
 import { randomUUID } from 'node:crypto'
+import path from 'node:path'
 import { Monitor, normalizeConfig } from './lib/monitor.js'
 import { Launcher, LaunchError, validateCancelInput } from './lib/launcher.js'
 import { InteractionError } from './lib/interactions.js'
 import { LedgerStore, ledgerFilePath } from './lib/ledger.js'
+import { WorkspaceManager } from './lib/workspace.js'
 import { NOTIFICATION_SOURCE_KINDS, outboxTypeForSourceKind } from './lib/outbox.js'
 import {
   DefaultsStore, defaultsFilePath, resolveDefaults, validateDefaultsInput, validateSelections, mergeDefaults,
@@ -405,12 +407,20 @@ export function apply(ctx, config = {}) {
       else earlyLedgerDiagnostics.push(message)
     },
   })
+  const workspaceManager = new WorkspaceManager({
+    root: path.dirname(ledgerFilePath()),
+    diag: (message) => {
+      if (launcher && typeof launcher.diag === 'function') launcher.diag(message)
+      else earlyLedgerDiagnostics.push(message)
+    },
+  })
   launcher = new Launcher({
     monitor,
     config: normalizedConfig,
     logger: ctx.logger,
     defaultsStore,
     store: ledgerStore,
+    workspaces: workspaceManager,
     sessionEventsReader: (sessionId) => readSessionEvents(ctx, sessionId),
     sessionInboxReader: (sessionId) => readSessionInboxIds(ctx, sessionId),
     notify: createWatchdogNotifier(ctx),
@@ -735,6 +745,7 @@ export function apply(ctx, config = {}) {
         defaultsStore,
         monitor,
         config: normalizedConfig,
+        workspaces: workspaceManager,
         getDirectory: (session) => {
           try {
             const service = typeof ctx.get === 'function' ? ctx.get('workingDirectory') : undefined

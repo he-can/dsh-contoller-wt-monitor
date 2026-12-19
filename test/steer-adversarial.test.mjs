@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import {
-  CONTINUE_TOOL_NAME, LIST_RUNS_TOOL_NAME, LIST_TOOL_NAME, RUN_TOOL_NAME, START_TOOL_NAME,
+  CLEANUP_WORKSPACE_TOOL_NAME, CONTINUE_TOOL_NAME, LIST_RUNS_TOOL_NAME, LIST_TOOL_NAME, RUN_TOOL_NAME, START_TOOL_NAME,
   STEER_TOOL_NAME, STOP_TOOL_NAME, WAIT_TOOL_NAME, createExternalToolDefinitions,
 } from '../lib/ai-tools.js'
 import { COMPLETION_BATCH_MS, Launcher, MAX_PROMPT_CHARS } from '../lib/launcher.js'
@@ -143,22 +143,23 @@ const pickSettings = (options) => ({
   maxConcurrent: options.subagents.maxConcurrent,
 })
 
-const EIGHT_TOOL_NAMES = [
+const TOOL_NAMES = [
   LIST_TOOL_NAME, RUN_TOOL_NAME, START_TOOL_NAME, WAIT_TOOL_NAME, LIST_RUNS_TOOL_NAME, STOP_TOOL_NAME,
-  STEER_TOOL_NAME, CONTINUE_TOOL_NAME,
+  STEER_TOOL_NAME, CONTINUE_TOOL_NAME, CLEANUP_WORKSPACE_TOOL_NAME,
 ]
 
-test('tool schemas keep the eight-tool contract and reject malformed run instructions before touching the launcher', async () => {
+test('tool schemas keep the nine-tool contract and reject malformed run instructions before touching the launcher', async () => {
   const agy = createScriptedRunner()
   const launcher = createLauncher({ antigravity: agy.runner })
   try {
     const { definitions, byName } = createTools(launcher)
-    assert.deepEqual(EIGHT_TOOL_NAMES, [
+    assert.deepEqual(TOOL_NAMES, [
       'list_external_agent_models', 'run_external_agent', 'start_external_agent', 'wait_external_agent',
       'list_external_agent_runs', 'stop_external_agent', 'steer_external_agent', 'continue_external_agent',
+      'cleanup_external_agent_workspace',
     ])
-    assert.deepEqual(definitions.map((definition) => definition.name), EIGHT_TOOL_NAMES)
-    assert.deepEqual(definitions.slice(0, 6).map((definition) => definition.name), EIGHT_TOOL_NAMES.slice(0, 6))
+    assert.deepEqual(definitions.map((definition) => definition.name), TOOL_NAMES)
+    assert.deepEqual(definitions.slice(0, 6).map((definition) => definition.name), TOOL_NAMES.slice(0, 6))
     const steerTool = byName(STEER_TOOL_NAME)
     const continueTool = byName(CONTINUE_TOOL_NAME)
     for (const tool of [steerTool, continueTool]) {

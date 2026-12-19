@@ -2,7 +2,7 @@
 
 一个 DSH bundle。它在会话面板中新增 **外部运行** 分区：监控**当前会话发起**的 Antigravity 与 Codex 运行记录，并让用户设置这两个外部 agent 的默认模型、默认思考强度、运行权限与子代理限制，供 AI 调用外部 agent 时使用。同一个面板也可以在右侧边栏以 **外部运行** 标签页打开。
 
-当前版本**不再提供用户手动填写任务的启动表单**，Host 也不再注册面向客户端的 `POST /antigravity-monitor/launch` 路由。派发、等待、停止外部 agent 任务，以及运行中接管和结束后续跑，只通过下面八个模型可见的工具完成。审批与提问的回答保持 user-only，由用户在面板 RunCard 直接处理（不是模型工具，AI 不能代答或批准）。
+当前版本**不再提供用户手动填写任务的启动表单**，Host 也不再注册面向客户端的 `POST /antigravity-monitor/launch` 路由。派发、等待、停止外部 agent 任务，以及运行中接管、结束后续跑和清理托管工作树，只通过下面九个模型可见的工具完成。审批与提问的回答保持 user-only，由用户在面板 RunCard 直接处理（不是模型工具，AI 不能代答或批准）。
 
 ## 显示位置
 
@@ -116,7 +116,7 @@ M2 为插件 Launcher 增加了版本化运行账本与持久通知 Outbox。**�
 | 交互 broker / pending / secret / 排队 steer | **仍只在内存**：重启不恢复 pending 或 secret，不把旧请求显示为可作答；`run.requests` 对 hydrated run 为空，旧交互 outbox 条目在加载时标 `superseded`（`reason: "reloaded"`），绝不补发已不存在的待审批提醒；旧 `pendingInstructions` 丢弃且文档说明不能恢复；已完成/失败终态历史仍可读，但原交互记录随 broker 丢失 |
 
 - UI：RunCard 以独立 `data-status="interrupted"` 状态显示中英「已中断（待核实）」/「Interrupted (verify)」与可读错误「宿主/插件重载时该运行仍在进行，结果未经核实；请先确认原外部会话与任务状态。」/对应英文；沿用主题 token 的 warn 色窄栏样式，不伪装成 done/failed，不提供停止按钮，不新增多余控件。`locale/en.json`、`locale/zh.json` 与 `client.js` 内置 zh/en 字典同步 `status.interrupted`、`run.error.interrupted`。
-- 工具：仍只有八个模型可见工具；`list_external_agent_runs`/`wait_external_agent` 能读取 `interrupted` 与 hydrated done/failed，`continue_external_agent` 描述与错误映射改为恢复后可读/可续（说明 ledger、persisted snapshot、interrupted 拒绝），`steer_external_agent` 仍只对 live running run 有效。
+- 工具：当前有九个模型可见工具；`list_external_agent_runs`/`wait_external_agent` 能读取 `interrupted` 与 hydrated done/failed，`continue_external_agent` 描述与错误映射改为恢复后可读/可续（说明 ledger、persisted snapshot、interrupted 拒绝），`steer_external_agent` 仍只对 live running run 有效。
 
 ### 可靠通知 Outbox
 
@@ -152,7 +152,7 @@ M2 为插件 Launcher 增加了版本化运行账本与持久通知 Outbox。**�
 
 - 面板里按 harness 选择「只读 / 允许」，与默认模型一起保存在 `defaults.json` 的该 harness 条目中；保存时非法值返回 `invalidPermission`。旧版本写出的文件缺少该字段或值非法时读取不报错，解析时回退到 Config。
 - 这是**用户级设置**：`run_external_agent` 的参数没有 `permission` 字段，AI 不能通过工具参数更改权限。
-- 权限仍是上限而非审批策略：`readonly` 下 Antigravity 对 `session/request_permission` 一律返回 `cancelled`，Codex 的只读执行/写入审批也自动拒绝且不产生待处理记录；`allow` 不改底层权限上限（Antigravity 沿用现有 sandbox，Codex 仍为 `workspace-write` + `on-request`，不会使用 `danger-full-access`），但审批会暂停并等待显式选择，不再自动选第一个允许项或自动接受；Codex `item/tool/requestUserInput` 在两种权限下都等待真实回答。审批/回答保持 user-only：不新增模型可调用的回答或审批工具（仍为八个），AI 不能伪造或代为批准；用户通过面板 RunCard 显式操作并调用 owner-only `POST /antigravity-monitor/answer`，详见下文「待处理交互（审批与提问）」与「限制」。
+- 权限仍是上限而非审批策略：`readonly` 下 Antigravity 对 `session/request_permission` 一律返回 `cancelled`，Codex 的只读执行/写入审批也自动拒绝且不产生待处理记录；`allow` 不改底层权限上限（Antigravity 沿用现有 sandbox，Codex 仍为 `workspace-write` + `on-request`，不会使用 `danger-full-access`），但审批会暂停并等待显式选择，不再自动选第一个允许项或自动接受；Codex `item/tool/requestUserInput` 在两种权限下都等待真实回答。审批/回答保持 user-only：不新增模型可调用的回答或审批工具，AI 不能伪造或代为批准；用户通过面板 RunCard 显式操作并调用 owner-only `POST /antigravity-monitor/answer`，详见下文「待处理交互（审批与提问）」与「限制」。
 
 ### 子代理限制（每个 harness 独立）
 
@@ -182,9 +182,44 @@ M2 为插件 Launcher 增加了版本化运行账本与持久通知 Outbox。**�
 - 不修改 `~/.dsh` profile、`~/.codex`、`~/.gemini`，不影响 `probeCodex` / `probeAntigravity` 与 DSH 原生子代理；原生子代理继续使用其自身配置。
 - 启动前不会读取模型上下文窗口校验阈值，也不保证外部 CLI 一定遵守该配置；当前默认 `320000` 低于常见窗口（如 Hydrogen 1048576、Codex 380000）。
 
+## M3 工作树与写租约
+
+`run_external_agent` 和 `start_external_agent` 接受可选参数 `workspace`，默认 `"auto"`，也可指定 `"in-place"`。它与 `directory` 互斥，连显式的 `"auto"` 也不能与目录一起传入。权限始终来自用户为该 harness 保存的设置。
+
+| 权限与选择 | 运行位置 | 插件写租约 |
+| --- | --- | --- |
+| `readonly` | 会话当前目录或已验证的 `directory`，不建工作树、不复制 | 无，可共享 |
+| `allow` + `auto`，会话在 Git 工作树内 | 从当前 HEAD 创建 `agm/…` 分支和关联工作树，在新树根目录运行 | 锁定新工作树 |
+| `allow` + `auto`，确定在 Git 仓库外 | 原地运行，返回 `degraded: "notGit"` | 锁定当前目录 |
+| `allow` + `in-place` 或仅指定 `directory` | 会话当前目录，或指定的已登记工作树根目录 | 锁定该工作树或目录 |
+
+`directory` 必须是绝对路径，解析真实路径后必须正好是当前仓库登记的根目录之一。会话在仓库外时，按目标自身仓库校验。Git 探测异常、裸仓库、未创建首个提交、未合并的索引、路径冲突或继承失败都会阻止自动派发。插件只回滚本次尚未绑定运行的新增资源。若无法安全回滚，请按错误提示用 `git worktree list` 核对路径、分支和改动，先保存需要的文件及提交。
+
+**新工作树包含什么**
+
+插件保留源工作树和索引，按 Git 索引及磁盘内容还原已跟踪文件的增删、修改、重命名和类型变更，尽量保持已暂存与未暂存的区别。支持 cone 和 non-cone 稀疏检出。只复制 Git 列出的未忽略的未跟踪文件，不复制被忽略的文件或源 `.git`。**未忽略的本地密钥文件也可能随任务复制**。派发前应确认哪些文件可供外部 agent 读取，复制时避免同时编辑源目录。
+
+已初始化的子模块从本地对象递归检出到源子模块当前提交，未初始化的保持未初始化。插件不从远端拉取，子模块内部未提交的改动和未跟踪文件不随之复制。未跟踪的嵌套仓库会被拒绝。工作区复制上限为 50,000 项、2 GiB，已初始化子模块上限为 100 个。
+
+**并发、续跑与清理**
+
+插件按真实路径和 Git 顶层目录识别工作树，Windows 下忽略大小写。一个物理工作树同时只接受一个插件写任务。排队追加指令沿用同一租约，取消、超时或停止后要等执行器真正结束才释放。遇到 `workspaceBusy` 时请等待后重试。`continue_external_agent` 只接受 `runId` 和 `prompt`，沿用原目录和权限，写任务重新获取租约，不新建工作树。完成、取消或重载都不会自动删除工作树。租约无法约束编辑器、命令行或其他客户端。
+
+阻塞结果、后台完成通知和运行视图提供实际路径、托管分支及清理提示。第九个工具 `cleanup_external_agent_workspace` 仅接受发起会话的托管运行。即使账本已裁剪该运行，仍可按登记记录清理。
+
+1. 调用 `cleanup_external_agent_workspace({ runId })` 只读预览路径、分支、基准提交与当前 HEAD、租约、锁、可移除性和原因。已修改、未跟踪、被忽略、冲突和子模块变更分别计数，每类最多列出 20 条路径。
+2. 保存需要的改动并检查提交。确认不再续跑后，调用 `cleanup_external_agent_workspace({ runId, confirm: true })`。插件重新检查归属、实际路径、Git 登记与干净状态，使用不带强制参数的 `git worktree remove`。**分支与提交保留**，已移除的工作树不能续跑。
+3. 写租约占用、锁定、存在改动（包括被忽略的文件）、元数据不一致、目录缺失或存在已初始化子模块时拒绝清理。即便子模块干净，Git 的非强制移除也受限制，需人工检查。
+
+**存储与恢复**
+
+`$DSH_HOME/subagent-monitor/` 下的 `worktrees/` 存放工作树，`workspaces.json` 是原子写入的 v1 登记表（最多 200 条，优先保留活动记录），`leases/` 保存按路径散列命名的写租约。仅在确认持有者已失效时回收旧租约。遇到损坏记录或中断的创建，请先核实进程和 Git 状态，切勿直接删除目录或锁文件。清理工具不会猜测归属。账本 v1 兼容旧记录，可选 `workspace` 只含 `mode`、`owned`、`writable`、`leased` 及可选的 `branch`、`baseCommit`、`degraded`、`workspaceId`，落盘及恢复时 `leased` 均为 `false`。租约令牌、提示词、完整回答和交互秘密不进入工作区元数据。
+
+生产 Host 注入共享的 `WorkspaceManager`。未注入管理器的旧测试环境保留原有默认行为，显式工作区参数或清理请求会报能力不可用。M3 在 Windows 上运行 `node --test`，444 项全部通过，跳过 0 项。工作区测试使用临时 Git 仓库、本地假执行器和 Mock，覆盖继承、租约、通知、恢复及清理，并包含别名数据根规范化与续跑前的托管工作树登记校验。Host 合入后需要重启 DSH Desktop，再做实机端到端验证。
+
 ## AI 工具
 
-八个工具由 Host 通过 `ctx.tools` 注册（可选依赖 tools 服务：没有 tools 服务的 profile 只少这些工具，监控、路由和设置照常工作）。工具描述使用英文，便于中英文模型理解。`list_external_agent_models`、`run_external_agent`、`start_external_agent`、`wait_external_agent`、`list_external_agent_runs`、`stop_external_agent` 之外，新增运行中接管工具 `steer_external_agent` 与结束后续跑工具 `continue_external_agent`。**当前仍为八个模型可见工具**：M1 没有新增模型可调用的回答、审批或待处理列表工具，审批与回答保持 user-only，AI 不能伪造或代为批准；用户改由 DSH 面板 RunCard 显式点击 / 提交，调用新增的 owner-only `POST /antigravity-monitor/answer`，状态经 `/state` 的 `run.requests` 下发。对应 RunCard 交互与新增中英文案见下文「待处理交互（审批与提问）」与路由表。
+Host 通过可选服务 `ctx.tools` 注册九个模型工具，未安装 tools 服务时仍可使用监控、路由和设置。M3 新增 `cleanup_external_agent_workspace`，用法见上节。审批与回答始终由用户在 RunCard 操作。
 
 ### `list_external_agent_models`
 
@@ -192,21 +227,21 @@ M2 为插件 Launcher 增加了版本化运行账本与持久通知 Outbox。**�
 
 ### `run_external_agent`
 
-参数 `{ agent: 'antigravity' | 'codex', prompt: string, model?: string, effort?: string, directory?: string }`。
+参数 `{ agent: 'antigravity' | 'codex', prompt: string, model?: string, effort?: string, directory?: string, workspace?: 'auto' | 'in-place' }`。
 
 - 省略 `model` / `effort` 使用用户保存或探测得到的默认值；显式传入则覆盖。只传 `model` 时，`effort` 优先用该模型的默认思考强度。
 - 校验 model/effort：选项探测成功时必须是列表中的值，无效时返回可读错误并列出可用值，提示调用 `list_external_agent_models`；探测失败时只校验格式。prompt 不能为空，最长 20000 字符。
 - 权限使用该 harness 解析后的默认权限（已保存的 `defaults.json` 值优先，否则回退插件 Config 的 `defaultPermission`，默认 `readonly`）；**工具参数里没有 `permission` 字段，AI 不能通过参数提权**。
-- `directory` 可选，只允许已登记的 git worktree 根目录：必须是绝对路径，并对目标目录做真实路径解析后与 worktree 列表（`git worktree list --porcelain`，各根目录同样做真实路径解析）中的某一项完全相等；Windows 下比较不区分大小写。会话 cwd 在 git 仓库内时，只接受与会话 cwd 同一 git 仓库的已登记 worktree 根目录，其它仓库的 worktree、worktree 子目录、指向非 worktree 的符号链接都会被拒绝；会话 cwd 不在 git 仓库内时，改为在目标目录自身所属仓库中校验它是否是已登记的 worktree 根目录（普通目录、非仓库子目录仍拒绝）。不接受相对路径、不存在的路径、非目录；会话不在 git 仓库且无法从目标目录读取 worktree 列表时同样拒绝。校验失败会返回可读错误（会话仓库不匹配时列出允许的 worktree 路径），不会启动外部 agent。省略时使用会话工作目录。
-- 校验通过的 `directory` 作为外部 agent 的 cwd 传给 Launcher（ACP `session/new` / Codex `thread/start` 的工作目录，也就是沙箱根目录），因此可以在 worktree 中运行而不被沙箱拒绝；省略时保持使用当前 DSH 会话的工作目录（优先使用 workingDirectory 记录，取不到时用会话日志里的 cwd），复用现有 Launcher 的 ACP（`agy acp --process-per-session --sandbox`）或 Codex app-server（`codex app-server --stdio`）启动流程。
-- 调用会**等待运行结束**，成功后返回状态行和外部 agent 的最终回答文本；状态行格式为 `External agent completed: <agent> · model <model> · effort <effort> · run <id> · directory <path>`，显式标出本次运行的工作目录。失败时抛出可读错误（包含错误码与原因）。最终回答文本来自 ACP 的 `session/update` 消息块和 Codex app-server 的 agentMessage 通知；上游协议未提供文本时返回状态行加“没有返回文本”的说明。
+- `directory` 可选，只允许已登记的 git worktree 根目录：必须是绝对路径，并对目标目录做真实路径解析后与 worktree 列表（`git worktree list --porcelain`，各根目录同样做真实路径解析）中的某一项完全相等；Windows 下比较不区分大小写。会话 cwd 在 git 仓库内时，只接受与会话 cwd 同一 git 仓库的已登记 worktree 根目录，其它仓库的 worktree、worktree 子目录、指向非 worktree 的符号链接都会被拒绝；会话 cwd 不在 git 仓库内时，改为在目标目录自身所属仓库中校验它是否是已登记的 worktree 根目录（普通目录、非仓库子目录仍拒绝）。不接受相对路径、不存在的路径、非目录；会话不在 git 仓库且无法从目标目录读取 worktree 列表时同样拒绝。校验失败会返回可读错误（会话仓库不匹配时列出允许的 worktree 路径），不会启动外部 agent。省略时按 `workspace` 选择工作目录。
+- 校验通过的 `directory` 作为外部 agent 的 cwd 传给 Launcher（ACP `session/new` / Codex `thread/start` 的工作目录，也就是沙箱根目录），因此可以在 worktree 中运行而不被沙箱拒绝；省略时按 M3 规则解析会话目录（优先使用 workingDirectory 记录，取不到时用会话日志里的 cwd），复用现有 Launcher 的 ACP（`agy acp --process-per-session --sandbox`）或 Codex app-server（`codex app-server --stdio`）启动流程。
+- 调用会**等待运行结束**，成功后返回状态行和外部 agent 的最终回答文本；状态行格式为 `External agent completed: <agent> · model <model> · effort <effort> · run <id> · directory <path>`，托管工作树另附分支名与清理提示。失败时抛出可读错误（包含错误码与原因）。最终回答文本来自 ACP 的 `session/update` 消息块和 Codex app-server 的 agentMessage 通知；上游协议未提供文本时返回状态行加“没有返回文本”的说明。
 - 同时运行的任务最多 4 个（超过返回可读错误）；单次运行超时由 `launchTimeoutMs` 控制，超时会终止子进程。
 - 工具调用被取消（`exec.signal` 中止）时会中止对应运行并终止其子进程；插件卸载或重组时会 abort 所有探测和运行中的子进程并清理定时器。运行控制元数据（含状态、模型/effort、cwd、原生 `externalId`、轮次/快照与有界摘要/错误）持久化在本插件账本 `$DSH_HOME/subagent-monitor/ledger.json`；完整 `finalText`、原始 prompt、步骤观测、排队指令与交互记录不落盘。重载后 `done`/`failed` 且有原生会话 id 的 run 可通过 `continue_external_agent` 同一 `runId` 续跑；重载时仍在 running 的记录变为 `interrupted`（结果待核实）且不能自动或显式续跑；详见「可恢复运行账本与可靠通知 Outbox（M2）」。
 - 需要并行或后台执行时改用 `start_external_agent` + `wait_external_agent` / `list_external_agent_runs` / `stop_external_agent`；本工具保持阻塞行为不变。运行中可用 `steer_external_agent` 追加指令，结束后可用 `continue_external_agent` 在同一 `runId` 上续跑（见下文）。
 
 ### `start_external_agent`
 
-参数与校验同 `run_external_agent`：`{ agent, prompt, model?, effort?, directory? }`，使用相同的默认模型/思考强度、用户级固定权限（无 `permission` 字段）、`directory` git worktree 校验与 prompt 长度限制。校验通过后**立即返回** JSON 文本（`runId`、`harness`、`status: "running"`、`model`、`effort`、`directory`、`startedAt`、`updatedAt`），不等待运行结束；后台运行绑定当前 `sessionId`，因此会出现在面板运行列表中并带「停止」按钮。后台运行不链接工具调用的 `exec.signal`：工具返回或被取消不会中止它；插件卸载/`stop()` 仍会中止全部运行。并发上限 4（与阻塞工具共用），超过返回可读错误（`tooManyRuns`）。`isConcurrencySafe: () => true`，可并行多次调用。后台运行结束时插件会向发起会话发送一条 `[外部运行完成]` 通知（见「后台运行完成通知」）；若用 `wait_external_agent` 或 `stop_external_agent` 取回其结果则不再重复通知。运行中可用 `steer_external_agent` 追加指令（Codex 控制句柄就绪时原生插队，否则排队到本轮结束后的下一轮；Antigravity 只能排队）；运行结束后可用 `continue_external_agent` 在同一 `runId` 上续跑（续跑同样以后台方式运行并发送完成通知，继承原模型/思考强度/工作目录/固定权限/首次运行快照的子代理设置与自动压缩阈值）。
+参数与校验同 `run_external_agent`：`{ agent, prompt, model?, effort?, directory?, workspace? }`，使用相同的默认模型/思考强度、用户级固定权限（无 `permission` 字段）、`directory` git worktree 校验与 prompt 长度限制。校验通过后**立即返回** JSON 文本（`runId`、`harness`、`status: "running"`、`model`、`effort`、`directory`、`startedAt`、`updatedAt`、`workspace`，托管工作树另有 `cleanupHint`），不等待运行结束；后台运行绑定当前 `sessionId`，因此会出现在面板运行列表中并带「停止」按钮。后台运行不链接工具调用的 `exec.signal`：工具返回或被取消不会中止它；插件卸载/`stop()` 仍会中止全部运行。并发上限 4（与阻塞工具共用），超过返回可读错误（`tooManyRuns`）。`isConcurrencySafe: () => true`，可并行多次调用。后台运行结束时插件会向发起会话发送一条 `[外部运行完成]` 通知（见「后台运行完成通知」）；若用 `wait_external_agent` 或 `stop_external_agent` 取回其结果则不再重复通知。运行中可用 `steer_external_agent` 追加指令（Codex 控制句柄就绪时原生插队，否则排队到本轮结束后的下一轮；Antigravity 只能排队）；运行结束后可用 `continue_external_agent` 在同一 `runId` 上续跑（续跑同样以后台方式运行并发送完成通知，继承原模型/思考强度/工作目录/固定权限/首次运行快照的子代理设置与自动压缩阈值）。
 
 ### `wait_external_agent`
 
@@ -245,12 +280,12 @@ M2 为插件 Launcher 增加了版本化运行账本与持久通知 Outbox。**�
 
 ### `continue_external_agent`
 
-参数 `{ runId: string, prompt: string }`，校验与 `steer_external_agent` 相同（非空 `runId`、非空且 ≤20000 字符的 `prompt`、需要调用方 session）；没有 `permission` / `model` / `effort` / `directory` 参数。
+参数 `{ runId: string, prompt: string }`，校验与 `steer_external_agent` 相同（非空 `runId`、非空且 ≤20000 字符的 `prompt`、需要调用方 session）；没有 `permission` / `model` / `effort` / `directory` / `workspace` 参数。
 
-- **允许的状态**：当前会话、本插件 Launcher 跟踪（live 或账本恢复的 hydrated）的 run 处于 `done` 或 `failed`（包括 `turnFailed`、`timeout`、`cancelled`、`warningTimeout` 等，只要已经拿到原生会话 id `externalId`）都可以尝试续跑；原生会话失效、恢复失败等由底层校验并走普通失败路径（`failed` + `errorCode` / `errorDetail`），保留原 `externalId`。`running` 返回 409 `stillRunning`（提示改用 `steer_external_agent`）；Launcher 正在停止返回 503 `unavailable`；`interrupted`（宿主/插件重载时仍在运行、结果未核实）返回 409 `interrupted`，拒绝自动或显式继续，工具文案要求先核实原原生会话/任务状态再决定是否新开运行；并发已满（`activeCount() >= 4`）返回 429 `tooManyRuns`；从未取得原生会话 id（`!run.externalId`，例如启动阶段就失败或 runner 从未回调 `onStart`）返回 409 `notResumable`。检查顺序为：归属/存在 → 仍 running → stopping → interrupted → 并发 → 可续跑性。
-- **同一 run 重开**：不新建 `runId`；把同一 run 记录重新置为 `running`，清空 `errorCode` / `error` / `errorDetail` / `result` / `finalText` / `warnings`、已通知/待通知告警 code、告警 episode、最近用户回复时间、告警计时器与取消标志；`pendingInstructions = []`；`turnCount = (原 turnCount || 1) + 1`（首轮 1 → 2）；创建新的 `AbortController`、新的 `run.promise` 与 `resolveSettled`、`settled = false`；`background = true`（显式续跑也异步立即返回，并按后台运行规则发送完成通知）；`completionNotified = false`、`suppressCompletion = false`，并移除上一终态尚未发出的完成通知；保留原 `startedAt`，更新 `updatedAt` / `lastActivityAt`；`revision += 1`；按这一轮重置 `launchTimeoutMs` 定时器。`generation` 递增用于隔离旧 `execute` 的迟到结算与回调，旧轮不会覆盖新轮状态。每个 run 记录当前/上轮 runner 的 Promise（`inFlightRound`）：`continueRun` 会立即把 run 置为 `running` 并返回，但新轮 `execute` 调用 runner 前先 `await` 上一轮 Promise settle；底层 `JsonRpcLineClient.dispose()` 缓存并复用同一个清理 Promise（含 stdin 关闭、宽限等待、强制终止进程树与退出等待），取消时 abort 监听与 runner `finally` 都等待同一 Promise，因此旧子进程真正退出后才启动新子进程，不会重叠读写同一原生会话。`waitRuns` / `runAndWait` 在开始时记录 generation，`finishRun` 在 resolve 前把终态不可变快照存入 `settlementSnapshots`；若同一 tick 内被 `continueRun` 重开，旧等待者返回旧 generation 的终态视图/快照（`waitRuns` 的 `allDone: true`、`timedOut: false`），不误抑制新 generation 的完成通知；同 generation 的 `await run.promise` 仍返回原 run 对象以兼容现有调用。
+- **允许的状态**：当前会话、本插件 Launcher 跟踪（live 或账本恢复的 hydrated）的 run 处于 `done` 或 `failed`（包括 `turnFailed`、`timeout`、`cancelled`、`warningTimeout` 等，只要已经拿到原生会话 id `externalId`）都可以尝试续跑；原生会话失效、恢复失败等由底层校验并走普通失败路径（`failed` + `errorCode` / `errorDetail`），保留原 `externalId`。`running` 返回 409 `stillRunning`（提示改用 `steer_external_agent`）；Launcher 正在停止返回 503 `unavailable`；`interrupted`（宿主/插件重载时仍在运行、结果未核实）返回 409 `interrupted`，拒绝自动或显式继续，工具文案要求先核实原原生会话/任务状态再决定是否新开运行；并发已满（`activeCount() >= 4`）返回 429 `tooManyRuns`；从未取得原生会话 id（`!run.externalId`，例如启动阶段就失败或 runner 从未回调 `onStart`）返回 409 `notResumable`。检查顺序为：归属/存在 → 仍 running → stopping → interrupted → 并发 → 可续跑性 → 写租约。
+- **同一 run 重开**：不新建 `runId`；把同一 run 记录重新置为 `running`，清空 `errorCode` / `error` / `errorDetail` / `result` / `finalText` / `warnings`、已通知/待通知告警 code、告警 episode、最近用户回复时间、告警计时器与取消标志；`pendingInstructions = []`；`turnCount = (原 turnCount || 1) + 1`（首轮 1 → 2）；创建新的 `AbortController`、新的 `run.promise` 与 `resolveSettled`、`settled = false`；`background = true`（显式续跑也异步立即返回，并按后台运行规则发送完成通知）；`completionNotified = false`、`suppressCompletion = false`，并移除上一终态尚未发出的完成通知；保留原 `startedAt`，更新 `updatedAt` / `lastActivityAt`；`revision += 1`；按这一轮重置 `launchTimeoutMs` 定时器。`generation` 递增用于隔离旧 `execute` 的迟到结算与回调，旧轮不会覆盖新轮状态。每个 run 记录当前/上轮 runner 的 Promise（`inFlightRound`）：可写运行先重新获取租约，若旧执行器仍占用则返回 `workspaceBusy`。通过检查后 `continueRun` 会把 run 置为 `running` 并返回，但新轮 `execute` 调用 runner 前先 `await` 上一轮 Promise settle；底层 `JsonRpcLineClient.dispose()` 缓存并复用同一个清理 Promise（含 stdin 关闭、宽限等待、强制终止进程树与退出等待），取消时 abort 监听与 runner `finally` 都等待同一 Promise，因此旧子进程真正退出后才启动新子进程，不会重叠读写同一原生会话。`waitRuns` / `runAndWait` 在开始时记录 generation，`finishRun` 在 resolve 前把终态不可变快照存入 `settlementSnapshots`；若同一 tick 内被 `continueRun` 重开，旧等待者返回旧 generation 的终态视图/快照（`waitRuns` 的 `allDone: true`、`timedOut: false`），不误抑制新 generation 的完成通知；同 generation 的 `await run.promise` 仍返回原 run 对象以兼容现有调用。
 - **续轮参数与继承**：调用同一个多轮 `execute` 循环；因为 `turnCount > 1`，Codex 传 `resumeThreadId: run.externalId`，Antigravity 传 `resumeSessionId: run.externalId`。harness、model、effort、cwd、permission、子代理设置与自动压缩阈值全部继承原 run；子代理设置与阈值在 run 首次 `execute` 读取 `defaults.json`/插件 Config 后固定为 `subagentSnapshot` / `autoCompactThresholdTokens`，同一 `execute` 的排队后续轮与显式 `continueRun` 都复用该快照（首轮结束后再修改保存默认值不影响续跑），新启动的独立 run 仍读取当时最新默认值。不支持可选 model/effort 覆盖，也没有 `permission` 参数，AI 不能提权。Codex `thread/resume` 返回不匹配 thread id 或 Antigravity `session/resume`/`session/load` 返回非空且不匹配的 session id 都会以 `protocol` 失败，Launcher 不会静默改写原 `externalId`。
-- **返回与等待**：立即返回 JSON 文本 `{ runId, harness, status: "running", model, effort, directory, startedAt, updatedAt, turn }`，其中 `startedAt` 是最初派发时间，`turn` 即当前 `turnCount`。用 `wait_external_agent({ runIds: [runId] })` 等待新轮结束；`waitRuns` 在 run 再次 running 后会等待新的 `run.promise`。完成通知只在续跑后的最终终态发送一次（原始阻塞 `run_external_agent` 首轮不通知；续跑本身总是后台运行会通知）。`isConcurrencySafe: () => true`，但实际并发仍受 Launcher 上限 4 拒绝。
+- **返回与等待**：立即返回 JSON 文本 `{ runId, harness, status: "running", model, effort, directory, startedAt, updatedAt, turn, workspace?, cleanupHint? }`，其中 `startedAt` 是最初派发时间，`turn` 即当前 `turnCount`。用 `wait_external_agent({ runIds: [runId] })` 等待新轮结束；`waitRuns` 在 run 再次 running 后会等待新的 `run.promise`。完成通知只在续跑后的最终终态发送一次（原始阻塞 `run_external_agent` 首轮不通知；续跑本身总是后台运行会通知）。`isConcurrencySafe: () => true`，但实际并发仍受 Launcher 上限 4 拒绝。
 - **限制**：只支持本插件 Launcher 记录且属于当前会话的 run；纯日志 / DSH 原生子代理 run 不支持。账本持久化运行控制元数据（含 `done`/`failed` 状态、原生 `externalId`、模型/effort/cwd/permission、子代理/自动压缩快照、轮次来源与有界摘要/错误），因此正常结束/失败的 run 在插件重载后仍可通过本工具续跑；但**重载时仍在运行的 run 记为 `interrupted` 且不可续跑**；排队 steer 指令、pending 交互/答案、完整 `finalText` 与原始 prompt 不持久化，重载后不会恢复（已落盘日志仍可由监控只读展示）。续跑的 running 记录计入并发上限，也会参与面板列表、巡检警告与 `prune`。
 
 ### 接管与续跑能力对照
@@ -274,7 +309,7 @@ M2 为插件 Launcher 增加了版本化运行账本与持久通知 Outbox。**�
 
 ## 待处理交互（审批与提问）
 
-外部运行中需要用户决定的请求会进入内存中的待处理状态，而不再由 `allow` 自动代选或伪造答案。**审批 / 回答保持 user-only**：模型可用工具仍为八个，没有新增模型可调用的回答或审批工具，AI 不能伪造、代答或批准；用户通过 DSH 面板「外部运行」的 RunCard 显式点击选项或提交回答，调用已认证的 owner-only `POST /antigravity-monitor/answer`，由 Launcher / broker 校验后结算原生请求。请求进入 `pending` 时 Launcher 会立即向发起会话发送 `[外部运行待决请求]` 自动提醒，状态与历史经 `/state` 的 `run.requests` 下发，RunCard 展示可操作的审批 / 提问表单及回看记录。因此当前版本用户可以直接在面板处理待决请求，不再需要等停止、超时或 Host 代码调用程序 API。
+外部运行中需要用户决定的请求会进入内存中的待处理状态，而不再由 `allow` 自动代选或伪造答案。**审批 / 回答保持 user-only**：没有新增模型可调用的回答或审批工具，AI 不能伪造、代答或批准；用户通过 DSH 面板「外部运行」的 RunCard 显式点击选项或提交回答，调用已认证的 owner-only `POST /antigravity-monitor/answer`，由 Launcher / broker 校验后结算原生请求。请求进入 `pending` 时 Launcher 会立即向发起会话发送 `[外部运行待决请求]` 自动提醒，状态与历史经 `/state` 的 `run.requests` 下发，RunCard 展示可操作的审批 / 提问表单及回看记录。因此当前版本用户可以直接在面板处理待决请求，不再需要等停止、超时或 Host 代码调用程序 API。
 
 - **只读（`readonly`）不产生待处理记录**：Antigravity 的 `session/request_permission` 继续一律返回 `cancelled`。Codex 使用只读 sandbox，执行 / 写入审批自动拒绝且不调用决策回调：现代审批通常返回 `decline`（若 `availableDecisions` 不含 `decline` 但含 `cancel`，返回 `cancel`），旧式审批返回 `abort`。
 - **允许（`allow`）暂停等待显式选择**：只有运行固定权限为 `allow` 且决策通道可用时，Antigravity 的 `session/request_permission`，以及 Codex 的现代 `item/commandExecution/requestApproval` / `item/fileChange/requestApproval`、旧式 `execCommandApproval` / `applyPatchApproval`，才登记为 `pending` 并停在原生请求上等待。不会再自动选择第一个 `allow_once` / `allow_always`，也不再自动接受 Codex 审批。权限上限不变：Antigravity 沿用现有 sandbox，Codex 仍为 `workspace-write` + `on-request`，不会使用 `danger-full-access`，审批选择不会带来额外权限或提权；Codex 的最终 sandbox 仍受其自身平台与配置策略影响。
@@ -378,15 +413,15 @@ M2 为插件 Launcher 增加了版本化运行账本与持久通知 Outbox。**�
 - 子代理限制也是全局、按 harness 分开的用户级设置。Codex 通过启动参数硬性限制；Antigravity 只能通过 prompt 指令软约束，模型可能不遵守。子代理并发上限按单个外部会话计算；嵌套层数取决于各 agent 自身对指令的遵守程度（Antigravity）或 V1 后端的 `agents.max_depth`（Codex）。
 - 选项探测仍在后台进行时界面先显示内置占位回退列表与低调的探测中状态，不显示失败警告且表单可操作/保存；只有最终探测确实失败才显示回退警告。最终失败后或任何时候都可点标题栏的「刷新模型列表」重新探测（跳过缓存；折叠时会自动展开）。回退列表下保存不做模型列表校验，AI 工具在最终失败时也只校验格式；如果保存/指定的模型实际不可用，会在启动或运行时报错。真实外部 CLI 探测仍可能耗时较长，面板只是不再等待它才能显示和编辑。
 - 运行权限按 harness 保存在面板设置（`defaults.json`）中，属于用户级设置，未保存或值非法时回退插件 Config 的 `defaultPermission`（默认 `readonly`）；AI 工具参数不能更改。只读权限下 Antigravity 对 `session/request_permission` 一律返回 `cancelled`；Codex 使用 `sandbox: "read-only"` + `approvalPolicy: "never"`，其执行 / 写入审批自动拒绝（现代审批返回 `decline` 或 `cancel`，旧式返回 `abort`），不产生待处理记录。配置为 `allow` 时不提升权限上限：Antigravity 沿用现有 sandbox，Codex 使用 `workspace-write` + `on-request`，不会使用 `danger-full-access`；审批不再自动选择第一个允许项或自动接受，而是暂停为 `pending` 等待显式选择（Antigravity 附带合成的 Cancel 选项，Codex 只提供有限的批准 / 拒绝 / 会话内批准或取消选项，不暴露额外授权）；Codex 的 `item/tool/requestUserInput` 在两种权限下都等待真实答案。Codex 的最终 sandbox 仍受其自身平台与配置策略影响。详见「待处理交互（审批与提问）」。
-- 待处理交互现已具备完整用户层：仍不新增模型可调用的回答 / 审批 / 待处理列表工具（八个工具不变，审批与回答保持 user-only），而是通过 owner-only `POST /antigravity-monitor/answer`、`/state` 的 `run.requests`、RunCard 表单 / 历史与待决提醒。**交互 broker 记录、历史、pending 请求与 secret 仍只在 Host 内存中，插件重载 / DSH 重启即丢失，不写账本/Outbox**；M2 的持久 Outbox 只保存交互提醒元数据并在重载时 supersede 旧提醒，不恢复待审批/待回答请求。运行账本、状态分类、续跑与 Outbox 的恢复/限制见「可恢复运行账本与可靠通知 Outbox（M2）」。
-- 验证边界：M2 最终实现（含对抗性复审加固）已通过本地自动化全量 422 项测试（422/422，全部使用本地假子进程 / Mock / 可控 timers / `os.tmpdir()`；Host apply 测试按 host 隔离 `DSH_HOME`，不写真实 `~/.dsh`，不启动真实外部 agent），包括真实 Launcher + 真实 ACP / Codex 适配器 + 本地 fake 子进程 + 真实 `/state` 合并与 `/answer` 路由的端到端流程（审批 / 提问送达、非法决策与越权、跨会话 / 重复作答、只读自动拒绝等），以及新增的账本 schema/迁移/未来版本保护/原子写故障/损坏隔离/容量、hydrated 历史/停止为 interrupted/prune/写盘失败、真实 fake 适配器 `thread/resume`/`session/resume` 成功与失败集成、Outbox 确认/离线/退避/合并/抑制/丢弃/dispose/重载/恢复 inbox pending-ID 对账/secret 与 Host `agents.list`/`sessionData`/事件接线测试（含 superseded 旧提醒被 DSH 延后投递时忽略的回归）。真实 DSH 0.3.0-rc.4 重启验收已由主会话执行，确认 hydrated done 的 Codex/Antigravity 同 runId 续跑成功，并暴露旧 Host 的 completion 重复补发与旧 interaction 提醒延后投递现象（详见上文 M2 限制）；本 worktree 修复仅以本地 fake/Mock 回归验证，修复后的 Host 仍需重启后实机复验。真实 `agy` 与真实 Codex turn 尚未用本修复后的新待处理流程完成最终实机端到端复验；`300px` / `313px` 真实浏览器窄栏视觉仍只做了 CSS 与 VNode 静态 / 单元测试及 interrupted 状态 mock 渲染。待决提醒只是进入发起会话的自动 `followup` 消息，不保证用户已读或点击，也不是面向面板的实时推送专线——面板仍靠既有 `/state` 轮询同步（仅当前页面成功提交后立即本地显示已送达）。不能把本地 fake / mock 测试当作真实供应商端到端已验证。
+- 待处理交互现已具备完整用户层：仍不新增模型可调用的回答 / 审批 / 待处理列表工具（审批与回答保持 user-only），而是通过 owner-only `POST /antigravity-monitor/answer`、`/state` 的 `run.requests`、RunCard 表单 / 历史与待决提醒。**交互 broker 记录、历史、pending 请求与 secret 仍只在 Host 内存中，插件重载 / DSH 重启即丢失，不写账本/Outbox**；M2 的持久 Outbox 只保存交互提醒元数据并在重载时 supersede 旧提醒，不恢复待审批/待回答请求。运行账本、状态分类、续跑与 Outbox 的恢复/限制见「可恢复运行账本与可靠通知 Outbox（M2）」。
+- 验证边界：M3 之前的 M2 基线为 422 项通过（全部使用本地假子进程 / Mock / 可控 timers / `os.tmpdir()`；Host apply 测试按 host 隔离 `DSH_HOME`，不写真实 `~/.dsh`，不启动真实外部 agent），包括真实 Launcher + 真实 ACP / Codex 适配器 + 本地 fake 子进程 + 真实 `/state` 合并与 `/answer` 路由的端到端流程（审批 / 提问送达、非法决策与越权、跨会话 / 重复作答、只读自动拒绝等），以及新增的账本 schema/迁移/未来版本保护/原子写故障/损坏隔离/容量、hydrated 历史/停止为 interrupted/prune/写盘失败、真实 fake 适配器 `thread/resume`/`session/resume` 成功与失败集成、Outbox 确认/离线/退避/合并/抑制/丢弃/dispose/重载/恢复 inbox pending-ID 对账/secret 与 Host `agents.list`/`sessionData`/事件接线测试（含 superseded 旧提醒被 DSH 延后投递时忽略的回归）。真实 DSH 0.3.0-rc.4 重启验收已由主会话执行，确认 hydrated done 的 Codex/Antigravity 同 runId 续跑成功，并暴露旧 Host 的 completion 重复补发与旧 interaction 提醒延后投递现象（详见上文 M2 限制）；本 worktree 修复仅以本地 fake/Mock 回归验证，修复后的 Host 仍需重启后实机复验。真实 `agy` 与真实 Codex turn 尚未用本修复后的新待处理流程完成最终实机端到端复验；`300px` / `313px` 真实浏览器窄栏视觉仍只做了 CSS 与 VNode 静态 / 单元测试及 interrupted 状态 mock 渲染。待决提醒只是进入发起会话的自动 `followup` 消息，不保证用户已读或点击，也不是面向面板的实时推送专线——面板仍靠既有 `/state` 轮询同步（仅当前页面成功提交后立即本地显示已送达）。不能把本地 fake / mock 测试当作真实供应商端到端已验证。
 - 只能停止本插件 Launcher 启动且仍为 running 的 live 运行（面板上带 `cancellable: true` 的卡片）。插件重载后旧的 running 记录变为 `interrupted`（没有存活进程句柄，不可停止、不可续跑），或 DSH 原生 `subagent_antigravity` / `subagent_codex` 产生的纯日志运行没有进程句柄，无法通过 `/cancel` 取消；已结束/已中断的记录返回 409 `notRunning`。
-- `directory` 只允许已登记的 git worktree 根目录（会话在 git 仓库内时须与当前会话同一仓库，会话不在 git 仓库内时须是目标目录自身仓库已登记的 worktree 根目录）：不检查 worktree 是否干净或有未提交改动，也不检查分支，派单前请自行保证每个写任务独占独立 worktree；非 git 会话仍可传合法的已登记 git worktree 根目录，否则省略并使用会话工作目录。
+- 显式 `directory` 校验工作树登记，不要求目录干净或处在特定分支。派发前请检查未提交的改动，避免外部客户端同时写入。
 - 巡检警告只是启发式提示：无法判断语义上的死循环（不同参数的反复无效重试不会触发 `possibleLoop`）；`stalled` 依赖日志更新时间和步骤/token 变化，看不到日志的 launcher-only run 只能按启动/最后活动时间并以 2 倍阈值宽松判断，最后一个含工具的步骤中仍有工具在途时阈值至少放宽到 15 分钟（若该 running 状态是日志残留，会相应延迟 stalled 告警），且日志-only run 可能随 `staleAfterMs` 变成 `done` 而自动清除警告。警告本身不会立即停止运行；只有在提醒真正进入会话后用户超过 `warningAutoStopAfterMs` 未响应才会自动停止该 Launcher run（提醒失败/无 live Agent/仅入队未真正进入会话不自动停止），否则需要手动点「停止」。
 - 该分区和侧边栏标签页只列出当前会话发起的外部运行，不显示其它会话的近期运行，也不读取 git diff。
 - Windows 下通过 `.cmd` / `.bat` 启动的命令（如某些 CLI shim）显式经 `cmd.exe /d /s /c` 执行并对可执行路径与参数严格引用；参数包含 `"`、`%`、`!`、`&`、`|`、`<`、`>`、`^`、括号、换行或 NUL 时直接报错拒绝，可执行路径包含 `"`、`%`、`!`、换行或 NUL 时同样拒绝，不会静默转义。
 - 上下文占用依赖内部日志/协议字段：Codex 新会话记录 `last_token_usage`/`model_context_window`，旧日志或缺失字段时为 `null`；Antigravity transcript 不提供窗口，日志回退只有 `used`（`percent` 为 `null`），只有 ACP `usage_update` 才给窗口；压缩后 Codex 的上下文会清空直到下一条 `token_count`。自动压缩阈值不在启动前对模型窗口校验，当前仅 Codex 的 `-c model_auto_compact_token_limit` 生效（已实测触发原生压缩）；Antigravity 的 `AGY_CLI_AUTO_COMPACT_OVERRIDE` 对 `agy` 1.5.31 的 `agy acp` 不生效（ACP 模式不读取该环境变量，也无对应参数/配置项），Antigravity 运行仍使用默认压缩阈值并只显示上下文占用。
 - 运行中接管只支持本插件 Launcher 当前 live 跟踪且属于当前会话的 run；`continue_external_agent` 还支持账本恢复的 `done`/`failed` run（需有原生 `externalId`），但拒绝 `interrupted`；DSH 原生子代理产生的纯日志 run 没有进程句柄与 Launcher 记录，不支持。`steer_external_agent` / `continue_external_agent` 没有 `permission` 参数，也不能覆盖 model / effort / directory；`continue_external_agent` 继承原 run 持久化快照设置。接管与续跑本身没有专用 HTTP 路由、面板按钮或客户端文案；M1 新增的 `/answer`、RunCard 交互与文案仅用于审批 / 提问，见「待处理交互（审批与提问）」；M2 的账本/恢复/Outbox 见「可恢复运行账本与可靠通知 Outbox（M2）」。
 - Antigravity 的 ACP 没有 steer RPC，追加指令只能由 Launcher 按 FIFO 排队，在本轮结束后自动作为同一原生会话的下一轮送达；Codex 控制句柄就绪时原生插队，未就绪或 turn 恰好已结束时同样排队。`steerFailed` 只表示该条追加指令未送达，不会取消正在运行的 run，也不会自动重试或重启；队列在取消、失败、`warningTimeout` 自动停止、插件 `stop()` 时清空，之后绝不会再启动新轮。
-- 续跑需要已拿到原生会话 id（`externalId`）；启动阶段即失败或从未建立原生会话的 run 返回 `notResumable`。续跑的 running 记录占用同一并发上限 4，每轮重置 `launchTimeoutMs` 计时并重置告警状态；中间轮不发送完成通知，最终回答与摘要只保留最后一轮文本。新轮启动前会等待上一轮 runner Promise settle（取消时旧子进程真正退出后再启动新轮），并忽略旧 generation 的迟到结算/回调；旧 `waitRuns` / `runAndWait` 等待者返回各自 generation 的不可变终态快照。运行控制元数据（状态、模型/effort/cwd/权限、原生 `externalId`、turnCount/continuation、快照、有界摘要/错误）持久化到账本，重载后 `done`/`failed` 可续跑、`running` 变 `interrupted` 并拒绝续跑；排队 steer 指令、步骤观测、完整 `finalText`/原始 prompt 与交互 broker/答案仍不持久化，重载后丢失。真实 DSH 0.3.0-rc.4 重启验收已由主会话确认 hydrated done 的 Codex/Antigravity 同 runId 续跑成功；本 worktree 未改 resume 逻辑，自动测试仍仅用本地 fake 子进程验证适配器确实收到 resume 原 id。
+- 续跑需要已拿到原生会话 id（`externalId`）；启动阶段即失败或从未建立原生会话的 run 返回 `notResumable`。续跑的 running 记录占用同一并发上限 4，每轮重置 `launchTimeoutMs` 计时并重置告警状态；中间轮不发送完成通知，最终回答与摘要只保留最后一轮文本。新轮启动前会等待上一轮 runner Promise settle（取消时旧子进程真正退出后再启动新轮），并忽略旧 generation 的迟到结算/回调；旧 `waitRuns` / `runAndWait` 等待者返回各自 generation 的不可变终态快照。运行控制元数据（状态、模型/effort/cwd/权限、原生 `externalId`、turnCount/continuation、快照、有界摘要/错误）持久化到账本，重载后 `done`/`failed` 可续跑、`running` 变 `interrupted` 并拒绝续跑；排队 steer 指令、步骤观测、完整 `finalText`/原始 prompt 与交互 broker/答案仍不持久化，重载后丢失。真实 DSH 0.3.0-rc.4 重启验收已由主会话确认 hydrated done 的 Codex/Antigravity 同 runId 续跑成功；原生 resume 协议保持不变，自动测试仍仅用本地 fake 子进程验证适配器确实收到 resume 原 id。
 - `launchTimeoutMs` 每轮计时器沿用全局 `setTimeout` 并 `unref`（未改为注入 `Launcher.timers`，以保持与既有测试及注入计时器假设一致）；回调捕获当时的 controller 与 generation，只有二者仍匹配且 run 为 running 时才 abort。告警自动停止计时与完成通知批量计时仍使用注入的 `Launcher.timers`。

@@ -210,7 +210,7 @@ test('ANSWER_PATH enforces owner auth, POST method, JSON limits, and never calls
   const host = createHost({ withTools: true })
   try {
     assert.equal(ANSWER_PATH, '/antigravity-monitor/answer')
-    assert.equal(host.registered.length, 8, 'model-facing tools remain 8')
+    assert.equal(host.registered.length, 9, 'model-facing tools: the original eight plus explicit workspace cleanup')
     const route = host.routes.find((r) => r.path === ANSWER_PATH)
     assert.ok(route)
     assert.equal(route.kind, 'exact')

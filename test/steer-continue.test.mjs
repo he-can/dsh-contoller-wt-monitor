@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import {
-  createExternalToolDefinitions, formatModelList, CONTINUE_TOOL_NAME, LIST_TOOL_NAME, LIST_RUNS_TOOL_NAME,
+  createExternalToolDefinitions, formatModelList, CLEANUP_WORKSPACE_TOOL_NAME, CONTINUE_TOOL_NAME, LIST_TOOL_NAME, LIST_RUNS_TOOL_NAME,
   RUN_TOOL_NAME, START_TOOL_NAME, STEER_TOOL_NAME, STOP_TOOL_NAME, WAIT_TOOL_NAME,
 } from '../lib/ai-tools.js'
 import {
@@ -795,7 +795,7 @@ test('I: model tools expose steer_external_agent and continue_external_agent end
     })
     assert.deepEqual(definitions.map((definition) => definition.name), [
       LIST_TOOL_NAME, RUN_TOOL_NAME, START_TOOL_NAME, WAIT_TOOL_NAME, LIST_RUNS_TOOL_NAME, STOP_TOOL_NAME,
-      STEER_TOOL_NAME, CONTINUE_TOOL_NAME,
+      STEER_TOOL_NAME, CONTINUE_TOOL_NAME, CLEANUP_WORKSPACE_TOOL_NAME,
     ])
     const byName = (name) => definitions.find((definition) => definition.name === name)
     const steerTool = byName(STEER_TOOL_NAME)
