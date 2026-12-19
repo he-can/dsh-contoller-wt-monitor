@@ -176,6 +176,27 @@ function liveSessionIds(ctx) {
   }
 }
 
+/** Map DSH session ids to the workspace that owns them, for conversation grouping. */
+function workspaceGroupLookup(ctx) {
+  const bySession = new Map()
+  try {
+    const registry = typeof ctx?.get === 'function' ? ctx.get('workspaceRegistry') : undefined
+    const listed = registry && typeof registry.list === 'function' ? registry.list() : []
+    for (const workspace of Array.isArray(listed) ? listed : []) {
+      const id = typeof workspace?.id === 'string' ? workspace.id : ''
+      const title = typeof workspace?.title === 'string' ? workspace.title : ''
+      if (!id || !title) continue
+      const sessionIds = Array.isArray(workspace.sessionIds) ? workspace.sessionIds : []
+      for (const sessionId of sessionIds) {
+        if (typeof sessionId === 'string' && sessionId && !bySession.has(sessionId)) bySession.set(sessionId, { id, title })
+      }
+    }
+  } catch {
+    // The workspace registry is optional; conversations fall back to their workspace folder names.
+  }
+  return bySession
+}
+
 function isPlainObject(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const proto = Object.getPrototypeOf(value)
@@ -618,7 +639,18 @@ export function apply(ctx, config = {}) {
       sendJson(res, 400, { error: 'invalidSession' })
       return
     }
-    sendJson(res, 200, launcher.listConversations(sessionIds[0]))
+    const payload = launcher.listConversations(sessionIds[0])
+    const workspaceBySession = workspaceGroupLookup(ctx)
+    for (const item of payload.conversations) {
+      const group = workspaceBySession.get(item.sessionId)
+      if (group) {
+        item.parentWorkspace = group.title
+        item.parentWorkspaceId = group.id
+      }
+    }
+    const currentGroup = workspaceBySession.get(sessionIds[0])
+    if (currentGroup) payload.currentWorkspace = { id: currentGroup.id, title: currentGroup.title }
+    sendJson(res, 200, payload)
   }, 'antigravity-monitor: conversations route')
 
   register(OPTIONS_PATH, (req, res, peer) => {

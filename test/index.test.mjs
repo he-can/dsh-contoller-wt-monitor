@@ -9,7 +9,7 @@ import { RUN_TOOL_NAME } from '../lib/ai-tools.js'
 import { Monitor } from '../lib/monitor.js'
 import { Launcher } from '../lib/launcher.js'
 
-function createHost({ withTools = true, config = {}, workingDirectory = null } = {}) {
+function createHost({ withTools = true, config = {}, workingDirectory = null, workspaceRegistry = null } = {}) {
   const previousHome = process.env.DSH_HOME
   const explicitHome = typeof previousHome === 'string' ? previousHome.trim() : ''
   const defaultRealHome = path.join(os.homedir(), '.dsh')
@@ -59,6 +59,7 @@ function createHost({ withTools = true, config = {}, workingDirectory = null } =
   }
   if (withTools) services.tools = tools
   if (workingDirectory) services.workingDirectory = { get: () => workingDirectory }
+  if (workspaceRegistry) services.workspaceRegistry = workspaceRegistry
   const makeCtx = (available) => ({
     ...available,
     on: events.on,
@@ -231,6 +232,35 @@ test('Conversations route returns only owner-visible navigation metadata and val
       harness: 'codex', model: 'model', effort: 'high', runCount: 1, runningCount: 0, updatedAt: 500, status: 'done',
     })
     assert.doesNotMatch(result.raw, /private-parent|PROMPT_TAIL|SECRET_/)
+  } finally {
+    host.dispose()
+  }
+})
+
+test('Conversations route attaches the owning DSH workspace from the workspace registry to each conversation', async () => {
+  const host = createHost({ workspaceRegistry: { list: () => [
+    { id: 'ws-dsh', title: 'dsh-contoller', sessionIds: ['history', 'current'] },
+    { id: 'ws-edge', title: 'edgeever', sessionIds: ['other'] },
+  ] } })
+  try {
+    const route = host.routes.find(item => item.path === CONVERSATIONS_PATH)
+    host.launcher.runs.set('run-a', {
+      id: 'run-a', externalId: 'thread-a', sessionId: 'history', status: 'done', harness: 'codex',
+      cwd: 'C:\\Users\\had\\Desktop\\project\\dsh-contoller-wt-context-top', startedAt: 100, updatedAt: 500,
+    })
+    host.launcher.runs.set('run-b', {
+      id: 'run-b', externalId: 'thread-b', sessionId: 'unregistered', status: 'done', harness: 'codex',
+      cwd: 'C:\\some\\folder', startedAt: 100, updatedAt: 400,
+    })
+    const result = await callRoute(route, { method: 'GET', url: CONVERSATIONS_PATH + '?sessionId=current' })
+    assert.equal(result.status, 200)
+    const byId = new Map(result.body.conversations.map(item => [item.conversationId, item]))
+    assert.equal(byId.get('codex:thread-a').parentWorkspace, 'dsh-contoller')
+    assert.equal(byId.get('codex:thread-a').parentWorkspaceId, 'ws-dsh')
+    assert.equal(byId.get('codex:thread-a').workspace, 'dsh-contoller-wt-context-top')
+    assert.equal(Object.hasOwn(byId.get('codex:thread-b'), 'parentWorkspace'), false)
+    assert.equal(byId.get('codex:thread-b').workspace, 'folder')
+    assert.deepEqual(result.body.currentWorkspace, { id: 'ws-dsh', title: 'dsh-contoller' })
   } finally {
     host.dispose()
   }
