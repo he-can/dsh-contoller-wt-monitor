@@ -3,6 +3,9 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import vm from 'node:vm'
+import { spawnSync } from 'node:child_process'
+import { pathToFileURL } from 'node:url'
+import { findChromiumBrowser } from '../test-fixtures/chromium.mjs'
 
 const rootDir = path.join(import.meta.dirname, '..')
 const source = fs.readFileSync(path.join(rootDir, 'client.js'), 'utf8')
@@ -59,7 +62,7 @@ function cssRuleDeclarations(css, selector) {
  * components (InteractionPanel, PendingInteraction, ApprovalInteraction,
  * QuestionInteraction, InteractionRecord, StepItem) mount with isolated hook state.
  */
-function mountedRunCardHarness(fetchImpl = async () => { throw new Error('unexpected fetch') }) {
+function mountedRunCardHarness(fetchImpl = async () => { throw new Error('unexpected fetch') }, surface = 'panel') {
   const start = source.indexOf('    const DEFAULTS_ERROR_CODES = [')
   const end = source.indexOf('    function DefaultsForm(', start)
   assert.ok(start >= 0 && end > start, 'RunCard slice found')
@@ -149,10 +152,10 @@ function mountedRunCardHarness(fetchImpl = async () => { throw new Error('unexpe
     return { ...node, children: mountedChildren }
   }
 
-  const render = (run, t, monitorSessionId = 'session-9') => {
+  const render = (run, t, monitorSessionId = 'session-9', snapshotTime) => {
     pendingEffects = []
     const activeIds = new Set()
-    const tree = mountNode(h(context.__RunCard, { run, t, monitorSessionId }), 'root', activeIds)
+    const tree = mountNode(h(context.__RunCard, { run, t, monitorSessionId, surface, snapshotTime }), 'root', activeIds)
     for (const id of [...instances.keys()]) {
       if (!activeIds.has(id)) {
         const gone = instances.get(id)
@@ -278,7 +281,7 @@ function baseRun(overrides = {}) {
   }
 }
 
-test('pending approval auto-expands, shows badge & collapsed summary, posts exact payload once, and handles retry', async () => {
+for (const surface of ['panel', 'sidebar']) test(`${surface}: pending approval auto-expands, shows badge & collapsed summary, posts exact payload once, and handles retry`, async () => {
   const { zh, en } = clientDictionaries()
   const tZh = translate(zh)
   const tEn = translate(en)
@@ -312,7 +315,7 @@ test('pending approval auto-expands, shows badge & collapsed summary, posts exac
     })
   }
 
-  const h = mountedRunCardHarness(fetchImpl)
+  const h = mountedRunCardHarness(fetchImpl, surface)
   // Start with a done run (collapsed), then introduce a pending approval: card must auto-expand!
   const doneNoReq = baseRun({ status: 'done', requests: [] })
   let tree = h.render(doneNoReq, tZh, 'sess-42')
@@ -430,7 +433,7 @@ test('pending approval auto-expands, shows badge & collapsed summary, posts exac
   assert.equal(calls.length, 3)
 
   // English rendering check
-  const hEn = mountedRunCardHarness()
+  const hEn = mountedRunCardHarness(undefined, surface)
   const enTree = hEn.render(baseRun({ status: 'running', requests: [makeApprovalRequest()] }), tEn, 's1')
   assert.equal(hEn.textOf(hEn.byClass(enTree, 'agm-awaiting')[0]), 'Awaiting approval')
   assert.deepEqual(
@@ -439,7 +442,7 @@ test('pending approval auto-expands, shows badge & collapsed summary, posts exac
   )
 })
 
-test('pending question validates multi-question inputs, handles options/isOther/isSecret, retries, and never leaks secrets', async () => {
+for (const surface of ['panel', 'sidebar']) test(`${surface}: pending question validates multi-question inputs, handles options/isOther/isSecret, retries, and never leaks secrets`, async () => {
   const { zh, en } = clientDictionaries()
   const tZh = translate(zh)
   const tEn = translate(en)
@@ -466,7 +469,7 @@ test('pending question validates multi-question inputs, handles options/isOther/
     }
   }
 
-  const h = mountedRunCardHarness(fetchImpl)
+  const h = mountedRunCardHarness(fetchImpl, surface)
   const qReq = makeQuestionRequest()
   const run = baseRun({ status: 'running', requests: [qReq] })
 
@@ -550,7 +553,7 @@ test('pending question validates multi-question inputs, handles options/isOther/
       },
     ],
   })
-  const hEn = mountedRunCardHarness()
+  const hEn = mountedRunCardHarness(undefined, surface)
   const enTree = hEn.render(baseRun({ requests: [freeQ] }), tEn, 's1')
   assert.equal(hEn.textOf(hEn.byClass(enTree, 'agm-awaiting')[0]), 'Awaiting answer')
   assert.equal(hEn.findAll(enTree, n => n.type === 'textarea').length, 1, 'non-secret free text uses textarea')
@@ -686,7 +689,7 @@ test('client RunCard renders interrupted status and readable verify error in zh/
   assert.match(cssRuleDeclarations(css, ".agm-card[data-status='interrupted']")['border-color'] || '', /warn|error/)
 })
 
-test('i18n dictionaries and locale JSON files have full key parity for interaction and answer error keys', () => {
+test('i18n dictionaries and locale JSON files have full key parity for interactions and sidebar', () => {
   const { zh, en } = clientDictionaries()
   const zhNewKeys = Object.keys(zh).filter(k => k.startsWith('interaction.') || k.startsWith('answer.error.'))
   const enNewKeys = Object.keys(en).filter(k => k.startsWith('interaction.') || k.startsWith('answer.error.'))
@@ -707,6 +710,7 @@ test('i18n dictionaries and locale JSON files have full key parity for interacti
     'control.turn', 'control.queued', 'control.source.continue', 'control.source.steerQueue',
     'control.recovered.history', 'control.recovered.interrupted',
     'defaults.permission.readonly', 'defaults.permission.auto', 'defaults.permission.allow', 'defaults.permissionNote',
+    'sidebar.elapsed', 'sidebar.noSummary', 'sidebar.expandTask', 'sidebar.collapseTask',
   ]
   const detailsKeys = Object.keys(zh).filter(k => k.startsWith('details.'))
   const enDetailsKeys = Object.keys(en).filter(k => k.startsWith('details.'))
@@ -914,7 +918,7 @@ test('RunCard renders control strip badges (turn, continuation source, queued, s
   assert.equal(hCtrlOnly.textOf(hCtrlOnly.byClass(ctrlPending, 'agm-awaiting')[0]), '等待回答 (2)')
 })
 
-test('RunCard Output & changes panel fetches on demand, polls while running, preserves item expansion, ignores stale revisions, renders diff/truncation/retry, and stops polling on done', async () => {
+for (const surface of ['panel', 'sidebar']) test(`${surface}: Output & changes fetches on demand, preserves expansion, ignores stale revisions, renders diff/truncation/retry, and stops on done`, async () => {
   const { zh, en } = clientDictionaries()
   const tZh = translate(zh)
   const tEn = translate(en)
@@ -989,7 +993,7 @@ test('RunCard Output & changes panel fetches on demand, polls while running, pre
     })
   }
 
-  const h = mountedRunCardHarness(fetchImpl)
+  const h = mountedRunCardHarness(fetchImpl, surface)
   const run = baseRun({
     key: 'launch:r1',
     status: 'running',
@@ -1075,4 +1079,185 @@ test('RunCard Output & changes panel fetches on demand, polls while running, pre
   ht = hHydrated.render(hydratedRun, tEn, 'sess-1')
   assert.equal(hydratedCalls.length, 0, 'hydrated history does not poll /details')
   assert.match(hHydrated.textOf(ht), /not retained for ledger history/)
+})
+
+test('sidebar shows task, executor and reply in order and retains progress, errors and stop handling', async () => {
+  const { zh, en } = clientDictionaries()
+  let resolveStop
+  const h = mountedRunCardHarness((url, init) => {
+    assert.equal(url, '/antigravity-monitor/cancel')
+    assert.deepEqual(JSON.parse(init.body), { sessionId: 'session-9', launchId: 'launch-1' })
+    return new Promise(resolve => { resolveStop = resolve })
+  }, 'sidebar')
+  const title = 'Review the release checklist. '.repeat(6).trim()
+  const run = baseRun({ title, summary: '', lastStep: { kind: 'thinking' }, steps: [{ kind: 'thinking', think: 'Checking the fixture' }],
+    startedAt: 1000, updatedAt: 8500, warnings: [{ code: 'stalled', inactiveMs: 180000 }] })
+  const render = (next = run, dict = en) => h.render(next, translate(dict))
+  let tree = render()
+  assert.deepEqual(tree.children.map(node => node.props.className), ['agm-title', 'agm-card-bar', 'agm-reply'])
+  assert.equal(h.textOf(h.byClass(tree, 'agm-title')[0]), title)
+  assert.equal(h.byClass(tree, 'agm-title')[0].props.title, undefined)
+  const taskToggle = h.byClass(tree, 'agm-expand-btn')[0]
+  assert.equal(taskToggle.props['aria-label'], en['sidebar.expandTask'])
+  taskToggle.props.onClick()
+  tree = render()
+  assert.equal(h.byClass(tree, 'agm-expand-btn')[0].props['aria-label'], en['sidebar.collapseTask'])
+  const [head] = h.byClass(tree, 'agm-card-head')
+  assert.equal(head.props['aria-controls'], h.byClass(tree, 'agm-body')[0].props.id)
+  assert.match(h.textOf(h.byClass(tree, 'agm-reply')[0]), /Checking the fixture/)
+  assert.match(h.textOf(h.byClass(tree, 'agm-reply-footer')[0]), /Elapsed 7\.5s/)
+  const newer = h.render(run, translate(en), 'session-9', 9500)
+  assert.match(h.textOf(h.byClass(newer, 'agm-reply-footer')[0]), /Elapsed 8\.5s/)
+  const userStep = render({ ...run, lastStep: { kind: 'user', text: 'A longer log excerpt' }, finalText: 'UNUSED_FULL_RESPONSE' })
+  assert.equal(h.textOf(h.byClass(userStep, 'agm-title')[0]), title)
+  assert.doesNotMatch(h.textOf(userStep), /A longer log excerpt|UNUSED_FULL_RESPONSE/)
+  head.props.onClick()
+  tree = render()
+  assert.equal(h.byClass(tree, 'agm-body')[0].props.hidden, true)
+  assert.equal(h.textOf(h.byClass(tree, 'agm-head-summary')[0]), 'Checking the fixture')
+  assert.equal(h.byClass(tree, 'agm-warning').length, 1)
+
+  const stopping = h.byClass(tree, 'agm-stop')[0].props.onClick()
+  tree = render()
+  assert.equal(h.byClass(tree, 'agm-stop')[0].props.disabled, true)
+  resolveStop({ ok: false, status: 409, json: async () => ({ error: 'notRunning' }) })
+  await stopping
+  tree = render()
+  assert.equal(h.byClass(tree, 'agm-error')[0].props.role, 'alert')
+  const retry = h.byClass(tree, 'agm-stop')[0].props.onClick()
+  resolveStop({ ok: true, json: async () => ({ ok: true }) })
+  await retry
+  assert.match(h.textOf(render()), new RegExp(en['run.stopRequested']))
+  tree = render({ ...run, status: 'failed', error: 'Test exited 1', warnings: [] })
+  assert.equal(h.byClass(tree, 'agm-body')[0].props.hidden, true)
+  assert.equal(h.textOf(h.byClass(tree, 'agm-error')[0]), 'Test exited 1')
+  assert.equal(h.byClass(tree, 'agm-stop').length, 0)
+
+  const complete = { ...run, title: '', status: 'done', summary: '完成两项检查。\n回归测试全绿。', warnings: [] }
+  tree = render(complete, zh)
+  assert.equal(h.textOf(h.byClass(tree, 'agm-title')[0]), zh.untitled)
+  assert.equal(h.textOf(h.byClass(tree, 'agm-head-summary')[0]), complete.summary)
+  h.byClass(tree, 'agm-card-head')[0].props.onClick()
+  tree = render(complete, zh)
+  const body = h.byClass(tree, 'agm-body')[0]
+  assert.equal(body.children[0].props.className, 'agm-summary')
+  assert.equal(h.textOf(h.byClass(body, 'agm-summary-text')[0]), complete.summary)
+  assert.equal(body.children.at(-1).props.className, 'agm-metrics')
+  assert.match(h.textOf(render({ ...complete, summary: '' }, zh)), new RegExp(zh['sidebar.noSummary']))
+})
+
+function renderMockHtml(node) {
+  const escape = value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;')
+  if (node == null) return ''
+  if (Array.isArray(node)) return node.map(renderMockHtml).join('')
+  if (typeof node !== 'object') return escape(node)
+  const attributes = Object.entries(node.props).flatMap(([name, value]) => {
+    if (value == null || typeof value === 'function' || name === 'key' || name === 'ref') return []
+    if (name === 'style') value = Object.entries(value).map(([prop, setting]) => `${prop}:${setting}`).join(';')
+    if (typeof value === 'boolean' && !name.startsWith('aria-')) return value ? [name] : []
+    return [`${name === 'className' ? 'class' : name}="${escape(value)}"`]
+  })
+  const start = `<${node.type}${attributes.length ? ' ' + attributes.join(' ') : ''}>`
+  return ['input', 'br'].includes(node.type) ? start : `${start}${renderMockHtml(node.children)}</${node.type}>`
+}
+
+test('rendered sidebar conversations fit 280–600px in both languages and themes and keep their own scrollport', async (t) => {
+  const browser = findChromiumBrowser()
+  if (!browser) return t.skip('No local Chromium browser found; set AGM_TEST_BROWSER')
+  assert.match(cssRuleDeclarations(clientCssText(), '.agm-card-head:focus-visible').outline, /solid var\(--agm-focus\)/)
+  const verification = path.join(rootDir, 'verification')
+  fs.mkdirSync(verification, { recursive: true })
+  const tmp = fs.mkdtempSync(path.join(verification, 'conversation-layout-'))
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }))
+  const long = 'UnbrokenLongIdentifier'.repeat(14)
+  const fixture = []
+  for (const [lang, dict] of Object.entries(clientDictionaries())) {
+    const tr = translate(dict)
+    const items = [{ id: 'diff', title: `src/${long}.js`, kind: 'diff', status: 'done', diff: `-before${long}\n+after${long}`, diffStats: { added: 1, removed: 1 } },
+      { id: 'test', title: `node --test test/${long}.mjs`, kind: 'test', status: 'passed', exitCode: 0, text: `PASS ${long}` }]
+    const outputSummary = { available: true, total: items.length, revision: 1 }
+    const running = baseRun({ title: long, summary: '', model: long, effort: 'high', outputSummary, lastStep: { kind: 'assistant', text: long },
+      context: { used: 900, window: 1200 }, warnings: [{ code: 'stalled', inactiveMs: 180000 }] })
+    const live = mountedRunCardHarness(async () => ({ ok: true, status: 200, json: async () => ({ items, summary: outputSummary }) }), 'sidebar')
+    let liveTree = live.render(running, tr)
+    live.byClass(liveTree, 'agm-details-toggle')[0].props.onClick()
+    liveTree = live.render(running, tr)
+    await flush()
+    liveTree = live.render(running, tr)
+    for (const head of live.byClass(liveTree, 'agm-artifact-head')) head.props.onClick()
+    liveTree = live.render(running, tr)
+
+    const pending = mountedRunCardHarness(undefined, 'sidebar').render(baseRun({ key: 'approval', harness: 'antigravity',
+      summary: '', title: lang === 'zh' ? '检查构建产物' : 'Review the build output', requests: [makeApprovalRequest({ title: long })] }), tr)
+    const complete = mountedRunCardHarness(undefined, 'sidebar')
+    const done = baseRun({ key: 'done', status: 'done', harness: 'antigravity', summary: long })
+    complete.byClass(complete.render(done, tr), 'agm-card-head')[0].props.onClick()
+    const cards = renderMockHtml([liveTree, pending, complete.render(done, tr)])
+    for (const theme of ['light', 'dark']) fixture.push(`<aside lang="${lang}" class="${theme}"><div class="agm-section" data-agm-surface="sidebar"><ul class="agm-runs-list">${cards}</ul></div><div class="agm-section panel" data-agm-surface="panel"></div></aside>`)
+  }
+  const html = `<!doctype html><meta charset="utf-8"><style>
+  body { margin: 0; } aside { height: 420px; }
+  aside { --dsw-alias-state-purple-primary: #9554cb; --dsw-alias-state-success-primary: #207a54; --dsw-alias-state-error-primary: #bf3224; }
+  .light { --dsw-alias-bg-layer-1: #fffcf7; --dsw-alias-bg-layer-2: #f8f5ee; --dsw-alias-bg-layer-3: #ece7db; --dsw-alias-label-primary: #29251e; --dsw-alias-label-secondary: #5f5749; --dsw-alias-label-tertiary: #686255; --dsw-alias-border-l1: #e2dbcf; --dsw-alias-border-l2: #d4cabb; --dsw-alias-state-business-primary: #205eba; --dsw-alias-state-warn-primary: #a55b16; }
+  .dark { --dsw-alias-bg-layer-1: #171f2d; --dsw-alias-bg-layer-2: #101722; --dsw-alias-bg-layer-3: #232e40; --dsw-alias-label-primary: #e0e9fa; --dsw-alias-label-secondary: #bac9de; --dsw-alias-label-tertiary: #99a9c1; --dsw-alias-border-l1: #2e3b50; --dsw-alias-border-l2: #41516a; --dsw-alias-state-business-primary: #80acff; --dsw-alias-state-warn-primary: #eeb572; }
+  ${clientCssText()}</style>${fixture.join('')}
+  <script>
+  const result = []
+  for (const aside of document.querySelectorAll('aside')) {
+    const root = aside.firstElementChild;
+    const [live, waiting, done] = root.querySelectorAll('.agm-turn');
+    const bubble = live.querySelector('.agm-title');
+    const reply = live.querySelector('.agm-reply');
+    const header = live.querySelector('.agm-card-head');
+    header.focus({ preventScroll: true });
+    for (const width of [280, 300, 313, 360, 420, 600]) {
+      aside.style.width = width + 'px';
+      const overflows = [...root.querySelectorAll('*')].filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 1 &&
+        !el.matches('.agm-diff-view, .agm-output-pre') && getComputedStyle(el).overflowX !== 'hidden').map(el => el.className);
+      const outputPanes = [...root.querySelectorAll('.agm-diff-view, .agm-output-pre')];
+      const rootStyle = getComputedStyle(root);
+      root.scrollTop = 120;
+      result.push({ label: [aside.lang, aside.className, width].join('/'), overflows,
+        height: root.clientHeight, scrolling: root.scrollTop > 0 && root.scrollWidth <= root.clientWidth + 1,
+        overflow: [rootStyle.overflowX, rootStyle.overflowY, rootStyle.scrollbarWidth],
+        alignment: [bubble.getBoundingClientRect().right > reply.getBoundingClientRect().right, bubble.offsetTop < reply.offsetTop],
+        accents: [live, waiting].map(el => getComputedStyle(el.querySelector('.agm-avatar')).color),
+        codexScoped: rootStyle.getPropertyValue('--agm-codex') !== getComputedStyle(aside.lastElementChild).getPropertyValue('--agm-codex'),
+        answerSize: parseFloat(getComputedStyle(done.querySelector('.agm-summary-text')).fontSize),
+        footerSize: parseFloat(getComputedStyle(done.querySelector('.agm-reply-footer')).fontSize),
+        boundedOutput: outputPanes.length === 2 && outputPanes.every(el => el.getBoundingClientRect().right <= reply.getBoundingClientRect().right && getComputedStyle(el).overflowX === 'auto'),
+        diffColors: [...live.querySelectorAll('.agm-diff-line')].map(line => getComputedStyle(line).color),
+        focusable: document.activeElement === header && header.tabIndex === 0,
+        pulse: getComputedStyle(live.querySelector('.agm-status'), '::before').animationName,
+      });
+    }
+  }
+  const output = document.createElement('pre'); output.id = 'layout'; output.textContent = JSON.stringify(result); document.body.append(output);
+  </script>`
+  const htmlFile = path.join(tmp, 'layout.html')
+  fs.writeFileSync(htmlFile, html)
+  const chrome = spawnSync(browser, ['--headless=new', '--disable-gpu', '--no-first-run', '--disable-extensions', '--force-prefers-reduced-motion',
+    '--user-data-dir=' + path.join(tmp, 'profile'), '--dump-dom', pathToFileURL(htmlFile).href],
+  { encoding: 'utf8', timeout: 45000, maxBuffer: 8 * 1024 * 1024, windowsHide: true })
+  assert.ifError(chrome.error)
+  assert.equal(chrome.status, 0, chrome.stderr)
+  const results = JSON.parse(chrome.stdout.match(/<pre id="layout">([^<]+)<\/pre>/)?.[1] || 'null')
+  assert.equal(results?.length, 24)
+  for (const item of results) {
+    const { label } = item
+    assert.deepEqual(item.overflows, [], `${label} horizontal overflow`)
+    assert.equal(item.height, 420, label)
+    assert.ok(item.scrolling, label)
+    assert.deepEqual(item.overflow, ['hidden', 'auto', 'thin'], label)
+    assert.deepEqual(item.alignment, [true, true], label)
+    assert.notEqual(...item.accents, label)
+    assert.ok(item.codexScoped, label)
+    assert.ok(item.answerSize > item.footerSize, label)
+    assert.ok(item.boundedOutput, label)
+    assert.equal(item.diffColors.length, 2, label)
+    assert.notEqual(...item.diffColors, label)
+    assert.ok(item.focusable, label)
+    assert.equal(item.pulse, 'none', label)
+  }
+  assert.notDeepEqual(results[0].accents, results[6].accents, 'theme variables update both harness accents')
 })
