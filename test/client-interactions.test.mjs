@@ -647,6 +647,45 @@ test('terminal history renders mixed states, persists across remount via state, 
   assert.equal(h2.byClass(t2, 'agm-card-head')[0].props['aria-expanded'], true, 'status change during pending does not auto-collapse')
 })
 
+test('client RunCard renders interrupted status and readable verify error in zh/en with warn-theme styles and no stop control', () => {
+  const { zh, en } = clientDictionaries()
+  const h = mountedRunCardHarness()
+  const run = {
+    runId: 'run-interrupted',
+    harness: 'codex',
+    status: 'interrupted',
+    model: 'gpt-5',
+    modelFamily: 'gpt-5',
+    effort: 'high',
+    directory: 'C:\\work',
+    title: 'Interrupted task',
+    startedAt: 1,
+    updatedAt: 2,
+    externalId: 'thread-1',
+    errorCode: 'interrupted',
+    error: 'The host reloaded while this run was in progress; its outcome is unverified.',
+    errorDetail: '',
+  }
+  const treeZh = h.render(run, translate(zh))
+  const statusZh = h.byClass(treeZh, 'agm-status')[0]
+  assert.equal(statusZh.props['data-status'], 'interrupted')
+  assert.equal(h.textOf(statusZh), zh['status.interrupted'])
+  assert.match(zh['status.interrupted'], /待核实/)
+  assert.equal(h.byClass(treeZh, 'agm-error').length, 1)
+  assert.equal(h.textOf(h.byClass(treeZh, 'agm-error')[0]), zh['run.error.interrupted'])
+  assert.match(zh['run.error.interrupted'], /核实/)
+  assert.equal(h.byClass(treeZh, 'agm-stop').length, 0, 'interrupted runs have no stop control')
+
+  const treeEn = h.render(run, translate(en))
+  assert.equal(h.textOf(h.byClass(treeEn, 'agm-status')[0]), en['status.interrupted'])
+  assert.equal(h.textOf(h.byClass(treeEn, 'agm-error')[0]), en['run.error.interrupted'])
+  assert.match(en['status.interrupted'], /verify/i)
+  const css = clientCssText()
+  assert.match(css, /\.agm-card\[data-status='interrupted'\]/)
+  assert.match(css, /\.agm-status\[data-status='interrupted'\]/)
+  assert.match(cssRuleDeclarations(css, ".agm-card[data-status='interrupted']")['border-color'] || '', /warn|error/)
+})
+
 test('i18n dictionaries and locale JSON files have full key parity for interaction and answer error keys', () => {
   const { zh, en } = clientDictionaries()
   const zhNewKeys = Object.keys(zh).filter(k => k.startsWith('interaction.') || k.startsWith('answer.error.'))
@@ -663,8 +702,14 @@ test('i18n dictionaries and locale JSON files have full key parity for interacti
 
   const localeZhKeys = Object.keys(localeZh).filter(k => k !== 'meta').sort()
   const localeEnKeys = Object.keys(localeEn).filter(k => k !== 'meta').sort()
-  assert.deepEqual(localeZhKeys, zhNewKeys.slice().sort())
-  assert.deepEqual(localeEnKeys, enNewKeys.slice().sort())
+  const lifecycleKeys = ['status.interrupted', 'run.error.interrupted']
+  assert.deepEqual(localeZhKeys, [...zhNewKeys, ...lifecycleKeys].sort())
+  assert.deepEqual(localeEnKeys, [...enNewKeys, ...lifecycleKeys].sort())
+  for (const key of lifecycleKeys) {
+    assert.equal(localeZh[key], zh[key], `locale/zh.json matches client.js zh for ${key}`)
+    assert.equal(localeEn[key], en[key], `locale/en.json matches client.js en for ${key}`)
+    assert.notEqual(zh[key], en[key], `${key} is localized in both languages`)
+  }
 
   const expectedErrors = [
     'invalidBody', 'invalidSession', 'invalidRun', 'invalidRequest', 'invalidDecision',

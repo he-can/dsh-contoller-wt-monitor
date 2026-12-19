@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { EventEmitter } from 'node:events'
 import { apply, attachUserResponseListeners, createWatchdogNotifier, createCompletionNotifier, buildCachedStateSegments, serializeCachedState, COMPLETION_MESSAGE_SOURCE, STATE_PATH, OPTIONS_PATH, DEFAULTS_PATH, CANCEL_PATH, ANSWER_PATH } from '../index.js'
@@ -9,6 +10,12 @@ import { Monitor } from '../lib/monitor.js'
 import { Launcher } from '../lib/launcher.js'
 
 function createHost({ withTools = true, config = {}, workingDirectory = null } = {}) {
+  const previousHome = process.env.DSH_HOME
+  const explicitHome = typeof previousHome === 'string' ? previousHome.trim() : ''
+  const defaultRealHome = path.join(os.homedir(), '.dsh')
+  const useExplicit = explicitHome && path.resolve(explicitHome).toLowerCase() !== path.resolve(defaultRealHome).toLowerCase()
+  const isolatedHome = useExplicit ? explicitHome : fs.mkdtempSync(path.join(os.tmpdir(), 'agm-index-host-'))
+  process.env.DSH_HOME = isolatedHome
   const routes = []
   const disposers = []
   const registered = []
@@ -92,6 +99,8 @@ function createHost({ withTools = true, config = {}, workingDirectory = null } =
   } finally {
     Monitor.prototype.start = originalMonitorStart
     Launcher.prototype.startWatchdog = originalWatchdogStart
+    if (previousHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previousHome
   }
   // Index route tests must never scan the host's real ~/.gemini, ~/.codex or ~/.dsh logs.
   if (captured.monitor) {
@@ -104,10 +113,14 @@ function createHost({ withTools = true, config = {}, workingDirectory = null } =
     events,
     monitor: captured.monitor,
     launcher: captured.launcher,
+    home: isolatedHome,
     dispose() {
       while (disposers.length) {
         const dispose = disposers.pop()
         try { dispose() } catch { /* cleanup must not throw in tests */ }
+      }
+      if (!useExplicit) {
+        try { fs.rmSync(isolatedHome, { recursive: true, force: true }) } catch { /* best-effort temp cleanup */ }
       }
     },
   }

@@ -4,6 +4,8 @@ import { randomUUID } from 'node:crypto'
 import { Monitor, normalizeConfig } from './lib/monitor.js'
 import { Launcher, LaunchError, validateCancelInput } from './lib/launcher.js'
 import { InteractionError } from './lib/interactions.js'
+import { LedgerStore, ledgerFilePath } from './lib/ledger.js'
+import { NOTIFICATION_SOURCE_KINDS, outboxTypeForSourceKind } from './lib/outbox.js'
 import {
   DefaultsStore, defaultsFilePath, resolveDefaults, validateDefaultsInput, validateSelections, mergeDefaults,
 } from './lib/defaults.js'
@@ -25,12 +27,17 @@ export const ANSWER_PATH = '/antigravity-monitor/answer'
 const MAX_BODY_BYTES = 64 * 1024
 const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,128}$/
 const ANSWER_ALLOWED_KEYS = new Set(['sessionId', 'runId', 'requestId', 'decision'])
-const WATCHDOG_MESSAGE_SOURCE = 'antigravity-monitor'
-export const COMPLETION_MESSAGE_SOURCE = 'antigravity-monitor-completion'
-export const INTERACTION_MESSAGE_SOURCE = 'antigravity-monitor-interaction'
+const WATCHDOG_MESSAGE_SOURCE = NOTIFICATION_SOURCE_KINDS.watchdog
+export const COMPLETION_MESSAGE_SOURCE = NOTIFICATION_SOURCE_KINDS.completion
+export const INTERACTION_MESSAGE_SOURCE = NOTIFICATION_SOURCE_KINDS.interaction
 
-function followupToSession(ctx, sessionId, text, kind) {
-  if (typeof sessionId !== 'string' || !sessionId) throw new Error('missing session id')
+function followupToSession(ctx, sessionId, text, kind, options = {}) {
+  const fail = (message, code) => {
+    const error = new Error(message)
+    error.code = code
+    return error
+  }
+  if (typeof sessionId !== 'string' || !sessionId) throw fail('missing session id', 'missing_session')
   let agents
   try {
     agents = typeof ctx?.get === 'function' ? ctx.get('agents') : undefined
@@ -38,33 +45,90 @@ function followupToSession(ctx, sessionId, text, kind) {
     agents = undefined
   }
   const agent = typeof agents?.get === 'function' ? agents.get(sessionId) : undefined
-  if (!agent) throw new Error('no live agent for session ' + sessionId)
-  if (typeof agent.followup !== 'function') throw new Error('agent followup unavailable')
+  if (!agent) throw fail('no live agent for session ' + sessionId, 'agent_offline')
+  if (typeof agent.followup !== 'function') throw fail('agent followup unavailable', 'followup_unavailable')
+  const requestedId = typeof options === 'string'
+    ? options
+    : (typeof options?.messageId === 'string' ? options.messageId : '')
+  const messageId = /^[A-Za-z0-9_-]{1,128}$/.test(requestedId) ? requestedId : randomUUID()
   const result = agent.followup({
-    id: randomUUID(),
+    id: messageId,
     role: 'user',
     content: [{ type: 'text', text: String(text ?? '') }],
     source: { kind },
   })
-  return result
+  const ack = { ok: true, messageId, kind, accepted: true }
+  if (result && (typeof result === 'object' || typeof result === 'function')) {
+    let thenFn
+    try { thenFn = result.then } catch { thenFn = null }
+    if (typeof thenFn === 'function') return thenFn.call(result, () => ack)
+  }
+  return ack
 }
 
 /** Queue a user-visible reminder in the session that started the warned run. */
 export function createWatchdogNotifier(ctx) {
-  return (run, warnings, text) => {
+  return (run, warnings, text, options) => {
     const sessionId = typeof run?.sessionId === 'string' ? run.sessionId : ''
-    return followupToSession(ctx, sessionId, text, WATCHDOG_MESSAGE_SOURCE)
+    return followupToSession(ctx, sessionId, text, WATCHDOG_MESSAGE_SOURCE, options)
   }
 }
 
 /** Queue a background-run completion notice in the session that started the run. */
 export function createCompletionNotifier(ctx) {
-  return (sessionId, text) => followupToSession(ctx, sessionId, text, COMPLETION_MESSAGE_SOURCE)
+  return (sessionId, text, options) => followupToSession(ctx, sessionId, text, COMPLETION_MESSAGE_SOURCE, options)
 }
 
 /** Queue a pending-interaction notice in the session that started the run. */
 export function createInteractionNotifier(ctx) {
-  return (sessionId, text) => followupToSession(ctx, sessionId, text, INTERACTION_MESSAGE_SOURCE)
+  return (sessionId, text, options) => followupToSession(ctx, sessionId, text, INTERACTION_MESSAGE_SOURCE, options)
+}
+
+/** Read-only event snapshot lookup used only to reconcile uncertain outbox deliveries; never writes session logs. */
+export async function readSessionEvents(ctx, sessionId) {
+  if (typeof sessionId !== 'string' || !sessionId) return { events: null, error: 'missing session id' }
+  let firstError = ''
+  const messageOf = (error) => String(error?.message ?? error ?? 'unavailable').replace(/[\r\n]+/g, ' ').slice(0, 160)
+  try {
+    const service = typeof ctx?.get === 'function' ? ctx.get('sessionData') : undefined
+    if (service && typeof service.open === 'function') {
+      const snapshot = await service.open(sessionId, { mode: 'read' })
+      const events = await snapshot?.readEvents?.()
+      if (Array.isArray(events)) return { events }
+      firstError = 'sessionData snapshot unavailable'
+    }
+  } catch (error) {
+    firstError = messageOf(error)
+  }
+  try {
+    const agents = typeof ctx?.get === 'function' ? ctx.get('agents') : undefined
+    const agent = typeof agents?.get === 'function' ? agents.get(sessionId) : undefined
+    const session = agent?.session
+    if (session && typeof session.readEvents === 'function') {
+      const events = await session.readEvents()
+      if (Array.isArray(events)) return { events }
+    }
+  } catch (error) {
+    if (!firstError) firstError = messageOf(error)
+  }
+  return { events: null, error: firstError || 'unavailable' }
+}
+
+function liveSessionIds(ctx) {
+  try {
+    const agents = typeof ctx?.get === 'function' ? ctx.get('agents') : undefined
+    if (!agents || typeof agents.list !== 'function') return []
+    const listed = agents.list()
+    const values = Array.isArray(listed) ? listed : (listed instanceof Map ? [...listed.values()] : [])
+    const ids = []
+    for (const agent of values) {
+      const id = typeof agent?.id === 'string' ? agent.id : (typeof agent?.session?.id === 'string' ? agent.session.id : '')
+      if (id && !ids.includes(id)) ids.push(id)
+    }
+    return ids
+  } catch {
+    return []
+  }
 }
 
 function isPlainObject(value) {
@@ -117,7 +181,19 @@ function messageText(content) {
     .join('\n')
 }
 
-/** Wire real human user messages and delivered reminders from any session to the launcher. */
+function agentSessionId(source) {
+  if (!source || typeof source !== 'object') return ''
+  if (typeof source.agent === 'string' && source.agent) return source.agent
+  if (typeof source?.agent?.id === 'string' && source.agent.id) return source.agent.id
+  if (typeof source?.agent?.session?.id === 'string' && source.agent.session.id) return source.agent.session.id
+  if (typeof source?.session?.id === 'string' && source.session.id) return source.session.id
+  if (typeof source?.sessionId === 'string' && source.sessionId) return source.sessionId
+  if (typeof source?.agentId === 'string' && source.agentId) return source.agentId
+  if (typeof source?.id === 'string' && source.id) return source.id
+  return ''
+}
+
+/** Wire real human user messages, delivered reminders, outbox confirmations and live-agent lifecycle to the launcher. */
 export function attachUserResponseListeners(ctx, launcher) {
   if (typeof ctx?.on !== 'function') return () => {}
   const noteSession = (sessionId) => {
@@ -128,6 +204,10 @@ export function attachUserResponseListeners(ctx, launcher) {
     if (typeof sessionId !== 'string' || !sessionId) return
     if (launcher && typeof launcher.noteReminderDelivered === 'function') launcher.noteReminderDelivered(sessionId, text)
   }
+  const noteConfirmed = (sessionId, messageId, kind) => {
+    if (typeof sessionId !== 'string' || !sessionId || typeof messageId !== 'string' || !messageId) return
+    if (launcher && typeof launcher.noteNotificationConfirmed === 'function') launcher.noteNotificationConfirmed(sessionId, messageId, kind)
+  }
   const onInboxInserted = (payload) => {
     const message = payload?.message
     if (!message || message.source?.kind !== 'user') return
@@ -135,16 +215,44 @@ export function attachUserResponseListeners(ctx, launcher) {
     const sessionId = typeof agent?.id === 'string' ? agent.id : (typeof agent?.session?.id === 'string' ? agent.session.id : '')
     noteSession(sessionId)
   }
+  const onInboxDiscarded = (payload) => {
+    const message = payload?.message
+    if (!message || typeof message.id !== 'string' || !message.id) return
+    if (launcher && typeof launcher.noteNotificationDiscarded === 'function') {
+      launcher.noteNotificationDiscarded(agentSessionId(payload), message.id, message.source?.kind)
+    }
+  }
+  const onAgentDisposed = (payload) => {
+    if (launcher && typeof launcher.noteAgentDisposed === 'function') launcher.noteAgentDisposed(agentSessionId(payload))
+  }
+  const onAgentCreated = (payload) => {
+    const sessionId = agentSessionId(payload)
+    if (!sessionId) return
+    if (launcher && typeof launcher.noteAgentAvailable === 'function') {
+      try {
+        const result = launcher.noteAgentAvailable(sessionId)
+        if (result && typeof result.then === 'function') result.then(undefined, () => {})
+      } catch {
+        // listener failures must not break host events
+      }
+    }
+  }
   const onSessionEvent = (session, event) => {
     if (!event || event.type !== 'user/message') return
     const kind = event.data?.source?.kind
     const sessionId = typeof session?.id === 'string' ? session.id : (typeof session?.header?.id === 'string' ? session.header.id : '')
     if (kind === 'user') noteSession(sessionId)
     else if (kind === WATCHDOG_MESSAGE_SOURCE) noteReminder(sessionId, messageText(event.data?.content))
+    if (typeof kind === 'string' && outboxTypeForSourceKind(kind)) {
+      noteConfirmed(sessionId, event.data?.id, kind)
+    }
   }
   const disposers = [
     ctx.on('agent/inbox/inserted', onInboxInserted),
     ctx.on('session/event', onSessionEvent),
+    ctx.on('agent/inbox/discarded', onInboxDiscarded),
+    ctx.on('agent/disposed', onAgentDisposed),
+    ctx.on('agent/created', onAgentCreated),
   ]
   return () => {
     for (const dispose of disposers) {
@@ -263,18 +371,29 @@ export function apply(ctx, config = {}) {
   const normalizedConfig = normalizeConfig(config)
   const monitor = new Monitor(normalizedConfig)
   let launcher
+  const earlyLedgerDiagnostics = []
   const defaultsStore = new DefaultsStore(defaultsFilePath(), {
     diag: (message) => launcher?.diag(message),
+  })
+  const ledgerStore = new LedgerStore(ledgerFilePath(), {
+    diag: (message) => {
+      if (launcher && typeof launcher.diag === 'function') launcher.diag(message)
+      else earlyLedgerDiagnostics.push(message)
+    },
   })
   launcher = new Launcher({
     monitor,
     config: normalizedConfig,
     logger: ctx.logger,
     defaultsStore,
+    store: ledgerStore,
+    sessionEventsReader: (sessionId) => readSessionEvents(ctx, sessionId),
     notify: createWatchdogNotifier(ctx),
     notifyCompletion: createCompletionNotifier(ctx),
     notifyInteraction: createInteractionNotifier(ctx),
   })
+  for (const message of earlyLedgerDiagnostics) launcher.diag(message)
+  earlyLedgerDiagnostics.length = 0
   ctx.effect(() => {
     monitor.start()
     return () => monitor.stop()
@@ -284,6 +403,22 @@ export function apply(ctx, config = {}) {
     return () => launcher.stop()
   }, 'antigravity-monitor: launcher')
   ctx.effect(() => attachUserResponseListeners(ctx, launcher), 'antigravity-monitor: user response')
+  ctx.effect(() => {
+    // Reconcile the outbox with already-online live agents on startup; new agents trigger the same path via agent/created.
+    const online = liveSessionIds(ctx)
+    let cancelled = false
+    try {
+      const reconciled = launcher.reconcileOutbox({ sessionIds: online.length ? online : null, force: true })
+      if (reconciled && typeof reconciled.then === 'function') {
+        reconciled.catch((error) => {
+          if (!cancelled) launcher.diag('outbox startup: ' + String(error?.message ?? error).replace(/[\r\n]+/g, ' ').slice(0, 160))
+        })
+      }
+    } catch (error) {
+      launcher.diag('outbox startup: ' + String(error?.message ?? error).replace(/[\r\n]+/g, ' ').slice(0, 160))
+    }
+    return () => { cancelled = true }
+  }, 'antigravity-monitor: outbox startup')
 
   const register = (routePath, handler, label) => {
     ctx.effect(() => ctx.webServer.register({

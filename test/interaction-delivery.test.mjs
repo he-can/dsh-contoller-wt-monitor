@@ -1,6 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import {
   Launcher,
   buildInteractionNotice,
@@ -650,6 +653,9 @@ test('apply wires createInteractionNotifier so missing live agent triggers Launc
     agents: { get: (id) => agentsMap.get(id) },
   }
   const captured = {}
+  const isolatedHome = fs.mkdtempSync(path.join(os.tmpdir(), 'agm-interaction-delivery-host-'))
+  const previousHome = process.env.DSH_HOME
+  process.env.DSH_HOME = isolatedHome
   const origMonitorStart = Monitor.prototype.start
   const origWatchdogStart = Launcher.prototype.startWatchdog
   Monitor.prototype.start = function captureMonitor() { captured.monitor = this }
@@ -670,6 +676,8 @@ test('apply wires createInteractionNotifier so missing live agent triggers Launc
   } finally {
     Monitor.prototype.start = origMonitorStart
     Launcher.prototype.startWatchdog = origWatchdogStart
+    if (previousHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previousHome
   }
   const launcher = captured.launcher
   const agy = createScriptedRunner()
@@ -706,6 +714,7 @@ test('apply wires createInteractionNotifier so missing live agent triggers Launc
     while (disposers.length) {
       try { disposers.pop()() } catch { /* ignore */ }
     }
+    fs.rmSync(isolatedHome, { recursive: true, force: true })
   }
 })
 

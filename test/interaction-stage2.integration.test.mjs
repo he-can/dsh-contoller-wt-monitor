@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { EventEmitter } from 'node:events'
 import { apply, ANSWER_PATH, STATE_PATH } from '../index.js'
@@ -59,6 +60,9 @@ function baseSnapshot(sessionId) {
 }
 
 function createHost(cwd) {
+  const isolatedHome = fs.mkdtempSync(path.join(os.tmpdir(), 'agm-stage2-host-'))
+  const previousHome = process.env.DSH_HOME
+  process.env.DSH_HOME = isolatedHome
   const routes = []
   const disposers = []
   const delivered = []
@@ -117,6 +121,8 @@ function createHost(cwd) {
   } finally {
     Monitor.prototype.start = originalMonitorStart
     Launcher.prototype.startWatchdog = originalWatchdogStart
+    if (previousHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previousHome
   }
   if (captured.monitor) {
     captured.monitor.promptsForSession = () => ({ found: false, prompts: [], normalized: [], version: 0 })
@@ -128,10 +134,12 @@ function createHost(cwd) {
     routes,
     launcher: captured.launcher,
     delivered,
+    home: isolatedHome,
     dispose() {
       while (disposers.length) {
         try { disposers.pop()() } catch { /* ignore */ }
       }
+      try { fs.rmSync(isolatedHome, { recursive: true, force: true }) } catch { /* temp cleanup */ }
     },
   }
 }

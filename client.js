@@ -24,6 +24,7 @@ window.__ModuleLoader__.load({
       'status.running': '运行中',
       'status.done': '已完成',
       'status.failed': '失败',
+      'status.interrupted': '已中断（待核实）',
       'summary': '总结',
       'lastStep': '最后一步',
       'tokens.input': '输入 {n}',
@@ -100,6 +101,7 @@ window.__ModuleLoader__.load({
       'run.error.options': '无法应用所选模型或思考强度。',
       'run.error.cancelled': '运行已取消。',
       'run.error.warningTimeout': '告警提醒后用户超时未响应，运行已自动停止。',
+      'run.error.interrupted': '宿主/插件重载时该运行仍在进行，结果未经核实；请先确认原外部会话与任务状态。',
       'run.error.unknown': '外部 agent 运行失败。',
       'run.stop': '停止',
       'run.stopping': '停止中…',
@@ -190,6 +192,7 @@ window.__ModuleLoader__.load({
       'status.running': 'Running',
       'status.done': 'Done',
       'status.failed': 'Failed',
+      'status.interrupted': 'Interrupted (verify)',
       'summary': 'Summary',
       'lastStep': 'Last step',
       'tokens.input': 'in {n}',
@@ -266,6 +269,7 @@ window.__ModuleLoader__.load({
       'run.error.options': 'The selected model or effort could not be applied.',
       'run.error.cancelled': 'The run was cancelled.',
       'run.error.warningTimeout': 'The run was stopped automatically because no user response arrived after a warning.',
+      'run.error.interrupted': 'The host/plugin reloaded while this run was still in progress; its outcome is unverified. Verify the original external session and task state first.',
       'run.error.unknown': 'The external agent run failed.',
       'run.stop': 'Stop',
       'run.stopping': 'Stopping…',
@@ -372,6 +376,8 @@ window.__ModuleLoader__.load({
 .agm-card[data-status='done']::before { background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 55%, transparent); }
 .agm-card[data-status='failed'] { border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 42%, var(--dsw-alias-border-l1)); }
 .agm-card[data-status='failed']::before { background: var(--dsw-alias-state-error-primary); }
+.agm-card[data-status='interrupted'] { border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-error-primary)) 42%, var(--dsw-alias-border-l1)); background: color-mix(in srgb, var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-error-primary)) 2.5%, var(--dsw-alias-bg-layer-1)); }
+.agm-card[data-status='interrupted']::before { background: var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-error-primary)); }
 .agm-card-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
 .agm-card-head { display: flex; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 0; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; font: inherit; cursor: pointer; }
 .agm-card-head:focus-visible { outline: 2px solid var(--agm-focus); outline-offset: 3px; border-radius: 5px; }
@@ -391,6 +397,7 @@ window.__ModuleLoader__.load({
 .agm-status[data-status='running']::before { animation: agm-pulse 1.5s ease-in-out infinite; }
 .agm-status[data-status='done'] { background: var(--dsw-alias-state-success-tertiary, color-mix(in srgb, var(--dsw-alias-state-success-primary) 14%, transparent)); color: var(--dsw-alias-state-success-primary); }
 .agm-status[data-status='failed'] { background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 13%, transparent); color: var(--dsw-alias-state-error-primary); }
+.agm-status[data-status='interrupted'] { background: color-mix(in srgb, var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-error-primary)) 14%, transparent); color: var(--dsw-alias-state-warn-label, var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-error-primary))); }
 .agm-run-actions { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; flex-shrink: 0; min-width: 0; }
 .agm-run-actions[data-wide='true'] { flex: 1 0 100%; }
 .agm-stop { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border: 1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary) 45%, transparent); border-radius: var(--agm-radius-sm); background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 8%, transparent); color: var(--dsw-alias-state-error-primary); font: inherit; font-size: 11px; font-weight: 600; line-height: 1; white-space: nowrap; cursor: pointer; transition: background-color 140ms ease, border-color 140ms ease; }
@@ -603,7 +610,7 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
       'invalidAutoCompactThreshold', 'invalidAllowSubagents', 'invalidMaxDepth', 'invalidMaxConcurrent',
       'invalidJson', 'bodyTooLarge', 'forbidden', 'saveFailed', 'unavailable', 'network',
     ]
-    const RUN_ERROR_CODES = ['spawn', 'protocol', 'timeout', 'stopped', 'turnFailed', 'options', 'cancelled', 'warningTimeout', 'unknown']
+    const RUN_ERROR_CODES = ['spawn', 'protocol', 'timeout', 'stopped', 'turnFailed', 'options', 'cancelled', 'warningTimeout', 'interrupted', 'unknown']
     const SUBAGENT_FALLBACK = { allowSubagents: true, maxDepth: 1, maxConcurrent: 4 }
     const SUBAGENT_DEPTH_RANGE = [0, 8]
     const SUBAGENT_CONCURRENT_RANGE = [1, 16]

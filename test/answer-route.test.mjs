@@ -1,6 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import {
   apply,
   validateAnswerInput,
@@ -15,6 +18,9 @@ const OWNER = { principal: { kind: 'owner' } }
 const GUEST = { principal: { kind: 'guest' } }
 
 function createHost({ withTools = true, runners = {} } = {}) {
+  const isolatedHome = fs.mkdtempSync(path.join(os.tmpdir(), 'agm-answer-route-host-'))
+  const previousHome = process.env.DSH_HOME
+  process.env.DSH_HOME = isolatedHome
   const routes = []
   const disposers = []
   const registered = []
@@ -79,6 +85,8 @@ function createHost({ withTools = true, runners = {} } = {}) {
   } finally {
     Monitor.prototype.start = origMonitorStart
     Launcher.prototype.startWatchdog = origWatchdogStart
+    if (previousHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previousHome
   }
   if (captured.monitor) {
     captured.monitor.promptsForSession = () => ({ found: false, prompts: [], normalized: [], version: 0 })
@@ -105,10 +113,12 @@ function createHost({ withTools = true, runners = {} } = {}) {
     registered,
     monitor: captured.monitor,
     launcher: captured.launcher,
+    home: isolatedHome,
     dispose() {
       while (disposers.length) {
         try { disposers.pop()() } catch { /* ignore */ }
       }
+      try { fs.rmSync(isolatedHome, { recursive: true, force: true }) } catch { /* temp cleanup */ }
     },
   }
 }
