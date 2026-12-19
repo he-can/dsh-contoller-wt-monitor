@@ -114,6 +114,30 @@ export async function readSessionEvents(ctx, sessionId) {
   return { events: null, error: firstError || 'unavailable' }
 }
 
+/** Read-only snapshot of pending message ids in a live Agent's inbox projections; null when no live agent or inbox is unavailable. */
+export function readSessionInboxIds(ctx, sessionId) {
+  if (typeof sessionId !== 'string' || !sessionId) return null
+  try {
+    const agents = typeof ctx?.get === 'function' ? ctx.get('agents') : undefined
+    const agent = typeof agents?.get === 'function' ? agents.get(sessionId) : undefined
+    const inbox = agent?.inbox
+    if (!inbox) return null
+    const queues = [inbox.nextTurn, inbox.nextStep]
+    if (!queues.some((queue) => Array.isArray(queue))) return null
+    const ids = []
+    for (const queue of queues) {
+      if (!Array.isArray(queue)) continue
+      for (const message of queue) {
+        const id = typeof message === 'string' ? message : (typeof message?.id === 'string' ? message.id : '')
+        if (id && !ids.includes(id)) ids.push(id)
+      }
+    }
+    return ids
+  } catch {
+    return null
+  }
+}
+
 function liveSessionIds(ctx) {
   try {
     const agents = typeof ctx?.get === 'function' ? ctx.get('agents') : undefined
@@ -388,6 +412,7 @@ export function apply(ctx, config = {}) {
     defaultsStore,
     store: ledgerStore,
     sessionEventsReader: (sessionId) => readSessionEvents(ctx, sessionId),
+    sessionInboxReader: (sessionId) => readSessionInboxIds(ctx, sessionId),
     notify: createWatchdogNotifier(ctx),
     notifyCompletion: createCompletionNotifier(ctx),
     notifyInteraction: createInteractionNotifier(ctx),

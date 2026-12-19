@@ -403,3 +403,236 @@ test('Host agent/created redelivers offline notices, discarded/disposed events r
     fs.rmSync(temp, { recursive: true, force: true })
   }
 })
+
+test('Host apply holds completions restored in live inbox.nextTurn/nextStep, confirms the original id, and redelivers only the missing one via agent/created', async () => {
+  const temp = tempDir()
+  const turnId = 'msg-host-turn-restored'
+  const stepId = 'msg-host-step-restored'
+  const runs = [
+    doneRun('run-turn-restored', 'restored turn summary', 'restored turn title'),
+    doneRun('run-step-missing', 'missing step summary', 'missing step title'),
+  ]
+  const turnEntry = pendingCompletion('completion:sess:turn-restored', 'run-turn-restored')
+  turnEntry.status = 'sent'
+  turnEntry.attempts = 1
+  turnEntry.messageId = turnId
+  turnEntry.updatedAt = 3500
+  const stepEntry = pendingCompletion('completion:sess:step-missing', 'run-step-missing')
+  stepEntry.status = 'sent'
+  stepEntry.attempts = 1
+  stepEntry.messageId = stepId
+  stepEntry.updatedAt = 3500
+  const file = writeLedger(temp, runs, [turnEntry, stepEntry])
+  const agent = fakeAgent()
+  let nextTurn = Object.freeze([{
+    id: turnId,
+    role: 'user',
+    content: [{ type: 'text', text: '[外部运行完成] old restored turn' }],
+    source: { kind: COMPLETION_MESSAGE_SOURCE },
+  }])
+  let nextStep = Object.freeze([{
+    id: stepId,
+    role: 'user',
+    content: [{ type: 'text', text: '[外部运行完成] old restored step' }],
+    source: { kind: COMPLETION_MESSAGE_SOURCE },
+  }])
+  let inboxReads = 0
+  const inbox = Object.freeze({
+    get nextTurn() { inboxReads += 1; return nextTurn },
+    get nextStep() { inboxReads += 1; return nextStep },
+    hasPending: true,
+  })
+  Object.defineProperty(agent, 'inbox', { value: inbox, enumerable: true })
+  const agents = {
+    live: new Map([['sess', agent]]),
+    list() { return [...this.live.values()] },
+    get(id) { return this.live.get(id) },
+  }
+  const host = createHost({ temp, agents })
+  try {
+    await flush()
+    assert.ok(inboxReads >= 2, 'startup reconciliation reads both live inbox projections')
+    assert.equal(agent.messages.length, 0, 'restored pending completion ids are never resent')
+    let stored = readLedger(file)
+    let byRun = new Map(stored.outbox.map((entry) => [entry.runId, entry]))
+    assert.equal(byRun.get('run-turn-restored').status, 'sent')
+    assert.equal(byRun.get('run-turn-restored').messageId, turnId)
+    assert.equal(byRun.get('run-turn-restored').attempts, 1)
+    assert.equal(byRun.get('run-step-missing').status, 'sent')
+    assert.equal(byRun.get('run-step-missing').messageId, stepId)
+    assert.equal(byRun.get('run-step-missing').attempts, 1)
+
+    // Resume/lifecycle reconciliation while both old ids are still restored pending must also hold them.
+    host.events.emit('agent/created', { agent, source: 'resume' })
+    await flush()
+    assert.equal(agent.messages.length, 0)
+    stored = readLedger(file)
+    byRun = new Map(stored.outbox.map((entry) => [entry.runId, entry]))
+    assert.equal(byRun.get('run-turn-restored').messageId, turnId)
+    assert.equal(byRun.get('run-step-missing').messageId, stepId)
+
+    // The restored turn notice is really consumed: matching user/message confirms the original id with attempts unchanged.
+    host.events.emit('session/event', { id: 'sess' }, {
+      type: 'user/message',
+      seq: 9,
+      data: { id: turnId, role: 'user', source: { kind: COMPLETION_MESSAGE_SOURCE }, content: [] },
+    })
+    stored = readLedger(file)
+    byRun = new Map(stored.outbox.map((entry) => [entry.runId, entry]))
+    assert.equal(byRun.get('run-turn-restored').status, 'delivered')
+    assert.equal(byRun.get('run-turn-restored').messageId, turnId)
+    assert.equal(byRun.get('run-turn-restored').attempts, 1)
+    assert.equal(agent.messages.length, 0)
+
+    // Simulate DSH not restoring the step notice: the readable live inbox no longer holds its old id.
+    nextTurn = Object.freeze([])
+    nextStep = Object.freeze([])
+    host.events.emit('agent/created', { agent, source: 'resume' })
+    await flush()
+    assert.equal(agent.messages.length, 1, 'only the un-restored completion is redelivered')
+    const sent = agent.messages[0]
+    assert.ok(sent.id.length >= 16)
+    assert.notEqual(sent.id, stepId, 'redelivery uses a fresh independent message id')
+    assert.match(sent.content[0].text, /^\[外部运行完成\]/)
+    assert.ok(sent.content[0].text.includes('run-step-missing'))
+    assert.ok(sent.content[0].text.includes('missing step summary'))
+    stored = readLedger(file)
+    byRun = new Map(stored.outbox.map((entry) => [entry.runId, entry]))
+    assert.equal(byRun.get('run-step-missing').status, 'sent')
+    assert.equal(byRun.get('run-step-missing').messageId, sent.id)
+    assert.equal(byRun.get('run-step-missing').attempts, 2)
+    assert.equal(byRun.get('run-turn-restored').status, 'delivered')
+    assert.equal(byRun.get('run-turn-restored').attempts, 1)
+
+    // Inbox insertion of our own new send is not confirmation and must not trigger another reply.
+    host.events.emit('agent/inbox/inserted', { agent, message: sent })
+    assert.equal(readLedger(file).outbox.find((entry) => entry.runId === 'run-step-missing').status, 'sent')
+    assert.equal(agent.messages.length, 1)
+
+    host.events.emit('session/event', { id: 'sess' }, {
+      type: 'user/message',
+      seq: 10,
+      data: { id: sent.id, role: 'user', source: { kind: COMPLETION_MESSAGE_SOURCE }, content: sent.content },
+    })
+    stored = readLedger(file)
+    byRun = new Map(stored.outbox.map((entry) => [entry.runId, entry]))
+    assert.equal(byRun.get('run-step-missing').status, 'delivered')
+    assert.equal(byRun.get('run-step-missing').messageId, sent.id)
+    assert.equal(byRun.get('run-step-missing').attempts, 2)
+    assert.equal(agent.messages.length, 1, 'confirmation never sends another followup')
+  } finally {
+    host.dispose()
+    fs.rmSync(temp, { recursive: true, force: true })
+  }
+})
+
+test('Host reload supersedes stale interaction and watchdog reminders; late user/message delivery of their old ids neither revives nor rearms them', async () => {
+  const temp = tempDir()
+  const runRecord = doneRun('run-reminder-old', 'old reminder summary', 'old reminder title', {
+    status: 'running',
+    updatedAt: 2500,
+  })
+  const watchdog = {
+    key: 'watchdog:run-reminder-old:1',
+    type: 'watchdog',
+    status: 'sent',
+    sessionId: 'sess',
+    runId: 'run-reminder-old',
+    runIds: ['run-reminder-old'],
+    requestId: '',
+    generation: 1,
+    attempts: 1,
+    createdAt: 3000,
+    updatedAt: 3500,
+    nextAttemptAt: 0,
+    lastError: '',
+    messageId: 'msg-old-watchdog-reminder',
+    deliveredAt: null,
+    codes: ['stalled'],
+  }
+  const interaction = {
+    key: 'interaction:req-old-reminder',
+    type: 'interaction',
+    status: 'sent',
+    sessionId: 'sess',
+    runId: 'run-reminder-old',
+    runIds: ['run-reminder-old'],
+    requestId: 'req-old-reminder',
+    generation: 0,
+    attempts: 1,
+    createdAt: 3000,
+    updatedAt: 3500,
+    nextAttemptAt: 0,
+    lastError: '',
+    messageId: 'msg-old-interaction-reminder',
+    deliveredAt: null,
+    codes: [],
+  }
+  const file = writeLedger(temp, [runRecord], [watchdog, interaction])
+  const agent = fakeAgent()
+  const agents = {
+    live: new Map([['sess', agent]]),
+    list() { return [...this.live.values()] },
+    get(id) { return this.live.get(id) },
+  }
+  const host = createHost({ temp, agents })
+  try {
+    await flush()
+    let stored = readLedger(file)
+    assert.equal(stored.outbox.length, 2)
+    for (const entry of stored.outbox) {
+      assert.equal(entry.status, 'superseded')
+      assert.equal(entry.reason, 'reloaded')
+      assert.equal(entry.messageId, '')
+      assert.equal(entry.attempts, 1)
+      assert.equal(entry.deliveredAt, null)
+    }
+    const run = host.launcher.runs.get('run-reminder-old')
+    assert.equal(run.status, 'interrupted')
+    assert.equal(host.launcher.getRun('run-reminder-old', 'sess').status, 'interrupted')
+    assert.equal(run.warningAutoStopTimer, null)
+    assert.deepEqual(host.launcher.listRequests(run.id, 'sess'), [])
+    assert.equal(agent.messages.length, 0)
+
+    // DSH may still deliver a reminder that was already accepted into its durable inbox before reload.
+    host.events.emit('session/event', { id: 'sess' }, {
+      type: 'user/message',
+      seq: 20,
+      data: {
+        id: 'msg-old-watchdog-reminder',
+        role: 'user',
+        source: { kind: 'antigravity-monitor' },
+        content: [{ type: 'text', text: '[外部运行告警] ' + run.id }],
+      },
+    })
+    host.events.emit('session/event', { id: 'sess' }, {
+      type: 'user/message',
+      seq: 21,
+      data: {
+        id: 'msg-old-interaction-reminder',
+        role: 'user',
+        source: { kind: 'antigravity-monitor-interaction' },
+        content: [{ type: 'text', text: '[外部运行待决请求] ' + run.id }],
+      },
+    })
+    assert.equal(host.launcher.noteNotificationConfirmed('sess', 'msg-old-interaction-reminder', 'antigravity-monitor-interaction'), false)
+    await flush()
+    stored = readLedger(file)
+    for (const entry of stored.outbox) {
+      assert.equal(entry.status, 'superseded')
+      assert.equal(entry.reason, 'reloaded')
+      assert.equal(entry.messageId, '')
+      assert.equal(entry.attempts, 1)
+      assert.equal(entry.deliveredAt, null)
+    }
+    assert.equal(run.status, 'interrupted')
+    assert.equal(run.warningAutoStopTimer, null)
+    assert.equal(run.warningAutoStopCanceled, false)
+    assert.equal(run.notifiedWarningCodes.size, 0)
+    assert.deepEqual(host.launcher.listRequests(run.id, 'sess'), [])
+    assert.equal(agent.messages.length, 0, 'late old reminder delivery never triggers a new followup')
+  } finally {
+    host.dispose()
+    fs.rmSync(temp, { recursive: true, force: true })
+  }
+})

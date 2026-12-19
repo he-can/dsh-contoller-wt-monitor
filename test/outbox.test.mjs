@@ -1522,3 +1522,526 @@ test('pending interaction reminders persist and backoff, are superseded by answe
     fs.rmSync(dir, { recursive: true, force: true })
   }
 })
+
+function persistedDoneRun(id, summary = 'summary ' + id, extra = {}) {
+  return {
+    id,
+    sessionId: 'sess',
+    harness: 'codex',
+    model: 'gpt-5',
+    modelFamily: 'gpt-5',
+    effort: 'high',
+    permission: 'readonly',
+    cwd: 'C:\\work',
+    externalId: 'thread-' + id,
+    startedAt: 1000,
+    updatedAt: 2000,
+    turnCount: 1,
+    status: 'done',
+    errorCode: '',
+    error: '',
+    errorDetail: '',
+    summary,
+    title: 'title ' + id,
+    continuation: { rootRunId: id, round: 1, source: 'start', startedAt: 1000 },
+    ...extra,
+  }
+}
+
+function persistedCompletionEntry({
+  key = 'completion:sess:batch-1',
+  runId = 'run-1',
+  runIds = [runId],
+  status = 'sent',
+  messageId = 'msg-original',
+  attempts = 1,
+  sessionId = 'sess',
+  extra = {},
+} = {}) {
+  return {
+    key,
+    type: 'completion',
+    status,
+    sessionId,
+    runId,
+    runIds,
+    requestId: '',
+    generation: 1,
+    attempts,
+    createdAt: 3000,
+    updatedAt: 3500,
+    nextAttemptAt: 0,
+    lastError: '',
+    messageId,
+    deliveredAt: null,
+    codes: [],
+    batchId: key,
+    ...extra,
+  }
+}
+
+function writeOutboxLedger(dir, { runs, outbox, updatedAt = 4000 }) {
+  const file = path.join(dir, 'subagent-monitor', 'ledger.json')
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, JSON.stringify({
+    schemaVersion: 1,
+    updatedAt,
+    revision: 1,
+    runs,
+    outbox,
+  }, null, 2) + '\n', 'utf8')
+  return file
+}
+
+function makeInboxAwareLauncher({
+  dir,
+  file,
+  clock,
+  calls,
+  history = async () => [],
+  inbox = () => null,
+  timers = null,
+  runners = {},
+}) {
+  return new Launcher({
+    monitor: { sessionCwd: () => dir },
+    config: { launchTimeoutMs: 1800000 },
+    now: () => clock.value,
+    ...(timers ? { timers } : {}),
+    store: new LedgerStore(file, { now: () => clock.value }),
+    runners,
+    notifyCompletion: (sessionId, text, options = {}) => {
+      calls.push({ sessionId, text, options })
+      return { ok: true, messageId: options.messageId, kind: NOTIFICATION_SOURCE_KINDS.completion, accepted: true }
+    },
+    sessionEventsReader: history,
+    sessionInboxReader: inbox,
+  })
+}
+
+test('inbox-aware reload keeps a restored completion messageId (persisted sent or interrupted pending) and confirms the old id without resending', async () => {
+  for (const persistedStatus of ['sent', 'pending']) {
+    const dir = tempDir()
+    const clock = { value: 90000 }
+    const run = persistedDoneRun('run-restored', 'restored answer body')
+    const entry = persistedCompletionEntry({ runId: run.id, status: persistedStatus, messageId: 'msg-restored-original', attempts: 1 })
+    const file = writeOutboxLedger(dir, { runs: [run], outbox: [entry] })
+    const calls = []
+    const readerCalls = []
+    const historyCalls = []
+    const launcher = makeInboxAwareLauncher({
+      dir,
+      file,
+      clock,
+      calls,
+      inbox: (sessionId) => {
+        readerCalls.push(sessionId)
+        return ['msg-other-pending', 'msg-restored-original']
+      },
+      history: async (sessionId) => {
+        historyCalls.push(sessionId)
+        return []
+      },
+    })
+    try {
+      let current = launcher.outbox.get(entry.key)
+      assert.equal(current.status, 'sent', persistedStatus + ': persisted messageId is uncertain, never immediately retryable')
+      assert.equal(current.messageId, 'msg-restored-original')
+      assert.equal(current.attempts, 1)
+
+      const result = await launcher.reconcileOutbox({ force: true })
+      assert.equal(result.checked, 1)
+      assert.equal(result.delivered, 0)
+      assert.equal(result.attempted, 0)
+      assert.equal(calls.length, 0, 'restored durable-inbox notice must not be resent')
+      assert.deepEqual(readerCalls, ['sess'])
+      assert.deepEqual(historyCalls, ['sess'])
+      current = launcher.outbox.get(entry.key)
+      assert.equal(current.status, 'sent')
+      assert.equal(current.messageId, 'msg-restored-original')
+      assert.equal(current.attempts, 1)
+      assert.equal(current.lastError, '')
+      assert.equal(current.nextAttemptAt, 0)
+      let stored = readLedger(file).outbox[0]
+      assert.equal(stored.status, 'sent')
+      assert.equal(stored.messageId, 'msg-restored-original')
+      assert.equal(stored.attempts, 1)
+
+      await launcher.noteAgentAvailable('sess')
+      assert.equal(calls.length, 0, 'agent/created reconciliation also holds the restored id')
+      assert.equal(launcher.outbox.get(entry.key).messageId, 'msg-restored-original')
+      assert.equal(launcher.outbox.get(entry.key).attempts, 1)
+
+      assert.equal(launcher.noteNotificationConfirmed('sess', 'msg-restored-original', NOTIFICATION_SOURCE_KINDS.completion), true)
+      current = launcher.outbox.get(entry.key)
+      assert.equal(current.status, 'delivered')
+      assert.equal(current.messageId, 'msg-restored-original')
+      assert.equal(current.attempts, 1, 'real confirmation never increments attempts')
+      stored = readLedger(file).outbox[0]
+      assert.equal(stored.status, 'delivered')
+      assert.equal(stored.messageId, 'msg-restored-original')
+      assert.equal(stored.attempts, 1)
+      assert.equal(launcher.noteNotificationConfirmed('sess', 'msg-restored-original', NOTIFICATION_SOURCE_KINDS.completion), false)
+
+      const reloadCalls = []
+      const reloaded = makeInboxAwareLauncher({
+        dir,
+        file,
+        clock: { value: 95000 },
+        calls: reloadCalls,
+        inbox: () => [],
+        history: async () => [],
+      })
+      try {
+        await reloaded.reconcileOutbox({ force: true })
+        assert.equal(reloadCalls.length, 0, 'delivered original id stays delivered across another reload')
+        assert.equal(reloaded.outbox.get(entry.key).status, 'delivered')
+        assert.equal(reloaded.outbox.get(entry.key).attempts, 1)
+        assert.equal(reloaded.outbox.get(entry.key).messageId, 'msg-restored-original')
+        assert.equal(readLedger(file).outbox[0].status, 'delivered')
+      } finally {
+        reloaded.stop()
+      }
+    } finally {
+      launcher.stop()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  }
+})
+
+test('inbox-aware reload holds uncertain completions while the live inbox is unavailable and retries once with a fresh id only when a readable inbox no longer holds the old id', async () => {
+  const dir = tempDir()
+  const clock = { value: 90000 }
+  const run = persistedDoneRun('run-not-restored', 'answer that needs redelivery')
+  const entry = persistedCompletionEntry({ runId: run.id, status: 'sent', messageId: 'msg-old-unrestored', attempts: 1 })
+  const file = writeOutboxLedger(dir, { runs: [run], outbox: [entry] })
+  const calls = []
+  let inboxMode = 'null'
+  let readerCalls = 0
+  const launcher = makeInboxAwareLauncher({
+    dir,
+    file,
+    clock,
+    calls,
+    history: async () => [],
+    inbox: () => {
+      readerCalls += 1
+      if (inboxMode === 'throw') throw new Error('live inbox unreadable')
+      if (inboxMode === 'restored') return ['msg-old-unrestored']
+      if (inboxMode === 'empty') return []
+      return null
+    },
+  })
+  try {
+    assert.equal(launcher.outbox.get(entry.key).status, 'sent')
+    assert.equal(launcher.outbox.get(entry.key).messageId, 'msg-old-unrestored')
+
+    // Startup before the live agent/inbox is available (reader returns null): hold, never resend.
+    let result = await launcher.reconcileOutbox({ force: true })
+    assert.equal(result.checked, 1)
+    assert.equal(result.attempted, 0)
+    assert.equal(calls.length, 0)
+    let current = launcher.outbox.get(entry.key)
+    assert.equal(current.status, 'sent')
+    assert.equal(current.messageId, 'msg-old-unrestored')
+    assert.equal(current.attempts, 1)
+    assert.equal(readLedger(file).outbox[0].status, 'sent')
+    assert.equal(readLedger(file).outbox[0].attempts, 1)
+
+    // Reader failure is also unknown: bounded diagnostic, entry still held.
+    inboxMode = 'throw'
+    result = await launcher.reconcileOutbox({ force: true })
+    assert.equal(result.attempted, 0)
+    assert.equal(calls.length, 0)
+    current = launcher.outbox.get(entry.key)
+    assert.equal(current.status, 'sent')
+    assert.equal(current.messageId, 'msg-old-unrestored')
+    assert.equal(current.attempts, 1)
+    assert.ok(launcher.diagnostics.some((line) => line.includes('outbox inbox') && line.includes('live inbox unreadable')))
+
+    // agent/created with the restored pending old id: still sent, no followup and no attempts increment.
+    inboxMode = 'restored'
+    result = await launcher.noteAgentAvailable('sess')
+    assert.equal(result.attempted, 0)
+    assert.equal(calls.length, 0)
+    current = launcher.outbox.get(entry.key)
+    assert.equal(current.status, 'sent')
+    assert.equal(current.messageId, 'msg-old-unrestored')
+    assert.equal(current.attempts, 1)
+
+    // Readable live inbox no longer holds the old id: one retry with a fresh id, then normal confirmation semantics.
+    inboxMode = 'empty'
+    result = await launcher.noteAgentAvailable('sess')
+    assert.equal(result.checked, 1)
+    assert.equal(result.delivered, 0)
+    assert.equal(result.attempted, 1)
+    assert.equal(calls.length, 1)
+    current = launcher.outbox.get(entry.key)
+    assert.equal(current.status, 'sent')
+    assert.equal(current.attempts, 2)
+    assert.ok(current.messageId)
+    assert.notEqual(current.messageId, 'msg-old-unrestored', 'retry uses an independent message id')
+    assert.equal(calls[0].options.messageId, current.messageId)
+    assert.equal(current.lastError, '')
+    let stored = readLedger(file).outbox[0]
+    assert.equal(stored.status, 'sent')
+    assert.equal(stored.attempts, 2)
+    assert.equal(stored.messageId, current.messageId)
+    assert.ok(readerCalls >= 4)
+
+    // The old id can never confirm the rebuilt attempt; only the new id does, without another send.
+    assert.equal(launcher.noteNotificationConfirmed('sess', 'msg-old-unrestored', NOTIFICATION_SOURCE_KINDS.completion), false)
+    assert.equal(current.status, 'sent')
+    assert.equal(launcher.noteNotificationConfirmed('sess', current.messageId, NOTIFICATION_SOURCE_KINDS.completion), true)
+    assert.equal(current.status, 'delivered')
+    assert.equal(current.attempts, 2)
+    assert.equal(calls.length, 1)
+    stored = readLedger(file).outbox[0]
+    assert.equal(stored.status, 'delivered')
+    assert.equal(stored.attempts, 2)
+    assert.equal(stored.messageId, current.messageId)
+
+    const reloadCalls = []
+    const reloaded = makeInboxAwareLauncher({
+      dir,
+      file,
+      clock: { value: 96000 },
+      calls: reloadCalls,
+      inbox: () => [],
+      history: async () => [],
+    })
+    try {
+      await reloaded.reconcileOutbox({ force: true })
+      assert.equal(reloadCalls.length, 0)
+      assert.equal(reloaded.outbox.get(entry.key).status, 'delivered')
+      assert.equal(reloaded.outbox.get(entry.key).attempts, 2)
+    } finally {
+      reloaded.stop()
+    }
+  } finally {
+    launcher.stop()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('history confirmation delivers an uncertain completion even when the live inbox is empty or unavailable', async () => {
+  for (const inboxMode of ['empty', 'unavailable']) {
+    const dir = tempDir()
+    const clock = { value: 90000 }
+    const run = persistedDoneRun('run-history-wins', 'history confirmed answer')
+    const entry = persistedCompletionEntry({ runId: run.id, status: 'sent', messageId: 'msg-history-confirmed', attempts: 1 })
+    const file = writeOutboxLedger(dir, { runs: [run], outbox: [entry] })
+    const calls = []
+    const launcher = makeInboxAwareLauncher({
+      dir,
+      file,
+      clock,
+      calls,
+      inbox: () => (inboxMode === 'empty' ? [] : null),
+      history: async () => [
+        { type: 'assistant/message', data: { id: 'other' } },
+        { type: 'user/message', data: { id: 'msg-history-confirmed', role: 'user', source: { kind: NOTIFICATION_SOURCE_KINDS.completion }, content: [] } },
+      ],
+    })
+    try {
+      assert.equal(launcher.outbox.get(entry.key).status, 'sent')
+      const result = await launcher.reconcileOutbox({ force: true })
+      assert.equal(result.checked, 1)
+      assert.equal(result.delivered, 1)
+      assert.equal(result.attempted, 0)
+      assert.equal(calls.length, 0, inboxMode + ': persisted history confirmation prevents resend')
+      const current = launcher.outbox.get(entry.key)
+      assert.equal(current.status, 'delivered')
+      assert.equal(current.messageId, 'msg-history-confirmed')
+      assert.equal(current.attempts, 1)
+      const stored = readLedger(file).outbox[0]
+      assert.equal(stored.status, 'delivered')
+      assert.equal(stored.messageId, 'msg-history-confirmed')
+      assert.equal(stored.attempts, 1)
+    } finally {
+      launcher.stop()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  }
+})
+
+test('inbox-aware reload never resends already delivered Codex or Antigravity completions with attempts=1', async () => {
+  const dir = tempDir()
+  const clock = { value: 90000 }
+  const runs = [
+    persistedDoneRun('run-codex-delivered', 'codex done summary', { harness: 'codex' }),
+    persistedDoneRun('run-anti-delivered', 'antigravity done summary', { harness: 'antigravity', model: 'gemini-4-neon' }),
+  ]
+  const outbox = [
+    persistedCompletionEntry({
+      key: 'completion:sess:codex-delivered',
+      runId: runs[0].id,
+      status: 'delivered',
+      messageId: 'msg-codex-delivered',
+      attempts: 1,
+      extra: { deliveredAt: 3600 },
+    }),
+    persistedCompletionEntry({
+      key: 'completion:sess:anti-delivered',
+      runId: runs[1].id,
+      status: 'delivered',
+      messageId: 'msg-anti-delivered',
+      attempts: 1,
+      extra: { deliveredAt: 3700 },
+    }),
+  ]
+  const file = writeOutboxLedger(dir, { runs, outbox })
+  const calls = []
+  const launcher = makeInboxAwareLauncher({
+    dir,
+    file,
+    clock,
+    calls,
+    inbox: () => [],
+    history: async () => [],
+  })
+  try {
+    for (const entry of launcher.outbox.values()) {
+      assert.equal(entry.status, 'delivered')
+      assert.equal(entry.attempts, 1)
+    }
+    const result = await launcher.reconcileOutbox({ force: true })
+    assert.equal(result.checked, 0, 'delivered entries are not uncertain')
+    assert.equal(result.delivered, 0)
+    assert.equal(result.attempted, 0)
+    assert.equal(calls.length, 0)
+    const stored = readLedger(file).outbox
+    assert.equal(stored.length, 2)
+    for (const entry of stored) {
+      assert.equal(entry.status, 'delivered')
+      assert.equal(entry.attempts, 1)
+    }
+    assert.equal(stored.find((entry) => entry.runId === runs[0].id).messageId, 'msg-codex-delivered')
+    assert.equal(stored.find((entry) => entry.runId === runs[1].id).messageId, 'msg-anti-delivered')
+  } finally {
+    launcher.stop()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('inbox-aware empty-inbox retry of a sent multi-run batch drops its consumed run and keeps only the remaining run', async () => {
+  const dir = tempDir()
+  const clock = { value: 90000 }
+  const first = persistedDoneRun('run-keep-first', 'consumed first summary')
+  const second = persistedDoneRun('run-keep-second', 'remaining second summary')
+  const entry = persistedCompletionEntry({
+    key: 'completion:sess:multi-consumed',
+    runId: first.id,
+    runIds: [first.id, second.id],
+    status: 'sent',
+    messageId: 'msg-multi-original',
+    attempts: 1,
+    extra: { suppressedRunIds: [first.id] },
+  })
+  const file = writeOutboxLedger(dir, { runs: [first, second], outbox: [entry] })
+  const calls = []
+  const launcher = makeInboxAwareLauncher({
+    dir,
+    file,
+    clock,
+    calls,
+    inbox: () => [],
+    history: async () => [],
+  })
+  try {
+    assert.equal(launcher.outbox.get(entry.key).status, 'sent')
+    const result = await launcher.reconcileOutbox({ force: true })
+    assert.equal(result.attempted, 1)
+    assert.equal(calls.length, 1)
+    const text = calls[0].text
+    assert.ok(text.includes(second.id))
+    assert.ok(text.includes('remaining second summary'))
+    assert.equal(text.includes(first.id), false)
+    assert.equal(text.includes('consumed first summary'), false)
+    let current = launcher.outbox.get(entry.key)
+    assert.equal(current.status, 'sent')
+    assert.equal(current.attempts, 2)
+    assert.notEqual(current.messageId, 'msg-multi-original')
+    assert.deepEqual(current.runIds, [second.id])
+    assert.equal(current.runId, second.id)
+    assert.equal((current.suppressedRunIds || []).length, 0)
+    let stored = readLedger(file).outbox[0]
+    assert.equal(stored.status, 'sent')
+    assert.equal(stored.attempts, 2)
+    assert.deepEqual(stored.runIds, [second.id])
+    assert.equal(stored.suppressedRunIds ?? undefined, undefined)
+    assert.equal(stored.messageId, current.messageId)
+    assert.equal(launcher.noteNotificationConfirmed('sess', current.messageId, NOTIFICATION_SOURCE_KINDS.completion), true)
+    current = launcher.outbox.get(entry.key)
+    assert.equal(current.status, 'delivered')
+    assert.deepEqual(current.runIds, [second.id])
+    stored = readLedger(file).outbox[0]
+    assert.equal(stored.status, 'delivered')
+    assert.equal(stored.attempts, 2)
+  } finally {
+    launcher.stop()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('inbox-held completions still requeue on discard or dispose and only deliver the fresh attempt', async () => {
+  for (const action of ['discard', 'dispose']) {
+    const dir = tempDir()
+    const clock = { value: 90000 }
+    const fake = createFakeTimers()
+    const run = persistedDoneRun('run-' + action, action + ' answer body')
+    const entry = persistedCompletionEntry({ runId: run.id, status: 'sent', messageId: 'msg-held-' + action, attempts: 1 })
+    const file = writeOutboxLedger(dir, { runs: [run], outbox: [entry] })
+    const calls = []
+    let inboxIds = ['msg-held-' + action]
+    const launcher = makeInboxAwareLauncher({
+      dir,
+      file,
+      clock,
+      calls,
+      timers: fake.timers,
+      inbox: () => inboxIds,
+      history: async () => [],
+    })
+    try {
+      await launcher.reconcileOutbox({ force: true })
+      assert.equal(calls.length, 0)
+      assert.equal(launcher.outbox.get(entry.key).status, 'sent')
+      assert.equal(launcher.outbox.get(entry.key).messageId, 'msg-held-' + action)
+
+      const requeued = action === 'discard'
+        ? launcher.noteNotificationDiscarded('sess', 'msg-held-' + action, NOTIFICATION_SOURCE_KINDS.completion)
+        : launcher.noteAgentDisposed('sess')
+      assert.equal(requeued, true)
+      let current = launcher.outbox.get(entry.key)
+      assert.equal(current.status, 'pending')
+      assert.equal(current.messageId, '')
+      assert.equal(current.attempts, 1)
+      assert.equal(current.lastError, action === 'discard' ? 'message_discarded' : 'agent_disposed')
+      assert.equal(current.nextAttemptAt, clock.value + OUTBOX_RETRY_BASE_MS)
+      assert.equal(fake.pendingTimeouts(OUTBOX_RETRY_BASE_MS).length, 1)
+      assert.equal(readLedger(file).outbox[0].status, 'pending')
+
+      inboxIds = []
+      clock.value += OUTBOX_RETRY_BASE_MS
+      assert.equal(fake.fireWhere((handle) => handle.ms === OUTBOX_RETRY_BASE_MS), 1)
+      assert.equal(calls.length, 1)
+      current = launcher.outbox.get(entry.key)
+      assert.equal(current.status, 'sent')
+      assert.equal(current.attempts, 2)
+      assert.ok(current.messageId)
+      assert.notEqual(current.messageId, 'msg-held-' + action)
+      assert.equal(calls[0].options.messageId, current.messageId)
+      assert.equal(launcher.noteNotificationConfirmed('sess', 'msg-held-' + action, NOTIFICATION_SOURCE_KINDS.completion), false)
+      assert.equal(current.status, 'sent')
+      assert.equal(launcher.noteNotificationConfirmed('sess', current.messageId, NOTIFICATION_SOURCE_KINDS.completion), true)
+      current = launcher.outbox.get(entry.key)
+      assert.equal(current.status, 'delivered')
+      assert.equal(current.attempts, 2)
+      assert.equal(readLedger(file).outbox[0].status, 'delivered')
+    } finally {
+      launcher.stop()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  }
+})
