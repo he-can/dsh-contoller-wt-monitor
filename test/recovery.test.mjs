@@ -64,20 +64,22 @@ function savedDefaults({ allowSubagents = false, maxDepth = 0, maxConcurrent = 2
   }
 }
 
-test('conversation listing combines ledger history and live runs once per session without writing state', () => {
+test('conversation listing groups runs by external conversation (harness + externalId) without mixing harnesses or writing state', () => {
   const now = 9000
   const archived = (id, sessionId, updatedAt, extra = {}) => ({
-    id, sessionId, harness: 'codex', status: 'done', startedAt: 10, updatedAt, title: id, ...extra,
+    id, sessionId, harness: 'codex', status: 'done', startedAt: updatedAt - 10, updatedAt, title: id, ...extra,
   })
   let writes = 0
   const launcher = new Launcher({
     now: () => now,
     store: {
       load: () => ({ schemaVersion: 2, outbox: [], runs: [
-        archived('current-old', 'current', 20),
-        archived('project-first', 'project', 80),
-        archived('project-latest', 'project', 200, { cwd: 'C:\\private\\client-worktree\\', workspace: { mode: 'worktree' } }),
-        archived('restarted', 'other', 90, { status: 'running', cwd: '/private/repo/' }),
+        archived('current-old', 'current', 20, { externalId: 'ext-current', prompt: 'SECRET_PROMPT' }),
+        archived('current-earlier', 'current', 15, { externalId: 'ext-current' }),
+        archived('current-agy', 'current', 30, { harness: 'antigravity', externalId: 'agy-current' }),
+        archived('project-first', 'project', 80, { externalId: 'thread-a' }),
+        archived('project-latest', 'project', 200, { externalId: 'thread-a', cwd: 'C:\\private\\client-worktree\\', workspace: { mode: 'worktree' } }),
+        archived('restarted', 'other', 90, { status: 'running', cwd: '/private/repo/', externalId: 'ext-other' }),
       ] }),
       save: () => { writes += 1 },
     },
@@ -85,17 +87,32 @@ test('conversation listing combines ledger history and live runs once per sessio
   // Hydration can reconcile a stale running record once. Listing is strictly read-only.
   const previousWrites = writes
   const previousRevision = launcher.revision
-  launcher.runs.set('project-live', archived('project-live', 'project', 100, { status: 'running' }))
-  launcher.runs.set('new-live', archived('fresh', 'new', 100, { status: 'failed', cwd: '/', lastActivityAt: 240 }))
-  assert.deepEqual(launcher.listConversations('current').conversations.map(item => ({
-    id: item.sessionId, title: item.title, workspace: item.workspace, count: item.runCount,
-    running: item.runningCount, status: item.status, current: item.isCurrent, worktree: item.worktree,
-  })), [
-    { id: 'current', title: 'current-old', workspace: '', count: 1, running: 0, status: 'done', current: true, worktree: false },
-    { id: 'new', title: 'fresh', workspace: '', count: 1, running: 0, status: 'failed', current: false, worktree: false },
-    { id: 'project', title: 'project-latest', workspace: 'client-worktree', count: 3, running: 1, status: 'running', current: false, worktree: true },
-    { id: 'other', title: 'restarted', workspace: 'repo', count: 1, running: 0, status: 'interrupted', current: false, worktree: false },
+  launcher.runs.set('project-live', archived('project-live', 'project', 100, { status: 'running', externalId: 'thread-a' }))
+  launcher.runs.set('project-other', archived('project-other', 'project', 60, { externalId: 'thread-b' }))
+  launcher.runs.set('project-agy', archived('project-agy', 'project', 70, { harness: 'antigravity', externalId: 'thread-a' }))
+  launcher.runs.set('new-live', archived('new-live', 'fresh', 100, { status: 'failed', cwd: '/', lastActivityAt: 240 }))
+
+  const rows = launcher.listConversations('current').conversations.map(item => ({
+    conversationId: item.conversationId, session: item.sessionId, title: item.title, workspace: item.workspace,
+    count: item.runCount, running: item.runningCount, status: item.status, current: item.isCurrent,
+    harness: item.harness, model: item.model, worktree: item.worktree,
+  }))
+  assert.deepEqual(rows.map(item => item.conversationId), [
+    'antigravity:agy-current', 'codex:ext-current', 'codex:new-live', 'codex:thread-a',
+    'codex:ext-other', 'antigravity:thread-a', 'codex:thread-b',
   ])
+  assert.deepEqual(rows, [
+    { conversationId: 'antigravity:agy-current', session: 'current', title: 'current-agy', workspace: '', count: 1, running: 0, status: 'done', current: true, harness: 'antigravity', model: '', worktree: false },
+    { conversationId: 'codex:ext-current', session: 'current', title: 'current-earlier', workspace: '', count: 2, running: 0, status: 'done', current: true, harness: 'codex', model: '', worktree: false },
+    { conversationId: 'codex:new-live', session: 'fresh', title: 'new-live', workspace: '', count: 1, running: 0, status: 'failed', current: false, harness: 'codex', model: '', worktree: false },
+    { conversationId: 'codex:thread-a', session: 'project', title: 'project-first', workspace: 'client-worktree', count: 3, running: 1, status: 'running', current: false, harness: 'codex', model: '', worktree: true },
+    { conversationId: 'codex:ext-other', session: 'other', title: 'restarted', workspace: 'repo', count: 1, running: 0, status: 'interrupted', current: false, harness: 'codex', model: '', worktree: false },
+    { conversationId: 'antigravity:thread-a', session: 'project', title: 'project-agy', workspace: '', count: 1, running: 0, status: 'done', current: false, harness: 'antigravity', model: '', worktree: false },
+    { conversationId: 'codex:thread-b', session: 'project', title: 'project-other', workspace: '', count: 1, running: 0, status: 'done', current: false, harness: 'codex', model: '', worktree: false },
+  ])
+  assert.equal(rows.filter(item => item.session === 'current').every(item => item.current), true)
+  assert.equal(rows.filter(item => item.session !== 'current').some(item => item.current), false)
+  assert.doesNotMatch(JSON.stringify(rows), /SECRET_PROMPT/)
   assert.equal(writes, previousWrites)
   assert.equal(launcher.revision, previousRevision)
   assert.deepEqual(new Launcher({ now: () => now }).listConversations('current'), {

@@ -12,6 +12,7 @@ import { conversationFixture, conversationHostCSS, conversationHostMarkup } from
 const source = fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8')
 const flush = () => new Promise(resolve => setImmediate(resolve))
 const reply = data => ({ ok: true, status: 200, json: async () => data })
+const stateOf = (url, states) => states[new URL(url, 'http://localhost').searchParams.get('sessionId')]
 
 function loadClient(fetch) {
   let active
@@ -76,14 +77,13 @@ const byClass = (tree, name) => find(tree, node => node.props.className?.split('
 const nodeText = tree => Array.isArray(tree) ? tree.map(nodeText).join('') :
   tree?.type ? nodeText(tree.children) : typeof tree === 'string' || typeof tree === 'number' ? String(tree) : ''
 
-test('conversation navigation groups ledger entries, searches titles and folders, and scopes the selected view', async () => {
+test('conversation navigation lists one entry per harness + externalId conversation, searches, and scopes the selected view', async () => {
   for (const lang of ['zh', 'en']) {
     const { list, states } = conversationFixture(lang)
     const calls = []
     const app = loadClient(async (url, init) => {
       calls.push({ url, signal: init.signal })
-      if (url.includes('/conversations')) return reply(list)
-      return reply(url.includes('sessionId=current') ? states.current : states.history)
+      return reply(url.includes('/conversations') ? list : stateOf(url, states))
     })
     const t = translate(app[lang])
     const workspace = app.mount(app.ConversationWorkspace, { monitorSessionId: 'current', t })
@@ -114,12 +114,31 @@ test('conversation navigation groups ledger entries, searches titles and folders
     assert.equal(byClass(sidebar, 'agm-conversation-group').length, 3)
     assert.equal(byClass(sidebar, 'agm-conversation-row').length, 6)
     assert.match(nodeText(find(sidebar, node => node.type === 'h3')[0]), /design-system3/)
-    assert.equal(byClass(sidebar, 'agm-conversation-row')[0].props['aria-current'], 'true')
+
+    const items = listNode.props.conversations
+    const currentItems = items.filter(item => item.sessionId === 'current')
+    assert.equal(currentItems.length, 2, 'one DSH session owns the Codex conversation and the Antigravity conversation separately')
+    assert.deepEqual(currentItems.map(item => item.harness).sort(), ['antigravity', 'codex'])
+    assert.deepEqual(currentItems.map(item => item.conversationId).sort(), ['antigravity:agy-thread-current', 'codex:codex-thread-current'])
+    assert.ok(currentItems.every(item => item.isCurrent === true))
+    assert.ok(items.filter(item => item.sessionId !== 'current').every(item => item.isCurrent === false))
+
+    const rows = byClass(sidebar, 'agm-conversation-row')
+    assert.equal(rows[0].props['aria-current'], 'true')
+    assert.match(nodeText(rows[0]), /Codex/)
+    assert.match(nodeText(rows[0]), /gpt-5\.4/)
+    assert.doesNotMatch(nodeText(rows[0]), /Antigravity|Gemini/)
+    assert.match(nodeText(rows[1]), /Antigravity/)
+    assert.match(nodeText(rows[1]), /Gemini 3\.1 Pro/)
+    assert.doesNotMatch(nodeText(rows[1]), /Codex|gpt-5\.4/)
+    assert.ok(nodeText(rows[0]).includes(t('conversations.runs', { count: 2 })), 'two runs of the same external thread share one row')
+    assert.ok(nodeText(rows[1]).includes(t('conversations.runs', { count: 1 })))
     assert.ok(nodeText(sidebar).includes(t('conversations.current')))
     assert.equal(nodeText(sidebar).includes('sessionId'), false)
     assert.deepEqual([...new Set(byClass(sidebar, 'agm-conversation-dot').map(dot => dot.props['data-status']))], [
       'running', 'done', 'failed', 'interrupted',
     ])
+
     const search = find(sidebar, node => node.type === 'input')[0]
     assert.equal(search.props.placeholder, t('conversations.search'))
     search.props.onChange({ target: { value: ' DOCS-PORTAL ' } })
@@ -133,37 +152,71 @@ test('conversation navigation groups ledger entries, searches titles and folders
     assert.ok(nodeText(sidebarList.render({ ...listNode.props, conversations: [] })).includes(t('conversations.noResults')))
     search.props.onChange({ target: { value: '' } })
     assert.ok(nodeText(sidebarList.render({ ...listNode.props, conversations: [] })).includes(t('conversations.empty')))
-    const absentCurrent = sidebarList.render({ ...listNode.props, conversations: list.conversations.slice(1), selectedId: 'history' })
-    const currentLink = byClass(absentCurrent, 'agm-conversation-current-link')[0]
+    const away = sidebarList.render({ ...listNode.props, selectedId: list.conversations[2].conversationId })
+    const currentLink = byClass(away, 'agm-conversation-current-link')[0]
     assert.equal(nodeText(currentLink), t('conversations.current'))
     currentLink.props.onClick()
 
     const content = () => find(tree, node => node.type === app.ConversationRuns)[0]
+    assert.equal(content().props.conversationId, 'codex:codex-thread-current')
     assert.equal(content().props.sessionId, 'current')
     assert.equal(byClass(tree, 'agm-conversation-layout')[0].props['data-view'], 'content')
     byClass(tree, 'agm-conversation-back')[0].props.onClick()
     tree = workspace.render()
     assert.equal(byClass(tree, 'agm-conversation-layout')[0].props['data-view'], 'list')
-    assert.equal(content().props.sessionId, 'current')
+    assert.equal(content().props.conversationId, 'codex:codex-thread-current')
+
     byClass(sidebarList.render(), 'agm-conversation-row')[1].props.onClick()
     tree = workspace.render()
     assert.equal(byClass(tree, 'agm-conversation-layout')[0].props['data-view'], 'content')
-    assert.equal(content().props.key, 'history', 'selection mounts a separate subtree for the cards and their details')
+    assert.equal(content().props.conversationId, 'antigravity:agy-thread-current')
+    assert.equal(content().props.key, 'antigravity:agy-thread-current')
     assert.equal(find(tree, node => node.type.name === 'DefaultsForm')[0].props.monitorSessionId, 'current')
-    assert.equal(byClass(tree, 'agm-conversation-context').length, 0, 'switching sessions clears the previous home context')
+    assert.equal(byClass(tree, 'agm-conversation-context').length, 0, 'switching conversations hides the previous conversation context immediately')
+    const antigravity = app.mount(app.ConversationRuns, content().props)
+    assert.equal(find(antigravity.render(), node => node.type === app.RunCard).length, 1)
+    await flush()
+    const antigravityCards = find(antigravity.render(), node => node.type === app.RunCard)
+    assert.equal(antigravityCards.length, 1)
+    assert.equal(antigravityCards[0].props.run.harness, 'antigravity')
+    assert.equal(antigravityCards[0].props.run.conversationId, 'antigravity:agy-thread-current')
+    assert.equal(antigravityCards[0].props.monitorSessionId, 'current')
+    antigravity.unmount()
+
+    byClass(sidebarList.render(), 'agm-conversation-row')[0].props.onClick()
+    tree = workspace.render()
+    assert.equal(content().props.conversationId, 'codex:codex-thread-current')
+    assert.match(nodeText(byClass(tree, 'agm-conversation-context')[0] || ''), /9\.7%/)
+    const codex = app.mount(app.ConversationRuns, content().props)
+    codex.render()
+    await flush()
+    const codexCards = find(codex.render(), node => node.type === app.RunCard)
+    assert.equal(codexCards.length, 2)
+    assert.ok(codexCards.every(card => card.props.run.harness === 'codex'))
+    assert.deepEqual([...codexCards].map(card => card.props.run.conversationId), ['codex:codex-thread-current', 'codex:codex-thread-current'])
+    codex.unmount()
+
+    byClass(sidebarList.render(), 'agm-conversation-row')[2].props.onClick()
+    tree = workspace.render()
+    assert.equal(content().props.conversationId, 'codex:codex-thread-history')
+    assert.equal(content().props.sessionId, 'history')
+    assert.equal(byClass(tree, 'agm-conversation-context').length, 0, 'leaving the session hides its context immediately')
     await flush()
     tree = workspace.render()
     const history = app.mount(app.ConversationRuns, content().props)
-    const cards = find(history.render(), node => node.type === app.RunCard)
-    assert.equal(cards.length, 1)
-    assert.equal(cards[0].props.monitorSessionId, 'history')
-    assert.deepEqual(calls.map(({ url }) => url), [
-      '/antigravity-monitor/conversations?sessionId=current',
+    history.render()
+    await flush()
+    const historyCards = find(history.render(), node => node.type === app.RunCard)
+    assert.equal(historyCards.length, 1)
+    assert.equal(historyCards[0].props.run.conversationId, 'codex:codex-thread-history')
+    assert.equal(historyCards[0].props.monitorSessionId, 'history')
+    history.unmount()
+
+    assert.deepEqual(calls.map(({ url }) => url).filter(url => url.includes('/state')), [
       '/antigravity-monitor/state?sessionId=current',
       '/antigravity-monitor/state?sessionId=history',
     ])
     assert.equal([...app.scheduled.values()].some(({ delay }) => delay === 2000), true)
-    history.unmount()
     workspace.unmount()
     assert.equal(app.scheduled.size, 0)
   }
@@ -203,10 +256,11 @@ test('top context picks the newest running context, else the first valid context
   assert.equal(app.contextUsageInfo({ used: 70, window: 100, percent: 70 }).level, 'warn')
 })
 
-test('workspace top context follows the selected session state, shows a loading gap, and updates after refresh', async () => {
+test('workspace top context follows the selected conversation state, shows a loading gap, and updates after refresh', async () => {
   const { list, states } = conversationFixture('en')
   states.history.runs[0].context = { used: 50000, window: 100000, percent: 50 }
   states.current.runs[0].context = { used: 12400, window: 128000, percent: 9.7 }
+  states.current.runs[2].context = { used: 30000, window: 100000, percent: 30 }
   const app = loadClient(async url => {
     if (url.includes('/conversations')) return reply(list)
     return reply(url.includes('sessionId=history') ? states.history : states.current)
@@ -218,13 +272,16 @@ test('workspace top context follows the selected session state, shows a loading 
   let tree = workspace.render()
   const topText = tree => nodeText(byClass(tree, 'agm-conversation-context')[0] || '')
   assert.match(topText(tree), /9\.7%/)
-  find(tree, node => node.type === app.ConversationList)[0].props.onSelect('history')
+  find(tree, node => node.type === app.ConversationList)[0].props.onSelect('antigravity:agy-thread-current')
   tree = workspace.render()
-  assert.equal(byClass(tree, 'agm-conversation-context').length, 0, 'leaving the session hides its context immediately')
+  assert.match(topText(tree), /30%/, 'top context comes from the selected conversation runs')
+  find(tree, node => node.type === app.ConversationList)[0].props.onSelect('codex:codex-thread-history')
+  tree = workspace.render()
+  assert.equal(byClass(tree, 'agm-conversation-context').length, 0, 'leaving the conversation hides its context immediately')
   await flush()
   tree = workspace.render()
   assert.match(topText(tree), /50%/)
-  find(tree, node => node.type === app.ConversationList)[0].props.onSelect('current')
+  find(tree, node => node.type === app.ConversationList)[0].props.onSelect('codex:codex-thread-current')
   tree = workspace.render()
   assert.equal(byClass(tree, 'agm-conversation-context').length, 0)
   await flush()
@@ -261,48 +318,118 @@ test('sidebar RunCards drop the bottom context block while panel RunCards keep t
   panel.unmount()
 })
 
-test('current log-only fallback survives switching and a discarded state response cannot publish stale data', async () => {
+test('the default selection is the newest conversation of the current DSH session, else the first listed conversation', async () => {
+  for (const lang of ['zh', 'en']) {
+    const { list, states } = conversationFixture(lang)
+    const app = loadClient(async url => reply(url.includes('/conversations')
+      ? { ...list, conversations: [...list.conversations].reverse() } : stateOf(url, states)))
+    const t = translate(app[lang])
+    const workspace = app.mount(app.ConversationWorkspace, { monitorSessionId: 'current', t })
+    workspace.render()
+    await flush()
+    let tree = workspace.render()
+    let content = () => find(tree, node => node.type === app.ConversationRuns)[0]
+    assert.equal(content().props.conversationId, 'codex:codex-thread-current', 'newest current-session conversation wins over list order')
+    workspace.unmount()
+
+    const other = loadClient(async url => reply(url.includes('/conversations')
+      ? { ...list, conversations: list.conversations.filter(item => item.sessionId !== 'current') } : stateOf(url, states)))
+    const noCurrent = other.mount(other.ConversationWorkspace, { monitorSessionId: 'current', t: translate(other[lang]) })
+    noCurrent.render()
+    await flush()
+    tree = noCurrent.render()
+    content = () => find(tree, node => node.type === other.ConversationRuns)[0]
+    assert.equal(content().props.conversationId, 'codex:codex-thread-history', 'without a current-session conversation the first listed entry is selected')
+    assert.equal(content().props.sessionId, 'history')
+    noCurrent.unmount()
+  }
+})
+
+test('a log-only current session gets fallback conversations grouped by conversation id instead of one mixed row', async () => {
+  const { list, states } = conversationFixture('en')
+  const calls = []
+  const app = loadClient(async (url, init) => {
+    calls.push({ url, signal: init.signal })
+    if (url.includes('conversations')) return reply({ ...list, conversations: [] })
+    return reply(stateOf(url, states))
+  })
+  const t = translate(app.en)
+  const workspace = app.mount(app.ConversationWorkspace, { monitorSessionId: 'current', t })
+  workspace.render()
+  await flush()
+  const content = tree => find(tree, node => node.type === app.ConversationRuns)[0]
+  const bootstrap = app.mount(app.ConversationRuns, content(workspace.render()).props)
+  assert.equal(content(workspace.render()).props.conversationId, '')
+  assert.equal(content(workspace.render()).props.sessionId, 'current')
+  bootstrap.render()
+  await flush()
+  bootstrap.render()
+  let tree = workspace.render()
+  assert.match(nodeText(byClass(tree, 'agm-conversation-context')[0] || ''), /9\.7%/, 'fallback conversation shows the top context from its state runs')
+  const listNode = tree => find(tree, node => node.type === app.ConversationList)[0]
+  const fallbacks = listNode(tree).props.conversations
+  assert.equal(fallbacks.length, 2, 'state runs from the same DSH session split into two conversation entries')
+  assert.deepEqual([...fallbacks].map(item => item.conversationId).sort(), ['antigravity:agy-thread-current', 'codex:codex-thread-current'])
+  assert.deepEqual([...fallbacks].map(item => item.harness).sort(), ['antigravity', 'codex'])
+  assert.ok(fallbacks.every(item => item.isCurrent === true && item.sessionId === 'current'))
+  const [fallback] = fallbacks
+  assert.equal(fallback.conversationId, 'codex:codex-thread-current')
+  assert.equal(fallback.title, states.current.runs[0].title)
+  assert.equal(fallback.runCount, 2)
+  assert.equal(content(tree).props.conversationId, 'codex:codex-thread-current')
+
+  listNode(tree).props.onSelect('antigravity:agy-thread-current')
+  tree = workspace.render()
+  assert.equal(content(tree).props.conversationId, 'antigravity:agy-thread-current')
+  assert.equal(content(tree).props.sessionId, 'current')
+  assert.equal(byClass(tree, 'agm-conversation-context').length, 0)
+  bootstrap.unmount()
+  workspace.unmount()
+})
+
+test('switching conversations aborts the previous state request and a late response cannot leak into the new selection', async () => {
   const { list, states } = conversationFixture('en')
   const calls = []
   let finish
   const app = loadClient(async (url, init) => {
     calls.push({ url, signal: init.signal })
-    if (url.includes('conversations')) return reply({ ...list, conversations: list.conversations.slice(1) })
+    if (url.includes('conversations')) return reply(list)
     if (url.endsWith('current')) return reply(states.current)
     return new Promise(resolve => { finish = resolve })
   })
   const t = translate(app.en)
   const workspace = app.mount(app.ConversationWorkspace, { monitorSessionId: 'current', t })
-  const listNode = tree => find(tree, node => node.type === app.ConversationList)[0]
-  const content = tree => find(tree, node => node.type === app.ConversationRuns)[0]
   workspace.render()
   await flush()
   let tree = workspace.render()
-  const current = app.mount(app.ConversationRuns, content(tree).props)
+  const content = () => find(tree, node => node.type === app.ConversationRuns)[0]
+  const current = app.mount(app.ConversationRuns, content().props)
   current.render()
-  tree = workspace.render()
-  const [fallback] = listNode(tree).props.conversations
-  assert.equal(fallback.sessionId, 'current')
-  assert.equal(fallback.isCurrent, true)
-  assert.equal(fallback.title, states.current.runs[0].title)
-  listNode(tree).props.onSelect('history')
+  await flush()
+  assert.equal(find(current.render(), node => node.type === app.RunCard).length, 2)
   current.unmount()
+
+  find(tree, node => node.type === app.ConversationList)[0].props.onSelect('codex:codex-thread-history')
   tree = workspace.render()
-  const historySignal = calls.at(-1).signal
-  const history = app.mount(app.ConversationRuns, content(tree).props)
+  const history = app.mount(app.ConversationRuns, content().props)
   history.render()
-  listNode(tree).props.onSelect('current')
+  assert.equal(content().props.conversationId, 'codex:codex-thread-history')
+  assert.ok(calls.at(-1).signal.aborted === false)
+  const historySignal = calls.at(-1).signal
   history.unmount()
+
+  find(tree, node => node.type === app.ConversationList)[0].props.onSelect('codex:codex-thread-current')
   tree = workspace.render()
-  assert.ok(historySignal.aborted)
+  assert.equal(historySignal.aborted, true, 'leaving the conversation aborts its in-flight state request')
   finish(reply(states.history))
   await flush()
-  assert.equal(content(workspace.render()).props.sessionId, 'current')
-  assert.equal(app.scheduled.size, 2, 'the stale state request did not restart its timer')
+  assert.equal(content().props.conversationId, 'codex:codex-thread-current')
+  assert.equal(content().props.sessionId, 'current')
+  assert.equal(app.scheduled.size, 2, 'the discarded request did not add a polling timer')
   workspace.unmount()
 })
 
-test('selected session owns details, stop and answers, and leaving clears an open details cycle', async () => {
+test('selected conversation owns details, stop and answers, and leaving clears an open details cycle', async () => {
   const { list, states } = conversationFixture('en')
   const pending = {
     requestId: 'approval', runId: 'history', harness: 'codex', kind: 'commandApproval', type: 'approval',
@@ -310,14 +437,18 @@ test('selected session owns details, stop and answers, and leaving clears an ope
     options: [{ id: 'accept', label: 'Approve once', kind: 'allow' }],
   }
   const active = {
-    ...states.current.runs[0], key: states.history.runs[0].key, launchId: 'history', requests: [pending],
+    ...states.current.runs[0], conversationId: 'codex:codex-thread-history',
+    key: 'launch:history', launchId: 'history', requests: [pending],
   }
   const calls = []
   let finishDetails
   const app = loadClient(async (url, init) => {
     calls.push({ url, signal: init.signal, body: init.body && JSON.parse(init.body) })
     if (url.includes('/conversations')) return reply(list)
-    if (url.includes('/state')) return reply({ ...states.history, runs: [active] })
+    if (url.includes('/state')) {
+      return reply(new URL(url, 'http://localhost').searchParams.get('sessionId') === 'history'
+        ? { ...states.history, runs: [active] } : states.current)
+    }
     if (url.includes('/details')) return new Promise(resolve => { finishDetails = resolve })
     return reply({ ok: true })
   })
@@ -328,7 +459,7 @@ test('selected session owns details, stop and answers, and leaving clears an ope
   tree = workspace.render()
   const nav = () => find(tree, node => node.type === app.ConversationList)[0]
   const content = () => find(tree, node => node.type === app.ConversationRuns)[0]
-  nav().props.onSelect('history')
+  nav().props.onSelect('codex:codex-thread-history')
   tree = workspace.render()
   await flush()
   tree = workspace.render()
@@ -354,7 +485,7 @@ test('selected session owns details, stop and answers, and leaving clears an ope
   await byClass(approval.render(), 'agm-choice-btn')[0].props.onClick()
   assert.equal(calls.at(-1).url, '/antigravity-monitor/answer')
   assert.equal(calls.at(-1).body.sessionId, 'history')
-  nav().props.onSelect('current')
+  nav().props.onSelect('codex:codex-thread-current')
   approval.unmount()
   pendingView.unmount()
   panel.unmount()
@@ -363,7 +494,7 @@ test('selected session owns details, stop and answers, and leaving clears an ope
   assert.equal(detailsSignal.aborted, true)
   finishDetails(reply({ revision: 1, items: [] }))
   tree = workspace.render()
-  assert.equal(content().props.key, 'current')
+  assert.equal(content().props.key, 'codex:codex-thread-current')
   await flush()
   tree = workspace.render()
   const current = app.mount(content().type, content().props)

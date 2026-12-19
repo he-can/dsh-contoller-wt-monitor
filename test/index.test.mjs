@@ -197,7 +197,7 @@ test('Conversations route returns only owner-visible navigation metadata and val
     const empty = await callRoute(route, { method: 'GET', url })
     assert.deepEqual(empty.body, { generatedAt: 9000, currentSessionId: 'current', conversations: [] })
     host.launcher.runs.set('run', {
-      sessionId: 'history', status: 'done', harness: 'codex', model: 'model', effort: 'high',
+      id: 'run', externalId: 'thread-1', sessionId: 'history', status: 'done', harness: 'codex', model: 'model', effort: 'high',
       cwd: 'C:/private-parent/demo', startedAt: 100, updatedAt: 500,
       prompt: 'Safe fixture title ' + 'x'.repeat(150) + ' PROMPT_TAIL',
       summary: 'SECRET_SUMMARY', steps: ['SECRET_STEP'], requests: ['SECRET_ANSWER'],
@@ -227,7 +227,7 @@ test('Conversations route returns only owner-visible navigation metadata and val
     assert.equal(entry.title.length, 110)
     assert.match(entry.title, /^Safe fixture title/)
     assert.deepEqual(entry, {
-      sessionId: 'history', isCurrent: false, title: entry.title, workspace: 'demo', worktree: false,
+      conversationId: 'codex:thread-1', sessionId: 'history', isCurrent: false, title: entry.title, workspace: 'demo', worktree: false,
       harness: 'codex', model: 'model', effort: 'high', runCount: 1, runningCount: 0, updatedAt: 500, status: 'done',
     })
     assert.doesNotMatch(result.raw, /private-parent|PROMPT_TAIL|SECRET_/)
@@ -1724,6 +1724,44 @@ test('State route serializes a non-running snapshot once per rebuild and reuses 
     assert.equal(runToJSONCalls, 1, 'cache hits reuse pre-serialized run segments')
     assert.deepEqual(second.body.runs, first.body.runs)
     assert.equal(second.headers.etag, first.headers.etag)
+  } finally {
+    host.dispose()
+  }
+})
+
+test('Conversations route splits one DSH session by external conversation and state runs carry the matching conversationId', async () => {
+  const host = createHost({ withTools: false })
+  try {
+    host.monitor.now = () => 9000
+    host.launcher.now = () => 9000
+    const base = {
+      sessionId: 'current', status: 'done', harness: 'codex', model: 'gpt-5.4', effort: 'high',
+      cwd: '/repo', startedAt: 100, updatedAt: 500, prompt: 'Codex task', title: 'Codex task',
+      externalId: 'thread-codex',
+    }
+    host.launcher.runs.set('codex-1', { ...base, id: 'codex-1' })
+    host.launcher.runs.set('codex-2', { ...base, id: 'codex-2', prompt: 'Codex follow-up', title: 'Codex follow-up', updatedAt: 600 })
+    host.launcher.runs.set('agy-1', {
+      ...base, id: 'agy-1', harness: 'antigravity', model: 'Gemini 3.1 Pro', externalId: 'thread-agy', title: 'Antigravity task',
+    })
+    const conversationsRoute = host.routes.find(route => route.path === CONVERSATIONS_PATH)
+    const result = await callRoute(conversationsRoute, { method: 'GET', url: CONVERSATIONS_PATH + '?sessionId=current' })
+    assert.equal(result.status, 200)
+    const entries = result.body.conversations
+    assert.equal(entries.length, 2)
+    assert.deepEqual(entries.map(entry => entry.harness).sort(), ['antigravity', 'codex'])
+    assert.deepEqual(entries.map(entry => entry.conversationId).sort(), ['antigravity:thread-agy', 'codex:thread-codex'])
+    assert.deepEqual(entries.map(entry => entry.runCount).sort(), [1, 2])
+    assert.ok(entries.every(entry => entry.isCurrent === true && entry.sessionId === 'current'))
+    assert.equal(new Set(entries.map(entry => entry.model)).size, 2)
+
+    const stateRoute = host.routes.find(route => route.path === STATE_PATH)
+    const state = await callRoute(stateRoute, { method: 'GET', url: STATE_PATH + '?sessionId=current' })
+    assert.equal(state.status, 200)
+    assert.deepEqual([...new Set(state.body.runs.map(run => run.conversationId))].sort(), entries.map(entry => entry.conversationId).sort())
+    assert.ok(state.body.runs.every(run => entries.some(entry => entry.conversationId === run.conversationId && entry.harness === run.harness)))
+    assert.ok(state.body.runs.every(run => run.harness === 'codex' || run.harness === 'antigravity'))
+    assert.equal(state.body.runs.some(run => run.conversationId === 'antigravity:thread-agy'), true)
   } finally {
     host.dispose()
   }
