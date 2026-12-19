@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { EventEmitter } from 'node:events'
-import { apply, attachUserResponseListeners, createWatchdogNotifier, createCompletionNotifier, createInteractionNotifier, buildCachedStateSegments, serializeCachedState, COMPLETION_MESSAGE_SOURCE, INTERACTION_MESSAGE_SOURCE, STATE_PATH, OPTIONS_PATH, DEFAULTS_PATH, CANCEL_PATH, ANSWER_PATH } from '../index.js'
+import { apply, attachUserResponseListeners, createWatchdogNotifier, createCompletionNotifier, createInteractionNotifier, buildCachedStateSegments, serializeCachedState, COMPLETION_MESSAGE_SOURCE, INTERACTION_MESSAGE_SOURCE, STATE_PATH, OPTIONS_PATH, DEFAULTS_PATH, CANCEL_PATH, ANSWER_PATH, DETAILS_PATH } from '../index.js'
 import { RUN_TOOL_NAME } from '../lib/ai-tools.js'
 import { Monitor } from '../lib/monitor.js'
 import { Launcher } from '../lib/launcher.js'
@@ -129,7 +129,7 @@ function createHost({ withTools = true, config = {}, workingDirectory = null } =
 test('Host registers state, options, defaults, cancel and answer routes plus optional AI tools, without a launch route', () => {
   const host = createHost()
   try {
-    assert.deepEqual(host.routes.map(route => route.path), [STATE_PATH, OPTIONS_PATH, DEFAULTS_PATH, CANCEL_PATH, ANSWER_PATH])
+    assert.deepEqual(host.routes.map(route => route.path), [STATE_PATH, OPTIONS_PATH, DEFAULTS_PATH, CANCEL_PATH, ANSWER_PATH, DETAILS_PATH])
     assert.equal(host.routes.some(route => route.path.includes('launch')), false)
     assert.ok(host.routes.every(route => route.auth === 'required' && route.kind === 'exact'))
     const answerRoute = host.routes.find(route => route.path === ANSWER_PATH)
@@ -155,7 +155,7 @@ test('Host registers state, options, defaults, cancel and answer routes plus opt
 test('Host keeps monitoring and settings routes when the optional tools service is absent', () => {
   const host = createHost({ withTools: false })
   try {
-    assert.deepEqual(host.routes.map(route => route.path), [STATE_PATH, OPTIONS_PATH, DEFAULTS_PATH, CANCEL_PATH, ANSWER_PATH])
+    assert.deepEqual(host.routes.map(route => route.path), [STATE_PATH, OPTIONS_PATH, DEFAULTS_PATH, CANCEL_PATH, ANSWER_PATH, DETAILS_PATH])
     assert.equal(host.registered.length, 0)
   } finally {
     host.dispose()

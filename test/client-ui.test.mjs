@@ -1859,3 +1859,428 @@ test('permission field keeps its label and unshrunk 112px select on one space-be
     fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
 })
+
+function runCardControlLayoutFixture() {
+  const runningZhCard = `
+    <li class="agm-card" data-status="running" data-harness="codex" data-awaiting="approval" data-case="running-zh">
+      <div class="agm-card-bar">
+        <button type="button" class="agm-card-head" aria-expanded="true">
+          <span class="agm-head-top">
+            <span class="agm-caret"></span>
+            <span class="agm-harness">Codex</span>
+            <span class="agm-awaiting" data-kind="approval">等待审批 (2)</span>
+            <span class="agm-status" data-status="running">运行中</span>
+          </span>
+        </button>
+        <div class="agm-run-actions">
+          <button type="button" class="agm-stop">停止</button>
+        </div>
+      </div>
+      <div class="agm-card-sub">
+        <div class="agm-sub-meta">
+          <span class="agm-id">thread-0…cdef</span>
+          <span class="agm-model"><span class="agm-chip" data-kind="model">gpt-5.4-codex</span><span class="agm-chip" data-kind="effort">xhigh</span></span>
+        </div>
+        <div class="agm-control-strip">
+          <span class="agm-control-badge" data-kind="turn">第 3 轮</span>
+          <span class="agm-control-badge" data-kind="source" data-source="steer-queue">排队转入</span>
+          <span class="agm-control-badge" data-kind="queue">排队 2 条</span>
+          <span class="agm-control-badge" data-kind="approval">等待审批 (1)</span>
+          <span class="agm-control-badge" data-kind="question">等待回答 (1)</span>
+        </div>
+      </div>
+    </li>`
+  const runningEnCard = `
+    <li class="agm-card" data-status="running" data-harness="antigravity" data-awaiting="approval" data-case="running-en">
+      <div class="agm-card-bar">
+        <button type="button" class="agm-card-head" aria-expanded="true">
+          <span class="agm-head-top">
+            <span class="agm-caret"></span>
+            <span class="agm-harness">Antigravity</span>
+            <span class="agm-awaiting" data-kind="approval">Awaiting approval (2)</span>
+            <span class="agm-status" data-status="running">Running</span>
+          </span>
+        </button>
+        <div class="agm-run-actions">
+          <button type="button" class="agm-stop">Stop</button>
+        </div>
+      </div>
+      <div class="agm-card-sub">
+        <div class="agm-sub-meta">
+          <span class="agm-id">conv-abc…7890</span>
+          <span class="agm-model"><span class="agm-chip" data-kind="model">gemini-4-neon</span><span class="agm-chip" data-kind="effort">high</span></span>
+        </div>
+        <div class="agm-control-strip">
+          <span class="agm-control-badge" data-kind="turn">Turn 3</span>
+          <span class="agm-control-badge" data-kind="source" data-source="steer-queue">From queue</span>
+          <span class="agm-control-badge" data-kind="queue">2 queued</span>
+          <span class="agm-control-badge" data-kind="approval">Awaiting approval (1)</span>
+          <span class="agm-control-badge" data-kind="question">Awaiting answer (1)</span>
+        </div>
+      </div>
+    </li>`
+  const interruptedZhCard = `
+    <li class="agm-card" data-status="interrupted" data-harness="codex" data-case="interrupted-zh">
+      <div class="agm-card-bar">
+        <button type="button" class="agm-card-head" aria-expanded="false">
+          <span class="agm-head-top">
+            <span class="agm-caret"></span>
+            <span class="agm-harness">Codex</span>
+            <span class="agm-status" data-status="interrupted">已中断·结果待核实</span>
+          </span>
+        </button>
+      </div>
+      <div class="agm-card-sub">
+        <div class="agm-sub-meta">
+          <span class="agm-id">thread-h…3456</span>
+          <span class="agm-model"><span class="agm-chip" data-kind="model">gpt-5.4</span><span class="agm-chip" data-kind="effort">high</span></span>
+          <span class="agm-sub-time">16:20:05</span>
+        </div>
+        <div class="agm-control-strip">
+          <span class="agm-control-badge" data-kind="turn">第 2 轮</span>
+          <span class="agm-control-badge" data-kind="source" data-source="continue">续跑</span>
+          <span class="agm-control-badge" data-kind="recovered" data-tone="warn">已从账本恢复</span>
+        </div>
+        <span class="agm-head-summary" data-kind="last">最后一步 · 工具调用</span>
+      </div>
+    </li>`
+  const interruptedEnCard = `
+    <li class="agm-card" data-status="interrupted" data-harness="codex" data-case="interrupted-en">
+      <div class="agm-card-bar">
+        <button type="button" class="agm-card-head" aria-expanded="false">
+          <span class="agm-head-top">
+            <span class="agm-caret"></span>
+            <span class="agm-harness">Codex</span>
+            <span class="agm-status" data-status="interrupted">Interrupted · verify</span>
+          </span>
+        </button>
+      </div>
+      <div class="agm-card-sub">
+        <div class="agm-sub-meta">
+          <span class="agm-id">thread-h…3456</span>
+          <span class="agm-model"><span class="agm-chip" data-kind="model">gpt-5.4</span><span class="agm-chip" data-kind="effort">high</span></span>
+          <span class="agm-sub-time">16:20:05</span>
+        </div>
+        <div class="agm-control-strip">
+          <span class="agm-control-badge" data-kind="turn">Turn 2</span>
+          <span class="agm-control-badge" data-kind="source" data-source="continue">Continued</span>
+          <span class="agm-control-badge" data-kind="recovered" data-tone="warn">Recovered</span>
+        </div>
+        <span class="agm-head-summary" data-kind="last">Last step · Tool call</span>
+      </div>
+    </li>`
+  return `<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>AGM RunCard control layout regression</title>
+<style>
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+:root {
+  --dsw-radius-sm: 6px; --dsw-radius-md: 8px;
+  --dsw-alias-state-business-primary: #1a6dff; --dsw-alias-state-business-tertiary: rgba(26,109,255,.12);
+  --dsw-alias-state-success-primary: #14865a; --dsw-alias-state-success-tertiary: rgba(20,134,90,.12);
+  --dsw-alias-state-error-primary: #d93025; --dsw-alias-state-warn-primary: #b46a00;
+  --dsw-alias-state-warn-tertiary: rgba(180,106,0,.1); --dsw-alias-state-warn-label: #8a5200;
+  --dsw-alias-state-purple-primary: #9858e8;
+  --dsw-alias-label-primary: #17191c; --dsw-alias-label-secondary: #4b525c; --dsw-alias-label-tertiary: #737b87;
+  --dsw-alias-border-l1: #e3e6eb; --dsw-alias-border-l2: #cfd4dc; --dsw-alias-border-l3: #adb5c0;
+  --dsw-alias-bg-layer-1: #ffffff; --dsw-alias-bg-layer-2: #f5f6f8; --dsw-alias-bg-layer-3: #eceef2;
+  --dsw-font-family: "Segoe UI", "Microsoft YaHei", sans-serif; --dsw-font-mono: Consolas, monospace;
+}
+</style>
+<style>${clientCssText()}</style></head><body>
+<div id="host" style="width: 300px;">
+  <div class="agm-section" data-agm-surface="sidebar">
+    <ul class="agm-runs-list">${runningZhCard}${runningEnCard}${interruptedZhCard}${interruptedEnCard}</ul>
+  </div>
+</div>
+<pre id="agm-control-layout-result"></pre>
+<script>
+(function () {
+  var host = document.getElementById('host')
+  var section = host.querySelector('.agm-section')
+  function round(n) { return Math.round(n * 100) / 100 }
+  function rect(el) { var r = el.getBoundingClientRect(); return { top: round(r.top), bottom: round(r.bottom), left: round(r.left), right: round(r.right), width: round(r.width), height: round(r.height) } }
+  function overlaps(a, b) {
+    return a.left < b.right - 0.5 && a.right > b.left + 0.5 && a.top < b.bottom - 0.5 && a.bottom > b.top + 0.5
+  }
+  function checkPairs(els) {
+    var hits = []
+    var rects = els.map(rect)
+    for (var i = 0; i < rects.length; i++) {
+      for (var j = i + 1; j < rects.length; j++) {
+        if (overlaps(rects[i], rects[j])) hits.push([els[i].className + ':' + els[i].textContent, els[j].className + ':' + els[j].textContent])
+      }
+    }
+    return hits
+  }
+  function measure(width) {
+    host.style.width = width + 'px'
+    var cards = Array.prototype.slice.call(section.querySelectorAll('.agm-card')).map(function (card) {
+      var cr = rect(card)
+      var badges = Array.prototype.slice.call(card.querySelectorAll('.agm-control-badge'))
+      var headItems = Array.prototype.slice.call(card.querySelectorAll('.agm-head-top > *'))
+      var stop = card.querySelector('.agm-stop')
+      var strip = card.querySelector('.agm-control-strip')
+      var outOfBounds = badges.filter(function (el) {
+        var r = rect(el)
+        return r.left < cr.left - 0.5 || r.right > cr.right + 0.5 || r.width <= 0 || r.height <= 0
+      }).map(function (el) { return el.textContent })
+      var headOutOfBounds = headItems.filter(function (el) {
+        var r = rect(el)
+        return r.left < cr.left - 0.5 || r.right > cr.right + 0.5 || r.width <= 0 || r.height <= 0
+      }).map(function (el) { return el.textContent })
+      var stopOk = true
+      var stopOverlapsHead = false
+      if (stop) {
+        var sr = rect(stop)
+        var hr = rect(card.querySelector('.agm-card-head'))
+        stopOk = sr.width > 0 && sr.height > 0 && sr.left >= cr.left - 0.5 && sr.right <= cr.right + 0.5 && stop.scrollWidth <= stop.clientWidth + 1
+        stopOverlapsHead = overlaps(sr, hr)
+      }
+      return {
+        name: card.getAttribute('data-case'),
+        cardScrollWidth: card.scrollWidth,
+        cardClientWidth: card.clientWidth,
+        stripScrollWidth: strip.scrollWidth,
+        stripClientWidth: strip.clientWidth,
+        badgeOverlaps: checkPairs(badges),
+        headOverlaps: checkPairs(headItems),
+        outOfBounds: outOfBounds,
+        headOutOfBounds: headOutOfBounds,
+        stopOk: stopOk,
+        stopOverlapsHead: stopOverlapsHead,
+      }
+    })
+    return {
+      width: width,
+      sectionScrollWidth: section.scrollWidth,
+      sectionClientWidth: section.clientWidth,
+      cards: cards,
+    }
+  }
+  document.getElementById('agm-control-layout-result').textContent = JSON.stringify({ cases: [300, 313].map(measure) })
+})()
+</script></body></html>`
+}
+
+test('RunCard control badges and interrupted header fit without overlap or overflow at 300px and 313px in zh and en', (t) => {
+  const browser = findChromiumBrowser()
+  if (!browser) {
+    t.skip('No local Chromium browser found for the RunCard control layout regression; set AGM_TEST_BROWSER to run it')
+    return
+  }
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agm-runcard-control-layout-'))
+  try {
+    const htmlFile = path.join(tmp, 'runcard-control.html')
+    fs.writeFileSync(htmlFile, runCardControlLayoutFixture(), 'utf8')
+    const run = spawnSync(browser, [
+      '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--disable-extensions',
+      '--user-data-dir=' + path.join(tmp, 'profile'),
+      '--window-size=1000,900', '--virtual-time-budget=1500', '--dump-dom',
+      'file:///' + htmlFile.replace(/\\/g, '/'),
+    ], { encoding: 'utf8', timeout: 45000, maxBuffer: 8 * 1024 * 1024, windowsHide: true })
+    assert.equal(run.error, undefined, 'headless browser launched: ' + (run.error && run.error.message))
+    assert.equal(run.status, 0, 'headless browser exit status; stderr: ' + String(run.stderr || '').slice(0, 800))
+    const match = /<pre id="agm-control-layout-result">([\s\S]*?)<\/pre>/.exec(run.stdout)
+    assert.ok(match, 'RunCard control layout result serialized into DOM')
+    const decoded = match[1].replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&')
+    const layout = JSON.parse(decoded)
+    assert.equal(layout.cases.length, 2)
+    for (const view of layout.cases) {
+      assert.ok(view.sectionScrollWidth <= view.sectionClientWidth + 1, `width ${view.width}: section has no horizontal overflow`)
+      for (const card of view.cards) {
+        const label = `width ${view.width} / ${card.name}`
+        assert.ok(card.cardScrollWidth <= card.cardClientWidth + 1, `${label}: card has no horizontal overflow (${card.cardScrollWidth} > ${card.cardClientWidth})`)
+        assert.ok(card.stripScrollWidth <= card.stripClientWidth + 1, `${label}: control strip has no horizontal overflow`)
+        assert.deepEqual(card.badgeOverlaps, [], `${label}: control badges do not overlap`)
+        assert.deepEqual(card.headOverlaps, [], `${label}: header items do not overlap`)
+        assert.deepEqual(card.outOfBounds, [], `${label}: control badges stay inside card`)
+        assert.deepEqual(card.headOutOfBounds, [], `${label}: header items stay inside card`)
+        assert.equal(card.stopOk, true, `${label}: stop button fits unclipped`)
+        assert.equal(card.stopOverlapsHead, false, `${label}: stop button does not overlap card head`)
+      }
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  }
+})
+
+function runCardDetailsLayoutFixture() {
+  const longLine = 'PASS_OR_FAIL_VERY_LONG_UNBROKEN_TOKEN_' + '0123456789abcdef'.repeat(12)
+  const manyLines = Array.from({ length: 28 }, (_, i) => `line ${i + 1}: ${longLine}`).join('\n')
+  const makeCard = (name, lang) => {
+    const isZh = lang === 'zh'
+    return `
+      <li class="agm-card" data-status="running" data-harness="codex" data-case="${name}">
+        <div class="agm-card-bar">
+          <button type="button" class="agm-card-head" aria-expanded="true">
+            <span class="agm-head-top">
+              <span class="agm-caret"></span>
+              <span class="agm-harness">Codex</span>
+              <span class="agm-status" data-status="running">${isZh ? '运行中' : 'Running'}</span>
+            </span>
+          </button>
+          <div class="agm-run-actions">
+            <button type="button" class="agm-stop">${isZh ? '停止' : 'Stop'}</button>
+          </div>
+        </div>
+        <div class="agm-card-sub">
+          <div class="agm-sub-meta">
+            <span class="agm-id">thread-0…cdef</span>
+            <span class="agm-model"><span class="agm-chip" data-kind="model">gpt-5.4</span></span>
+          </div>
+          <div class="agm-control-strip">
+            <span class="agm-control-badge" data-kind="turn">${isZh ? '第 2 轮' : 'Turn 2'}</span>
+            <span class="agm-control-badge" data-kind="output" data-tone="error">${isZh ? '输出 3 · 1 失败' : '3 outputs · 1 failed'}</span>
+          </div>
+        </div>
+        <div class="agm-body">
+          <div class="agm-title"><span class="agm-title-main"><span class="agm-title-text">Verify output &amp; diff layout</span></span></div>
+          <div class="agm-details" data-open="true">
+            <button type="button" class="agm-details-toggle" aria-expanded="true">
+              <span>${isZh ? '输出与变更' : 'Output &amp; changes'}</span>
+              <span class="agm-details-count">3</span>
+              <span class="agm-details-fail">${isZh ? '1 失败' : '1 failed'}</span>
+              <span class="agm-details-caret">▾</span>
+            </button>
+            <div class="agm-details-body">
+              <div class="agm-artifact-list">
+                <div class="agm-artifact" data-kind="test" data-status="failed">
+                  <button type="button" class="agm-artifact-head" aria-expanded="true">
+                    <span class="agm-artifact-kind" data-kind="test">${isZh ? '测试' : 'Test'}</span>
+                    <span class="agm-artifact-title">node --test test/very_long_suite_name_without_breaks_0123456789.test.mjs</span>
+                    <span class="agm-artifact-badges">
+                      <span class="agm-artifact-meta">${isZh ? '退出 1' : 'exit 1'}</span>
+                      <span class="agm-artifact-status" data-status="failed">${isZh ? '失败' : 'Failed'}</span>
+                    </span>
+                  </button>
+                  <pre class="agm-output-pre">${manyLines}</pre>
+                </div>
+                <div class="agm-artifact" data-kind="test" data-status="passed">
+                  <button type="button" class="agm-artifact-head" aria-expanded="false">
+                    <span class="agm-artifact-kind" data-kind="test">${isZh ? '测试' : 'Test'}</span>
+                    <span class="agm-artifact-title" data-clamped="true">pytest -q tests/unit/test_smoke.py</span>
+                    <span class="agm-artifact-badges">
+                      <span class="agm-artifact-meta">${isZh ? '退出 0' : 'exit 0'}</span>
+                      <span class="agm-artifact-status" data-status="passed">${isZh ? '通过' : 'Passed'}</span>
+                    </span>
+                  </button>
+                </div>
+                <div class="agm-artifact" data-kind="diff" data-status="done">
+                  <button type="button" class="agm-artifact-head" aria-expanded="true">
+                    <span class="agm-artifact-kind" data-kind="diff">Diff</span>
+                    <span class="agm-artifact-title">src/components/very_long_module_path/panel_renderer.js</span>
+                    <span class="agm-artifact-badges">
+                      <span class="agm-diff-stat"><span class="agm-diff-add-num">+12</span><span class="agm-diff-del-num">-4</span></span>
+                      <span class="agm-artifact-status" data-status="done">${isZh ? '完成' : 'Done'}</span>
+                    </span>
+                  </button>
+                  <div class="agm-diff-view">
+                    <div class="agm-diff-line" data-kind="meta">--- a/src/components/panel_renderer.js</div>
+                    <div class="agm-diff-line" data-kind="meta">+++ b/src/components/panel_renderer.js</div>
+                    <div class="agm-diff-line" data-kind="hunk">@@ -10,4 +10,5 @@</div>
+                    <div class="agm-diff-line" data-kind="del">-const oldLongIdentifier = "${longLine}"</div>
+                    <div class="agm-diff-line" data-kind="add">+const newLongIdentifier = "${longLine}"</div>
+                    ${Array.from({ length: 20 }, (_, i) => `<div class="agm-diff-line" data-kind="${i % 2 === 0 ? 'add' : 'ctx'}">${i % 2 === 0 ? '+' : ' '}const line${i} = ${i}</div>`).join('')}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </li>`
+  }
+  return `<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>AGM RunCard details layout regression</title>
+<style>
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+:root {
+  --dsw-radius-sm: 6px; --dsw-radius-md: 8px;
+  --dsw-alias-state-business-primary: #1a6dff; --dsw-alias-state-business-tertiary: rgba(26,109,255,.12);
+  --dsw-alias-state-success-primary: #14865a; --dsw-alias-state-success-tertiary: rgba(20,134,90,.12);
+  --dsw-alias-state-error-primary: #d93025; --dsw-alias-state-warn-primary: #b46a00;
+  --dsw-alias-state-warn-tertiary: rgba(180,106,0,.1); --dsw-alias-state-warn-label: #8a5200;
+  --dsw-alias-state-purple-primary: #9858e8;
+  --dsw-alias-label-primary: #17191c; --dsw-alias-label-secondary: #4b525c; --dsw-alias-label-tertiary: #737b87;
+  --dsw-alias-border-l1: #e3e6eb; --dsw-alias-border-l2: #cfd4dc; --dsw-alias-border-l3: #adb5c0;
+  --dsw-alias-bg-layer-1: #ffffff; --dsw-alias-bg-layer-2: #f5f6f8; --dsw-alias-bg-layer-3: #eceef2;
+  --dsw-font-family: "Segoe UI", "Microsoft YaHei", sans-serif; --dsw-font-mono: Consolas, monospace;
+}
+</style>
+<style>${clientCssText()}</style></head><body>
+<div id="host" style="width: 300px;">
+  <div class="agm-section" data-agm-surface="sidebar">
+    <ul class="agm-runs-list">${makeCard('details-zh', 'zh')}${makeCard('details-en', 'en')}</ul>
+  </div>
+</div>
+<pre id="agm-details-layout-result"></pre>
+<script>
+(function () {
+  var host = document.getElementById('host')
+  var section = host.querySelector('.agm-section')
+  function round(n) { return Math.round(n * 100) / 100 }
+  function rect(el) { var r = el.getBoundingClientRect(); return { top: round(r.top), bottom: round(r.bottom), left: round(r.left), right: round(r.right), width: round(r.width), height: round(r.height) } }
+  function measure(width) {
+    host.style.width = width + 'px'
+    var cards = Array.prototype.slice.call(section.querySelectorAll('.agm-card')).map(function (card) {
+      var cr = rect(card)
+      var pre = card.querySelector('.agm-output-pre')
+      var diff = card.querySelector('.agm-diff-view')
+      var stop = card.querySelector('.agm-stop')
+      var sr = rect(stop)
+      var pr = rect(pre)
+      var dr = rect(diff)
+      return {
+        name: card.getAttribute('data-case'),
+        cardScrollWidth: card.scrollWidth,
+        cardClientWidth: card.clientWidth,
+        stopOk: sr.width > 0 && sr.height > 0 && sr.right <= cr.right + 0.5 && stop.scrollWidth <= stop.clientWidth + 1,
+        preBounded: pr.height <= 221 && pr.right <= cr.right + 0.5 && pre.scrollHeight > pre.clientHeight && pre.scrollWidth > pre.clientWidth,
+        diffBounded: dr.height <= 241 && dr.right <= cr.right + 0.5 && diff.scrollHeight > diff.clientHeight && diff.scrollWidth > diff.clientWidth,
+      }
+    })
+    return { width: width, sectionScrollWidth: section.scrollWidth, sectionClientWidth: section.clientWidth, cards: cards }
+  }
+  document.getElementById('agm-details-layout-result').textContent = JSON.stringify({ cases: [300, 313].map(measure) })
+})()
+</script></body></html>`
+}
+
+test('RunCard expanded output and red/green diff panels stay bounded and internally scrollable at 300px and 313px in zh and en without overflowing the card', (t) => {
+  const browser = findChromiumBrowser()
+  if (!browser) {
+    t.skip('No local Chromium browser found for the RunCard details layout regression; set AGM_TEST_BROWSER to run it')
+    return
+  }
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agm-runcard-details-layout-'))
+  try {
+    const htmlFile = path.join(tmp, 'runcard-details.html')
+    fs.writeFileSync(htmlFile, runCardDetailsLayoutFixture(), 'utf8')
+    const run = spawnSync(browser, [
+      '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--disable-extensions',
+      '--user-data-dir=' + path.join(tmp, 'profile'),
+      '--window-size=1000,900', '--virtual-time-budget=1500', '--dump-dom',
+      'file:///' + htmlFile.replace(/\\/g, '/'),
+    ], { encoding: 'utf8', timeout: 45000, maxBuffer: 8 * 1024 * 1024, windowsHide: true })
+    assert.equal(run.error, undefined, 'headless browser launched: ' + (run.error && run.error.message))
+    assert.equal(run.status, 0, 'headless browser exit status; stderr: ' + String(run.stderr || '').slice(0, 800))
+    const match = /<pre id="agm-details-layout-result">([\s\S]*?)<\/pre>/.exec(run.stdout)
+    assert.ok(match, 'RunCard details layout result serialized into DOM')
+    const decoded = match[1].replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&')
+    const layout = JSON.parse(decoded)
+    assert.equal(layout.cases.length, 2)
+    for (const view of layout.cases) {
+      assert.ok(view.sectionScrollWidth <= view.sectionClientWidth + 1, `width ${view.width}: section has no horizontal overflow (${view.sectionScrollWidth} > ${view.sectionClientWidth})`)
+      for (const card of view.cards) {
+        const label = `width ${view.width} / ${card.name}`
+        assert.ok(card.cardScrollWidth <= card.cardClientWidth + 1, `${label}: card has no horizontal overflow (${card.cardScrollWidth} > ${card.cardClientWidth})`)
+        assert.equal(card.stopOk, true, `${label}: stop button stays visible and unclipped`)
+        assert.equal(card.preBounded, true, `${label}: command output pre is height-bounded and internally scrollable`)
+        assert.equal(card.diffBounded, true, `${label}: diff view is height-bounded and internally scrollable`)
+      }
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  }
+})

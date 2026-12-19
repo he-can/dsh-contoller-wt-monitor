@@ -5,6 +5,7 @@ import path from 'node:path'
 import { Monitor, normalizeConfig } from './lib/monitor.js'
 import { Launcher, LaunchError, validateCancelInput } from './lib/launcher.js'
 import { InteractionError } from './lib/interactions.js'
+import { MAX_DETAILS_RESPONSE_BYTES } from './lib/artifacts.js'
 import { LedgerStore, ledgerFilePath } from './lib/ledger.js'
 import { WorkspaceManager } from './lib/workspace.js'
 import { NOTIFICATION_SOURCE_KINDS, outboxTypeForSourceKind } from './lib/outbox.js'
@@ -25,9 +26,11 @@ export const OPTIONS_PATH = '/antigravity-monitor/options'
 export const DEFAULTS_PATH = '/antigravity-monitor/defaults'
 export const CANCEL_PATH = '/antigravity-monitor/cancel'
 export const ANSWER_PATH = '/antigravity-monitor/answer'
+export const DETAILS_PATH = '/antigravity-monitor/details'
 
 const MAX_BODY_BYTES = 64 * 1024
 const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,128}$/
+const DETAILS_RUN_ID_RE = /^[A-Za-z0-9_.:-]{1,200}$/
 const ANSWER_ALLOWED_KEYS = new Set(['sessionId', 'runId', 'requestId', 'decision'])
 const WATCHDOG_MESSAGE_SOURCE = NOTIFICATION_SOURCE_KINDS.watchdog
 export const COMPLETION_MESSAGE_SOURCE = NOTIFICATION_SOURCE_KINDS.completion
@@ -751,6 +754,68 @@ export function apply(ctx, config = {}) {
       sendJson(res, 400, { error: code })
     })
   }, 'antigravity-monitor: answer route')
+
+  register(DETAILS_PATH, (req, res, peer) => {
+    if (!isOwner(peer)) {
+      sendJson(res, 403, { error: 'forbidden' })
+      return
+    }
+    if (req.method !== 'GET') {
+      methodNotAllowed(res, 'GET')
+      return
+    }
+    try {
+      const url = new URL(req.url ?? DETAILS_PATH, 'http://localhost')
+      const sessionId = (url.searchParams.get('sessionId') ?? '').trim()
+      if (!SAFE_ID_RE.test(sessionId)) {
+        sendJson(res, 400, { error: 'invalidSession' })
+        return
+      }
+      const runId = (url.searchParams.get('runId') ?? '').trim()
+      if (!DETAILS_RUN_ID_RE.test(runId) || runId.includes('..')) {
+        sendJson(res, 400, { error: 'invalidRun' })
+        return
+      }
+      const details = launcher.getRunDetails(runId, sessionId)
+      const etag = 'W/"d-' + details.runKey + '-' + details.status + '-' + (details.revision ?? 0) + '"'
+      const ifNoneMatch = req.headers?.['if-none-match']
+      if (ifNoneMatch && ifNoneMatch === etag) {
+        res.statusCode = 304
+        res.setHeader('etag', etag)
+        res.setHeader('cache-control', 'no-store')
+        res.end()
+        return
+      }
+      let payload = details
+      let body = JSON.stringify(payload)
+      if (Buffer.byteLength(body, 'utf8') > MAX_DETAILS_RESPONSE_BYTES && Array.isArray(payload.items)) {
+        const items = payload.items.slice()
+        let dropped = payload.summary?.dropped ?? 0
+        while (items.length > 1 && Buffer.byteLength(body, 'utf8') > MAX_DETAILS_RESPONSE_BYTES) {
+          items.shift()
+          dropped += 1
+          payload = {
+            ...payload,
+            summary: payload.summary ? { ...payload.summary, total: items.length, dropped, truncated: true } : payload.summary,
+            items,
+          }
+          body = JSON.stringify(payload)
+        }
+      }
+      res.statusCode = 200
+      res.setHeader('content-type', 'application/json; charset=utf-8')
+      res.setHeader('cache-control', 'no-store')
+      res.setHeader('etag', etag)
+      res.end(body)
+    } catch (error) {
+      if (error instanceof LaunchError) {
+        sendJson(res, error.status, { error: error.code })
+        return
+      }
+      launcher.diag('details route: ' + String(error?.message ?? error).slice(0, 200))
+      sendJson(res, 500, { error: 'detailsUnavailable' })
+    }
+  }, 'antigravity-monitor: details route')
 
   // Optional: profiles without the tools service still keep monitoring and settings.
   ctx.inject(['tools'], (toolCtx) => {
