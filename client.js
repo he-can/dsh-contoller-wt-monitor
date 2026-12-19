@@ -70,9 +70,9 @@ window.__ModuleLoader__.load({
       'conversations.title': '会话',
       'conversations.back': '会话列表',
       'conversations.search': '搜索会话…',
-      'conversations.current': '当前会话',
+      'conversations.current': '本会话',
       'conversations.count': '{count} 个会话',
-      'conversations.runs': '{count} 次运行',
+      'conversations.runs': '{count} 轮',
       'conversations.noWorkspace': '未找到目录',
       'conversations.untitled': '外部运行会话',
       'conversations.empty': '暂无外部运行会话',
@@ -290,9 +290,9 @@ window.__ModuleLoader__.load({
       'conversations.title': 'Conversations',
       'conversations.back': 'Conversations',
       'conversations.search': 'Search conversations…',
-      'conversations.current': 'Current',
+      'conversations.current': 'This session',
       'conversations.count': '{count} total',
-      'conversations.runs': 'Runs: {count}',
+      'conversations.runs': '{count} turns',
       'conversations.noWorkspace': 'No workspace',
       'conversations.untitled': 'External run conversation',
       'conversations.empty': 'No conversations with external runs',
@@ -3384,6 +3384,20 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
         strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true',
       }, h('path', { d: path }))
     }
+    function conversationIdOfRun(run) {
+      if (typeof run?.conversationId === 'string' && run.conversationId) return run.conversationId
+      const harness = typeof run?.harness === 'string' && run.harness ? run.harness : 'unknown'
+      const anchor = (typeof run?.externalId === 'string' && run.externalId) || run?.key || run?.id || ''
+      return anchor ? harness + ':' + anchor : ''
+    }
+    function defaultConversationId(items, monitorSessionId) {
+      if (!Array.isArray(items) || items.length === 0) return ''
+      const mine = items.filter(item => item.sessionId === monitorSessionId)
+      if (mine.length === 0) return items[0]?.conversationId || ''
+      let best = mine[0]
+      for (const item of mine) if ((item.updatedAt || 0) > (best.updatedAt || 0)) best = item
+      return best?.conversationId || ''
+    }
     function ConversationList({ conversations, failure, loading, selectedId, currentId, onSelect, t }) {
       const [search, setSearch] = React.useState('')
       const query = search.trim().toLowerCase()
@@ -3397,6 +3411,10 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
         groups.get(workspace).push({ ...item, title })
         count += 1
       }
+      const selectedItem = conversations.find(item => item.conversationId === selectedId)
+      const currentItems = conversations.filter(item => item.sessionId === currentId)
+      const showCurrentLink = Boolean(currentId) && currentItems.length > 0
+        && Boolean(selectedItem) && selectedItem.sessionId !== currentId
       return h('nav', { className: 'agm-conversation-nav', 'aria-label': t('conversations.title') },
         h('div', { className: 'agm-conversation-tools' },
           h('div', { className: 'agm-conversation-heading' },
@@ -3408,10 +3426,10 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
               type: 'search', value: search, placeholder: t('conversations.search'),
               'aria-label': t('conversations.search'), onChange: event => setSearch(event.target.value),
             })),
-          currentId && currentId !== selectedId && !conversations.some(item => item.sessionId === currentId)
+          showCurrentLink
             ? h('button', {
               type: 'button', className: 'agm-sidebar-open agm-conversation-current-link',
-              onClick: () => onSelect(currentId),
+              onClick: () => onSelect(defaultConversationId(currentItems, currentId)),
             }, t('conversations.current')) : null),
         h('div', { className: 'agm-conversation-scroll' },
           failure ? h('div', { className: 'agm-error', role: 'status' }, t('error.title', { message: failure })) : null,
@@ -3426,11 +3444,11 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
             h('ul', null, entries.map(item => {
               const model = [item.harness ? harnessName(item.harness) : '', item.model].filter(Boolean).join(' · ')
               const status = item.status ? t('status.' + item.status) : ''
-              return h('li', { key: item.sessionId },
+              return h('li', { key: item.conversationId },
                 h('button', {
                   type: 'button', className: 'agm-conversation-row',
-                  'aria-current': item.sessionId === selectedId ? 'true' : undefined,
-                  onClick: () => onSelect(item.sessionId),
+                  'aria-current': item.conversationId === selectedId ? 'true' : undefined,
+                  onClick: () => onSelect(item.conversationId),
                 },
                 h('span', { className: 'agm-conversation-title', title: item.title }, item.title),
                 h('span', { className: 'agm-conversation-dot', role: 'img', 'aria-label': status, title: status, 'data-status': item.status }),
@@ -3442,31 +3460,48 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
                   h('span', null, t('conversations.runs', { count: item.runCount })))))
             }))))))
     }
-    function fallbackConversation(sessionId, snapshot) {
-      const runs = snapshot?.runs
-      if (!sessionId || !runs?.length) return null
-      const first = runs[0]
-      const cwd = first.cwd || snapshot.session?.cwd
-      const runningCount = runs.filter(run => run.status === 'running').length
-      return {
-        sessionId, isCurrent: true, title: String(first.title || '').slice(0, 110),
-        workspace: typeof cwd === 'string' ? cwd.split(/[\\/]+/).filter(Boolean).at(-1) : '',
-        worktree: first.workspace?.mode === 'worktree',
-        harness: first.harness, model: first.model, effort: first.effort,
-        updatedAt: first.updatedAt || first.startedAt, runCount: runs.length, runningCount,
-        status: runningCount ? 'running' : first.status,
+    function fallbackConversations(sessionId, snapshot) {
+      const runs = Array.isArray(snapshot?.runs) ? snapshot.runs : []
+      if (!sessionId || !runs.length) return []
+      const groups = new Map()
+      for (const run of runs) {
+        const conversationId = conversationIdOfRun(run)
+        if (!conversationId) continue
+        if (!groups.has(conversationId)) groups.set(conversationId, [])
+        groups.get(conversationId).push(run)
       }
+      const sessionCwd = snapshot.session?.cwd
+      return Array.from(groups, ([conversationId, list]) => {
+        const ordered = [...list].sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0))
+        const first = ordered[0] || list[0]
+        const latest = list.reduce((best, run) =>
+          ((run.updatedAt || run.startedAt || 0) > (best.updatedAt || best.startedAt || 0) ? run : best), list[0])
+        const runningCount = list.filter(run => run.status === 'running').length
+        const cwd = first.cwd || sessionCwd
+        const workspace = typeof cwd === 'string' ? cwd.split(/[\\/]+/).filter(Boolean).at(-1) : ''
+        return {
+          conversationId, sessionId, isCurrent: true,
+          title: String(first.title || '').slice(0, 110),
+          workspace: /^[A-Za-z]:$/.test(workspace || '') ? '' : (workspace || ''),
+          worktree: first.workspace?.mode === 'worktree',
+          harness: first.harness, model: first.model, effort: first.effort,
+          updatedAt: latest.updatedAt || latest.startedAt || first.updatedAt || first.startedAt,
+          runCount: list.length, runningCount,
+          status: runningCount ? 'running' : (latest.status || first.status),
+        }
+      })
     }
-    function ConversationRuns({ sessionId, publishCurrent, t }) {
+    function ConversationRuns({ conversationId, sessionId, publishCurrent, t }) {
       const { snapshot, failure } = useMonitorPoll(monitorUrl('state', sessionId))
       React.useEffect(() => {
-        if (snapshot && publishCurrent) publishCurrent(fallbackConversation(sessionId, snapshot))
+        if (snapshot && publishCurrent) publishCurrent(fallbackConversations(sessionId, snapshot))
       }, [sessionId, snapshot, publishCurrent])
-      const runs = Array.isArray(snapshot?.runs) ? snapshot.runs : []
+      const all = Array.isArray(snapshot?.runs) ? snapshot.runs : []
+      const runs = conversationId ? all.filter(run => conversationIdOfRun(run) === conversationId) : []
       return monitorRunContent({ snapshot, runs, failure, monitorSessionId: sessionId, t, surface: 'sidebar' })
     }
     function ConversationWorkspace({ monitorSessionId, t }) {
-      const [selectedId, setSelectedId] = React.useState(monitorSessionId)
+      const [selectedConversationId, setSelectedConversationId] = React.useState('')
       const [view, setView] = React.useState('content')
       const [currentFallback, setCurrentFallback] = React.useState(null)
       const root = React.useRef(null)
@@ -3474,21 +3509,24 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
       const shouldFocus = React.useRef(false)
       const { snapshot, failure } = useMonitorPoll(monitorSessionId ? monitorUrl('conversations', monitorSessionId) : '', true)
       const conversations = Array.isArray(snapshot?.conversations) ? snapshot.conversations : []
-      const items = currentFallback && !conversations.some(item => item.sessionId === monitorSessionId)
-        ? [currentFallback, ...conversations]
-        : conversations
-      const selected = items.find(item => item.sessionId === selectedId)
-      const isCurrent = selectedId === monitorSessionId
+      const fallbackItems = Array.isArray(currentFallback) ? currentFallback : []
+      const extraFallback = fallbackItems.filter(item => !conversations.some(entry => entry.conversationId === item.conversationId))
+      const items = extraFallback.length ? [...extraFallback, ...conversations] : conversations
+      const chosen = items.find(item => item.conversationId === selectedConversationId) || null
+      const defaultPick = defaultConversationId(items, monitorSessionId)
+      const selected = chosen || items.find(item => item.conversationId === defaultPick) || null
+      const selectedId = selected ? selected.conversationId : ''
+      const selectedIsCurrent = Boolean(selected && selected.sessionId === monitorSessionId)
       React.useEffect(() => {
         if (!shouldFocus.current) return
         shouldFocus.current = false
         const selector = view === 'list' ? '.agm-conversation-search input' : '.agm-conversation-header h2'
         root.current?.querySelector(selector)?.focus({ preventScroll: true })
       }, [view])
-      const select = sessionId => {
+      const select = conversationId => {
         if (view === 'list') shouldFocus.current = true
-        if (selectedId !== sessionId && scroller.current) scroller.current.scrollTop = 0
-        setSelectedId(sessionId)
+        if (selectedId !== conversationId && scroller.current) scroller.current.scrollTop = 0
+        setSelectedConversationId(conversationId)
         setView('content')
       }
       return h('div', { className: 'agm-section agm-conversations', 'data-agm-section': '', 'data-agm-surface': 'workspace', ref: root },
@@ -3504,16 +3542,24 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
                 type: 'button', className: 'agm-sidebar-open agm-conversation-back',
                 onClick: () => { shouldFocus.current = true; setView('list') },
               }, conversationIcon('M7 3 2 8l5 5M2 8h12'), t('conversations.back')),
-              h('h2', { tabIndex: -1 }, selected?.title || selected?.workspace || t(isCurrent ? 'conversations.current' : 'conversations.untitled')),
+              h('h2', { tabIndex: -1 }, selected?.title || selected?.workspace || t(selectedIsCurrent ? 'conversations.current' : 'conversations.untitled')),
               h('div', { className: 'agm-conversation-info agm-note' },
-                isCurrent && (selected?.title || selected?.workspace)
+                selectedIsCurrent && (selected?.title || selected?.workspace)
                   ? h('span', { className: 'agm-conversation-badge' }, t('conversations.current')) : null,
+                selected?.harness ? h('span', { className: 'agm-conversation-harness' }, harnessName(selected.harness)) : null,
+                selected?.model ? h('span', { className: 'agm-conversation-model' }, selected.model) : null,
                 selected?.workspace ? h('span', null, selected.workspace) : null,
                 selected ? h('span', null, t('conversations.runs', { count: selected.runCount })) : null,
                 selected?.updatedAt ? h('span', null, clock(selected.updatedAt, true)) : null)),
             h('div', { className: 'agm-conversation-scroll agm-conversation-pane', ref: scroller },
               h(DefaultsForm, { monitorSessionId, t }),
-              h(ConversationRuns, { key: selectedId, sessionId: selectedId, publishCurrent: isCurrent ? setCurrentFallback : null, t })))))
+              snapshot || failure ? h(ConversationRuns, {
+                key: selectedId || ('bootstrap:' + monitorSessionId),
+                conversationId: selectedId,
+                sessionId: selected ? selected.sessionId : monitorSessionId,
+                publishCurrent: selected && selected.sessionId !== monitorSessionId ? null : setCurrentFallback,
+                t,
+              }) : monitorRunContent({ snapshot: null, runs: [], failure: null, monitorSessionId, t, surface: 'sidebar' })))))
     }
     return {
       inject: ['slots', 'locale'],

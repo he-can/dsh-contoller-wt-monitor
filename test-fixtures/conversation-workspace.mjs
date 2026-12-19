@@ -1,24 +1,59 @@
 export function conversationFixture(lang, extra = 0) {
   const zh = lang === 'zh'
   const generatedAt = new Date('2026-12-19T08:42:20+08:00').getTime()
-  const make = (sessionId, workspace, zhTitle, enTitle, status, minutes, additions = {}) => ({
-    sessionId, isCurrent: sessionId === 'current', workspace, title: zh ? zhTitle : enTitle,
-    status, updatedAt: generatedAt - minutes * 60000, runCount: 1, runningCount: status === 'running' ? 1 : 0,
-    harness: 'codex', model: 'gpt-5.4', effort: 'high', ...additions,
+  const minute = 60000
+  const conversation = (conversationId, fields) => ({
+    conversationId, sessionId: conversationId, isCurrent: false, workspace: '', worktree: false,
+    harness: 'codex', model: 'gpt-5.4', effort: 'high', runCount: 1, runningCount: 0, ...fields,
   })
+
+  // One DSH session can own several external-agent conversations. `current` holds a Codex
+  // conversation (two runs of the same external thread) and an Antigravity conversation.
   const conversations = [
-    make('current', 'design-system', '核对组件库的键盘导航与焦点顺序', 'Audit keyboard navigation and focus order', 'running', 0, { worktree: true, runCount: 2 }),
-    make('history', 'design-system', '整理对话组件的响应式样式', 'Refine responsive conversation styles', 'done', 20),
-    make('tokens', 'design-system', '同步深色主题的颜色变量', 'Sync dark theme color tokens', 'done', 48, { harness: 'antigravity', model: 'Gemini 3.1 Pro' }),
-    make('search', 'docs-portal', '验证搜索页在窄屏下的排版', 'Check search layout at narrow widths', 'failed', 90),
-    make('landing', 'docs-portal', '检查文档首页的导航结构', 'Review documentation navigation', 'interrupted', 122),
-    make('local', '', '汇总本周组件测试结果', 'Summarize this week’s component tests', 'done', 185),
+    conversation('codex:codex-thread-current', {
+      sessionId: 'current', isCurrent: true, workspace: 'design-system',
+      title: zh ? '核对组件库的键盘导航与焦点顺序' : 'Audit keyboard navigation and focus order',
+      status: 'running', updatedAt: generatedAt, runCount: 2, runningCount: 1, worktree: true,
+    }),
+    conversation('antigravity:agy-thread-current', {
+      sessionId: 'current', isCurrent: true, workspace: 'design-system',
+      title: zh ? '梳理侧栏导航需要使用的主题变量' : 'Map the theme tokens used by sidebar navigation',
+      status: 'done', updatedAt: generatedAt - 30 * minute,
+      harness: 'antigravity', model: 'Gemini 3.1 Pro',
+    }),
+    conversation('codex:codex-thread-history', {
+      sessionId: 'history', workspace: 'design-system',
+      title: zh ? '整理对话组件的响应式样式' : 'Refine responsive conversation styles',
+      status: 'done', updatedAt: generatedAt - 20 * minute,
+    }),
+    conversation('codex:codex-thread-search', {
+      sessionId: 'search', workspace: 'docs-portal',
+      title: zh ? '验证搜索页在窄屏下的排版' : 'Check search layout at narrow widths',
+      status: 'failed', updatedAt: generatedAt - 90 * minute,
+    }),
+    conversation('codex:codex-thread-landing', {
+      sessionId: 'landing', workspace: 'docs-portal',
+      title: zh ? '检查文档首页的导航结构' : 'Review documentation navigation',
+      status: 'interrupted', updatedAt: generatedAt - 122 * minute,
+    }),
+    conversation('codex:codex-thread-local', {
+      sessionId: 'local', workspace: '',
+      title: zh ? '汇总本周组件测试结果' : 'Summarize this week’s component tests',
+      status: 'done', updatedAt: generatedAt - 185 * minute,
+    }),
   ]
   for (let i = 0; i < extra; i += 1) {
-    conversations.push(make('extra-' + i, 'test-matrix', '补充回归场景 ' + i, 'Cover regression scenario ' + i, 'done', 240 + i))
+    conversations.push(conversation('codex:codex-thread-extra-' + i, {
+      sessionId: 'extra-' + i, workspace: 'test-matrix',
+      title: zh ? '补充回归场景 ' + i : 'Cover regression scenario ' + i,
+      status: 'done', updatedAt: generatedAt - (240 + i) * minute,
+    }))
   }
+
   const toRun = (item, override = {}) => ({
-    key: 'launch:' + item.sessionId, launchId: item.sessionId, title: item.title, launched: true, matched: true,
+    key: 'launch:' + item.sessionId, launchId: item.sessionId,
+    conversationId: item.conversationId, externalId: item.conversationId.slice(item.harness.length + 1),
+    title: item.title, launched: true, matched: true,
     harness: item.harness, model: item.model, effort: item.effort, status: item.status, updatedAt: item.updatedAt,
     startedAt: item.updatedAt - 176000, summary: zh ? '已验证移动端布局和焦点顺序。' : 'Verified mobile layout and focus order.',
     steps: [], tokens: { input: 2600, cacheRead: 1800, output: 420, total: 4820 }, ...override,
@@ -36,8 +71,14 @@ export function conversationFixture(lang, extra = 0) {
     context: { used: 12400, window: 128000, percent: 9.7 },
     outputSummary: { available: true, counts: { command: 1, test: 1, diff: 1 }, total: 3, revision: 1 },
   })
-  const previous = toRun(conversations[2], {
-    key: 'launch:previous', shortId: 'b107aa', title: zh ? '梳理侧栏导航需要使用的主题变量' : 'Map the theme tokens used by sidebar navigation',
+  const currentDone = toRun(conversations[0], {
+    key: 'launch:current-done', launchId: 'current-done', shortId: 'c0de01', status: 'done',
+    updatedAt: generatedAt - 12 * minute,
+    title: zh ? '复核组件库的键盘导航与焦点顺序' : 'Recheck keyboard navigation and focus order',
+    summary: zh ? '已复核键盘导航与焦点顺序。' : 'Rechecked keyboard navigation and focus order.',
+  })
+  const previous = toRun(conversations[1], {
+    key: 'launch:previous', launchId: 'previous', shortId: 'b107aa', title: conversations[1].title,
     summary: zh ? '已梳理背景、分隔线和焦点颜色，并列出浅色与深色主题的验证项。' :
       'Mapped surfaces, separators, and focus colors, and listed the checks for both themes.',
   })
@@ -45,8 +86,8 @@ export function conversationFixture(lang, extra = 0) {
     generatedAt, poll: { intervalMs: 1000 }, runs,
     session: { id: sessionId, logFound: true, matchedCount: runs.length },
   })
-  const states = Object.fromEntries(conversations.map(item => [item.sessionId, snapshot(item.sessionId, [toRun(item)])]))
-  states.current = snapshot('current', [current, previous])
+  const states = { current: snapshot('current', [current, currentDone, previous]) }
+  for (const item of conversations.slice(2)) states[item.sessionId] = snapshot(item.sessionId, [toRun(item)])
   states.history.runs[0].summary = zh ? '已完成响应式样式整理，窄栏返回后保留选中的会话。'
     : 'The responsive styles are complete. Returning to the narrow list preserves the selected conversation.'
   return { list: { generatedAt, currentSessionId: 'current', conversations }, states }

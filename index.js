@@ -538,6 +538,11 @@ export function apply(ctx, config = {}) {
       }
       const snapshot = launcher.merge(monitor.snapshot(sessionId), sessionId)
       const runs = Array.isArray(snapshot.runs) ? snapshot.runs : []
+      for (const run of runs) {
+        if (!run || typeof run !== 'object' || (typeof run.conversationId === 'string' && run.conversationId)) continue
+        const conversationId = launcher.conversationIdForStateRun(run)
+        if (conversationId) run.conversationId = conversationId
+      }
       let hasRunning = false
       let validUntil = Number.POSITIVE_INFINITY
       const lookbackMs = (snapshot.limits?.lookbackHours ?? normalizedConfig.lookbackHours) * 3600000
