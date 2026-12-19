@@ -158,7 +158,7 @@ test('sidebar and panel expose multiline tasks with accessible localized toggles
     assert.equal(toggle(tree).props['aria-controls'], task(tree).props.id)
     toggle(tree).props.onClick()
     tree = render()
-    assert.equal(textOf(task(tree)), first)
+    assert.equal(textOf(task(tree)), first.replace(/\r\n/g, '\n'))
     assert.equal(toggle(tree).props['aria-expanded'], true)
     assert.equal(textOf(toggle(tree)), app.t('sidebar.collapseTask'))
     toggle(tree).props.onClick()
@@ -171,6 +171,59 @@ test('sidebar and panel expose multiline tasks with accessible localized toggles
     run.title = 'T'.repeat(110)
     run.control = { recovered: true }
     assert.equal(toggle(render()), undefined)
+  }
+})
+
+test('expanded task text renders as Markdown while the collapsed title stays plain text', () => {
+  const taskText = [
+    '## 排查清单',
+    '',
+    '检查 **键盘焦点** 与 `aria-expanded`：',
+    '',
+    '- 搜索框',
+    '- 会话列表',
+    '',
+    '| 区域 | 结果 |',
+    '| --- | --- |',
+    '| 搜索框 | 通过 |',
+    '',
+    '<img src=x onerror=alert(1)> [坏链接](javascript:alert(1)) [文档](https://example.com)',
+  ].join('\n')
+  const collapsedTitle = '## 折叠标题 **粗体**'
+  for (const surface of ['sidebar', 'panel']) {
+    const app = client('zh')
+    const run = { ...app.state.runs[0], taskText, title: collapsedTitle }
+    const render = app.mount(app.RunCard, { run, surface })
+    const title = tree => byClass(tree, 'agm-title')
+    const task = tree => byClass(tree, 'agm-title-text')
+    let tree = render()
+    assert.equal(textOf(task(tree)), collapsedTitle)
+    assert.equal(title(tree).props['data-task'], 'true')
+    assert.equal(title(tree).props['data-clamped'], 'true')
+    assert.equal(title(tree).props.title, surface === 'panel' ? collapsedTitle : undefined)
+    for (const tag of ['h2', 'strong', 'li', 'code', 'table', 'a']) assert.equal(tags(task(tree), tag).length, 0, tag)
+    byClass(tree, 'agm-expand-btn').props.onClick()
+    tree = render()
+    assert.equal(title(tree).props['data-clamped'], undefined)
+    assert.equal(title(tree).props.title, undefined)
+    assert.equal(tags(task(tree), 'h2').length, 1)
+    assert.equal(textOf(tags(task(tree), 'h2')[0]), '排查清单')
+    assert.equal(tags(task(tree), 'strong').length, 1)
+    assert.equal(textOf(tags(task(tree), 'strong')[0]), '键盘焦点')
+    assert.equal(tags(task(tree), 'code').length, 1)
+    assert.equal(textOf(tags(task(tree), 'code')[0]), 'aria-expanded')
+    assert.equal(tags(task(tree), 'li').length, 2)
+    assert.equal(tags(task(tree), 'table').length, 1)
+    assert.equal(tags(task(tree), 'th').length, 2)
+    assert.equal(tags(task(tree), 'td').length, 2)
+    assert.equal(textOf(tags(task(tree), 'td')[1]), '通过')
+    assert.equal(tags(task(tree), 'img').length, 0)
+    assert.equal(tags(task(tree), 'a').length, 1)
+    assert.equal(tags(task(tree), 'a')[0].props.href, 'https://example.com')
+    assert.ok(textOf(task(tree)).includes('<img src=x onerror=alert(1)>'))
+    assert.ok(textOf(task(tree)).includes('[坏链接](javascript:alert(1))'))
+    assert.equal(textOf(task(tree)).includes('**'), false)
+    assert.equal(textOf(task(tree)).includes('## '), false)
   }
 })
 
@@ -245,12 +298,42 @@ function workspaceMarkup(lang, expanded, collapseReply = false) {
   const [live, done] = app.state.runs
   const zh = lang === 'zh'
   const taskText = zh ? [
-    '核对组件库的键盘导航与焦点顺序，覆盖搜索、会话切换和小屏返回。',
-    '请先用 Tab 从搜索框进入会话列表，再按 Enter 打开选中的会话。',
+    '## 核对组件库的键盘导航与焦点顺序',
+    '',
+    '覆盖搜索、会话切换和小屏返回。请先用 **Tab** 从搜索框进入会话列表，再按 `Enter` 打开选中的会话。',
+    '',
+    '- 搜索框',
+    '- 会话列表',
+    '- 返回按钮',
+    '',
+    '| 场景 | 期望 |',
+    '| --- | --- |',
+    '| 搜索框 | 焦点可见 |',
+    '| 会话列表 | 顺序正确 |',
+    '',
+    '```',
+    '搜索框 → 会话列表 → 返回按钮 → 搜索框 → 会话列表 → 返回按钮 → 搜索框 → 会话列表 → 返回按钮 → 搜索框',
+    '```',
+    '',
     '最后在 300px 窄栏里验证返回按钮。记录焦点落点，并附上可复现的测试步骤。',
   ] : [
-    'Audit keyboard navigation and focus order across search, conversation switching, and narrow layouts.',
-    'Tab from search to the list, then press Enter to open a conversation.',
+    '## Audit keyboard navigation and focus order',
+    '',
+    'Cover search, conversation switching and narrow layouts. Press **Tab** from search, then press `Enter` to open the selected conversation.',
+    '',
+    '- Search box',
+    '- Conversation list',
+    '- Back button',
+    '',
+    '| Case | Expected |',
+    '| --- | --- |',
+    '| Search | Focus is visible |',
+    '| List | Order is correct |',
+    '',
+    '```',
+    'search -> conversation list -> back -> search -> conversation list -> back -> search -> conversation list -> back -> search',
+    '```',
+    '',
     'At 300px, check where focus lands after going back. Include reproducible steps.',
   ]
   Object.assign(live, { taskText: taskText.join('\n\n'), title: truncateText(taskText.join(' '), 110) })
@@ -292,7 +375,6 @@ function workspaceMarkup(lang, expanded, collapseReply = false) {
 function measure() {
   const panel = document.querySelector('.host-panel')
   const title = document.querySelector('.agm-title-text')
-  const code = document.querySelector('.agm-md-pre')
   const preview = document.querySelector('.agm-head-summary')
   const button = document.querySelector('.agm-expand-btn')
   const results = []
@@ -302,14 +384,15 @@ function measure() {
     const fits = () => [...panel.querySelectorAll('.agm-conversation-pane, .agm-turn, .agm-title, .agm-title-text, .agm-expand-btn, .agm-reply, .agm-summary-text, .agm-md, .agm-head-summary')]
       .every(el => !el.getClientRects().length || (el.clientWidth > 0 && el.scrollWidth <= el.clientWidth + 1))
     const normal = fits()
-    const original = title.textContent
+    const original = title.innerHTML
     const lines = Math.round(title.clientHeight / parseFloat(getComputedStyle(title).lineHeight))
     title.textContent = 'x'.repeat(20000)
     const extra = document.createTextNode('x'.repeat(4000))
     if (preview) preview.prepend(extra)
     const long = fits()
     extra.remove()
-    title.textContent = original
+    title.innerHTML = original
+    const code = document.querySelector('.agm-md-pre')
     results.push({ width, theme, normal, long, lines, scroll: code && code.scrollWidth > code.clientWidth,
       compact: preview && !/##|\*\*|`/.test(preview.textContent) && preview.textContent.includes('focus-ring')
         && getComputedStyle(preview).webkitLineClamp === '4' && preview.clientHeight > 0
