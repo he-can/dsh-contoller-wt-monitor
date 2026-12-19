@@ -2247,6 +2247,7 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
       }
       // Legacy unbounded titles can still be unclamped. A stored 110-character title is only a preview.
       const titleExpandable = Boolean(taskText || (!run.control?.recovered && rawTitle.length > 110))
+      const titleMarkdown = titleExpanded && Boolean(taskText)
       const titleDisplay = titleExpanded && titleExpandable ? (taskText || rawTitle)
         : (titleInfo.display || taskText.slice(0, 110) || t('untitled'))
       const taskLabel = titleExpandable && taskToggleLabel(t, taskText, titleExpanded, run.taskTextTruncated)
@@ -2455,7 +2456,8 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
       }, [
         h('span', { className: 'agm-title-main', key: 'main' }, [
           titleInfo.tag && !titleExpanded ? h('span', { className: 'agm-prompt-tag', key: 'tag' }, titleInfo.tag) : null,
-          h('span', { className: 'agm-title-text', id: bodyId + '-task', key: 'text' }, titleDisplay),
+          h(titleMarkdown ? 'div' : 'span', { className: 'agm-title-text', id: bodyId + '-task', key: 'text' },
+            titleMarkdown ? renderMarkdown(taskText) : titleDisplay),
         ]),
         titleExpandable ? h('button', {
           type: 'button',
