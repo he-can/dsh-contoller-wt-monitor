@@ -33,6 +33,11 @@ const WATCHDOG_MESSAGE_SOURCE = NOTIFICATION_SOURCE_KINDS.watchdog
 export const COMPLETION_MESSAGE_SOURCE = NOTIFICATION_SOURCE_KINDS.completion
 export const INTERACTION_MESSAGE_SOURCE = NOTIFICATION_SOURCE_KINDS.interaction
 
+/**
+ * Hand a plugin notice to the owning session's live Agent. `steer` targets DSH's
+ * next-step inbox so an active turn receives it at its next step boundary (and
+ * idle agents still wake); older/mock hosts without `steer` fall back to `followup`.
+ */
 function followupToSession(ctx, sessionId, text, kind, options = {}) {
   const fail = (message, code) => {
     const error = new Error(message)
@@ -48,22 +53,32 @@ function followupToSession(ctx, sessionId, text, kind, options = {}) {
   }
   const agent = typeof agents?.get === 'function' ? agents.get(sessionId) : undefined
   if (!agent) throw fail('no live agent for session ' + sessionId, 'agent_offline')
-  if (typeof agent.followup !== 'function') throw fail('agent followup unavailable', 'followup_unavailable')
+  const steer = typeof agent.steer === 'function' ? agent.steer : null
+  const followup = typeof agent.followup === 'function' ? agent.followup : null
+  if (!steer && !followup) throw fail('agent followup unavailable', 'followup_unavailable')
   const requestedId = typeof options === 'string'
     ? options
     : (typeof options?.messageId === 'string' ? options.messageId : '')
   const messageId = /^[A-Za-z0-9_-]{1,128}$/.test(requestedId) ? requestedId : randomUUID()
-  const result = agent.followup({
+  const message = {
     id: messageId,
     role: 'user',
     content: [{ type: 'text', text: String(text ?? '') }],
     source: { kind },
-  })
-  const ack = { ok: true, messageId, kind, accepted: true }
+  }
+  const result = steer ? steer.call(agent, message) : followup.call(agent, message)
+  // Only a next-step steer handoff can make a blocking plugin wait yield; followup is queued for a later turn.
+  const ack = { ok: true, messageId, kind, accepted: true, ...(steer ? { yieldable: true } : {}) }
   if (result && (typeof result === 'object' || typeof result === 'function')) {
     let thenFn
     try { thenFn = result.then } catch { thenFn = null }
-    if (typeof thenFn === 'function') return thenFn.call(result, () => ack)
+    if (typeof thenFn === 'function') {
+      const pending = thenFn.call(result, () => ack)
+      if (steer && pending && (typeof pending === 'object' || typeof pending === 'function')) {
+        try { Object.defineProperty(pending, 'yieldable', { value: true, configurable: true }) } catch { /* the resolved ack still carries the flag */ }
+      }
+      return pending
+    }
   }
   return ack
 }

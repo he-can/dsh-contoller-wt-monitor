@@ -85,8 +85,17 @@ function fakeAgent(sessionId = 'sess') {
     id: sessionId,
     session: { id: sessionId },
     messages: [],
-    followup(message) {
+    followupMessages: [],
+    steerCalls: 0,
+    followupCalls: 0,
+    steer(message) {
+      this.steerCalls += 1
       this.messages.push(message)
+      return undefined
+    },
+    followup(message) {
+      this.followupCalls += 1
+      this.followupMessages.push(message)
       return undefined
     },
   }
@@ -204,6 +213,9 @@ test('Host apply reconciles the outbox against agents.list on startup, persists 
     await flush()
     assert.equal(agents.listCalls >= 1, true, 'apply startup uses agents.list() for reconciliation')
     assert.equal(agent.messages.length, 1, 'pending completion is delivered once to the live agent on startup')
+    assert.equal(agent.steerCalls, 1, 'production delivery uses the Agent next-step steer inbox')
+    assert.equal(agent.followupCalls, 0, 'followup is never used when the live Agent has steer')
+    assert.equal(agent.followupMessages.length, 0)
     const message = agent.messages[0]
     assert.equal(message.role, 'user')
     assert.equal(typeof message.id, 'string')
@@ -217,6 +229,8 @@ test('Host apply reconciles the outbox against agents.list on startup, persists 
     assert.equal(stored.outbox[0].status, 'sent')
     assert.equal(stored.outbox[0].attempts, 1)
     assert.equal(stored.outbox[0].messageId, message.id)
+    assert.equal(agent.steerCalls, 1, 'the accepted steer handoff alone is only sent and does not resend')
+    assert.equal(agent.followupCalls, 0)
     assert.equal(stored.runs[0].status, 'done')
     assert.equal(stored.runs[0].summary, 'boot summary text')
 
@@ -322,6 +336,8 @@ test('Host agent/created redelivers offline notices, discarded/disposed events r
     host.events.emit('agent/created', { agent, source: 'startup' })
     await flush()
     assert.equal(agent.messages.length, 3)
+    assert.equal(agent.steerCalls, 3, 'every redelivered completion uses steer')
+    assert.equal(agent.followupCalls, 0)
     stored = readLedger(file)
     assert.equal(stored.outbox.every((entry) => entry.status === 'sent' && entry.attempts === 2), true)
     const byRun = new Map(stored.outbox.map((entry) => [entry.runId, entry]))

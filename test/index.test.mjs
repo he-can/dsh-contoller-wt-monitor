@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { EventEmitter } from 'node:events'
-import { apply, attachUserResponseListeners, createWatchdogNotifier, createCompletionNotifier, buildCachedStateSegments, serializeCachedState, COMPLETION_MESSAGE_SOURCE, STATE_PATH, OPTIONS_PATH, DEFAULTS_PATH, CANCEL_PATH, ANSWER_PATH } from '../index.js'
+import { apply, attachUserResponseListeners, createWatchdogNotifier, createCompletionNotifier, createInteractionNotifier, buildCachedStateSegments, serializeCachedState, COMPLETION_MESSAGE_SOURCE, INTERACTION_MESSAGE_SOURCE, STATE_PATH, OPTIONS_PATH, DEFAULTS_PATH, CANCEL_PATH, ANSWER_PATH } from '../index.js'
 import { RUN_TOOL_NAME } from '../lib/ai-tools.js'
 import { Monitor } from '../lib/monitor.js'
 import { Launcher } from '../lib/launcher.js'
@@ -826,11 +826,18 @@ test('Options route refresh=1 retries after final fallback even while the fallba
   }
 })
 
-test('watchdog notifier follows only the owning session live agent with a user-visible message', () => {
+test('watchdog notifier steers only the owning session live agent with a user-visible next-step message', () => {
   const calls = { 'sess-a': [], 'sess-b': [] }
+  let followupCalls = 0
   const agents = {
-    'sess-a': { followup(message) { calls['sess-a'].push(message) } },
-    'sess-b': { followup(message) { calls['sess-b'].push(message) } },
+    'sess-a': {
+      steer(message) { calls['sess-a'].push(message) },
+      followup() { followupCalls += 1; throw new Error('followup must not be used when steer exists') },
+    },
+    'sess-b': {
+      steer(message) { calls['sess-b'].push(message) },
+      followup() { followupCalls += 1; throw new Error('followup must not be used when steer exists') },
+    },
   }
   const ctx = {
     get(name) {
@@ -840,37 +847,53 @@ test('watchdog notifier follows only the owning session live agent with a user-v
   const notify = createWatchdogNotifier(ctx)
   const run = { id: 'run-1', sessionId: 'sess-a', harness: 'codex', model: 'm', effort: 'high', cwd: 'C:\\work' }
 
-  notify(run, [{ code: 'stalled', inactiveMs: 30001 }], '提醒内容')
+  const ack = notify(run, [{ code: 'stalled', inactiveMs: 30001 }], '提醒内容')
   assert.equal(calls['sess-a'].length, 1)
   assert.equal(calls['sess-b'].length, 0)
+  assert.equal(followupCalls, 0)
   const message = calls['sess-a'][0]
   assert.equal(message.role, 'user')
   assert.equal(typeof message.id, 'string')
   assert.ok(message.id.length >= 16)
   assert.deepEqual(message.content, [{ type: 'text', text: '提醒内容' }])
   assert.deepEqual(message.source, { kind: 'antigravity-monitor' })
+  assert.deepEqual(ack, { ok: true, messageId: message.id, kind: 'antigravity-monitor', accepted: true, yieldable: true })
 
   notify(run, [], '第二条')
   assert.equal(calls['sess-a'].length, 2)
   assert.notEqual(calls['sess-a'][1].id, message.id)
   assert.equal(calls['sess-b'].length, 0)
+  const stable = notify(run, [], '固定编号', { messageId: 'watchdog_fixed-1' })
+  assert.equal(calls['sess-a'].length, 3)
+  assert.equal(calls['sess-a'][2].id, 'watchdog_fixed-1')
+  assert.deepEqual(calls['sess-a'][2].content, [{ type: 'text', text: '固定编号' }])
+  assert.deepEqual(calls['sess-a'][2].source, { kind: 'antigravity-monitor' })
+  assert.deepEqual(stable, { ok: true, messageId: 'watchdog_fixed-1', kind: 'antigravity-monitor', accepted: true, yieldable: true })
+  assert.equal(followupCalls, 0)
 
   assert.throws(() => notify({ ...run, sessionId: 'sess-missing' }, [], 'x'), /no live agent/)
   assert.throws(() => notify({ ...run, sessionId: '' }, [], 'x'), /missing session id/)
-  assert.equal(calls['sess-a'].length, 2)
+  assert.equal(calls['sess-a'].length, 3)
   assert.equal(calls['sess-b'].length, 0)
 
   assert.throws(() => createWatchdogNotifier({ get: () => undefined })(run, [], 'x'), /no live agent/)
 
-  const failing = createWatchdogNotifier({ get: () => ({ get: () => ({ followup() { throw new Error('queue failed') } }) }) })
-  assert.throws(() => failing(run, [], 'x'), /queue failed/)
+  const failing = createWatchdogNotifier({ get: () => ({ get: () => ({ steer() { throw new Error('steer failed') } }) }) })
+  assert.throws(() => failing(run, [], 'x'), /steer failed/)
 })
 
-test('completion notifier follows only the owning session live agent with a distinct non-user source', () => {
+test('completion notifier steers only the owning session live agent with a distinct non-user source', () => {
   const calls = { 'sess-a': [], 'sess-b': [] }
+  let followupCalls = 0
   const agents = {
-    'sess-a': { followup(message) { calls['sess-a'].push(message) } },
-    'sess-b': { followup(message) { calls['sess-b'].push(message) } },
+    'sess-a': {
+      steer(message) { calls['sess-a'].push(message) },
+      followup() { followupCalls += 1; throw new Error('followup must not be used when steer exists') },
+    },
+    'sess-b': {
+      steer(message) { calls['sess-b'].push(message) },
+      followup() { followupCalls += 1; throw new Error('followup must not be used when steer exists') },
+    },
   }
   const ctx = {
     get(name) {
@@ -878,31 +901,117 @@ test('completion notifier follows only the owning session live agent with a dist
     },
   }
   const notify = createCompletionNotifier(ctx)
-  notify('sess-a', '完成内容')
+  const ack = notify('sess-a', '完成内容')
 
   assert.equal(calls['sess-a'].length, 1)
   assert.equal(calls['sess-b'].length, 0)
+  assert.equal(followupCalls, 0)
   const message = calls['sess-a'][0]
   assert.equal(message.role, 'user')
   assert.equal(typeof message.id, 'string')
   assert.ok(message.id.length >= 16)
   assert.deepEqual(message.content, [{ type: 'text', text: '完成内容' }])
   assert.deepEqual(message.source, { kind: COMPLETION_MESSAGE_SOURCE })
+  assert.deepEqual(ack, { ok: true, messageId: message.id, kind: COMPLETION_MESSAGE_SOURCE, accepted: true, yieldable: true })
   assert.notEqual(COMPLETION_MESSAGE_SOURCE, 'user')
   assert.notEqual(COMPLETION_MESSAGE_SOURCE, 'antigravity-monitor')
 
   notify('sess-b', '第二条')
   assert.equal(calls['sess-b'].length, 1)
   assert.notEqual(calls['sess-b'][0].id, message.id)
+  const stable = notify('sess-a', '固定编号', { messageId: 'completion_fixed-1' })
+  assert.equal(calls['sess-a'].length, 2)
+  assert.equal(calls['sess-a'][1].id, 'completion_fixed-1')
+  assert.deepEqual(calls['sess-a'][1].source, { kind: COMPLETION_MESSAGE_SOURCE })
+  assert.deepEqual(stable, { ok: true, messageId: 'completion_fixed-1', kind: COMPLETION_MESSAGE_SOURCE, accepted: true, yieldable: true })
+  assert.equal(followupCalls, 0)
 
   assert.throws(() => notify('', 'x'), /missing session id/)
   assert.throws(() => notify('sess-missing', 'x'), /no live agent/)
   assert.throws(() => createCompletionNotifier({ get: () => undefined })('sess-a', 'x'), /no live agent/)
   assert.throws(() => createCompletionNotifier({ get: () => ({ get: () => ({}) }) })('sess-a', 'x'), /agent followup unavailable/)
-  const failing = createCompletionNotifier({ get: () => ({ get: () => ({ followup() { throw new Error('queue failed') } }) }) })
-  assert.throws(() => failing('sess-a', 'x'), /queue failed/)
-  assert.equal(calls['sess-a'].length, 1)
+  const failing = createCompletionNotifier({ get: () => ({ get: () => ({ steer() { throw new Error('steer failed') } }) }) })
+  assert.throws(() => failing('sess-a', 'x'), /steer failed/)
+  assert.equal(calls['sess-a'].length, 2)
   assert.equal(calls['sess-b'].length, 1)
+})
+
+test('notifier keeps bounded ids, propagates steer thenables, and falls back to followup only when steer is absent', async () => {
+  const steered = []
+  const both = {
+    steer(message) { steered.push(message); return Promise.resolve({ accepted: true }) },
+    followup() { throw new Error('followup must not be used when steer exists') },
+  }
+  const ctxFor = (agent) => ({ get: (name) => (name === 'agents' ? { get: () => agent } : undefined) })
+  for (const [create, kind, text, invoke] of [
+    [createWatchdogNotifier, 'antigravity-monitor', '提醒', (notify) => notify({ id: 'run-1', sessionId: 'sess-a' }, [], '提醒')],
+    [createCompletionNotifier, COMPLETION_MESSAGE_SOURCE, '完成', (notify) => notify('sess-a', '完成')],
+    [createInteractionNotifier, INTERACTION_MESSAGE_SOURCE, '待决', (notify) => notify('sess-a', '待决')],
+  ]) {
+    const ack = await invoke(create(ctxFor(both)))
+    const message = steered.at(-1)
+    assert.equal(message.role, 'user')
+    assert.deepEqual(message.content, [{ type: 'text', text }])
+    assert.deepEqual(message.source, { kind })
+    assert.equal(typeof message.id, 'string')
+    assert.ok(message.id.length >= 16)
+    assert.deepEqual(ack, { ok: true, messageId: message.id, kind, accepted: true, yieldable: true })
+  }
+  const asyncSteer = createCompletionNotifier(ctxFor({ steer() { return Promise.resolve() } }))('sess-a', '异步 steer')
+  assert.equal(asyncSteer.yieldable, true, 'an async steer thenable is tagged for synchronous yield eligibility')
+  const asyncSteerAck = await asyncSteer
+  assert.equal(asyncSteerAck.yieldable, true)
+  assert.equal(asyncSteerAck.accepted, true)
+  const asyncFollowup = createInteractionNotifier(ctxFor({ followup() { return Promise.resolve() } }))('sess-a', '异步 followup')
+  assert.equal(Object.hasOwn(asyncFollowup, 'yieldable'), false, 'followup thenables are never tagged yieldable')
+  const asyncFollowupAck = await asyncFollowup
+  assert.equal(Object.hasOwn(asyncFollowupAck, 'yieldable'), false)
+  assert.equal(asyncFollowupAck.accepted, true)
+
+  const fixed = await createInteractionNotifier(ctxFor(both))('sess-a', '固定', { messageId: 'interaction_fixed-1' })
+  assert.equal(fixed.messageId, 'interaction_fixed-1')
+  assert.equal(steered.at(-1).id, 'interaction_fixed-1')
+  assert.deepEqual(steered.at(-1).source, { kind: INTERACTION_MESSAGE_SOURCE })
+  const invalid = await createInteractionNotifier(ctxFor(both))('sess-a', 'x', { messageId: '../not a safe id' })
+  assert.notEqual(invalid.messageId, '../not a safe id')
+  assert.equal(steered.at(-1).id, invalid.messageId)
+
+  const fallback = []
+  let followupThis = null
+  const legacyAgent = {
+    followup(message) { followupThis = this; fallback.push(message) },
+  }
+  const legacyAck = createInteractionNotifier(ctxFor(legacyAgent))('sess-a', '旧宿主', { messageId: 'legacy-followup-id' })
+  assert.equal(followupThis, legacyAgent, 'fallback preserves the Agent method receiver')
+  assert.equal(fallback.length, 1)
+  assert.equal(fallback[0].id, 'legacy-followup-id')
+  assert.equal(fallback[0].role, 'user')
+  assert.deepEqual(fallback[0].content, [{ type: 'text', text: '旧宿主' }])
+  assert.deepEqual(fallback[0].source, { kind: INTERACTION_MESSAGE_SOURCE })
+  assert.deepEqual(legacyAck, { ok: true, messageId: 'legacy-followup-id', kind: INTERACTION_MESSAGE_SOURCE, accepted: true })
+  assert.equal(Object.hasOwn(legacyAck, 'yieldable'), false, 'followup fallback is never yieldable')
+
+  const throws = []
+  let fallbackAfterSteerError = 0
+  const broken = {
+    steer() { throws.push('steer'); throw Object.assign(new Error('steer transport failed'), { code: 'notifier_failed' }) },
+    followup() { fallbackAfterSteerError += 1 },
+  }
+  assert.throws(() => createCompletionNotifier(ctxFor(broken))('sess-a', 'x'), (error) => error.code === 'notifier_failed' && /steer transport failed/.test(error.message))
+  assert.equal(fallbackAfterSteerError, 0, 'a failing steer never falls back or duplicates the notice')
+  assert.equal(throws.length, 1)
+
+  const unavailable = {}
+  for (const [create, invoke] of [
+    [createWatchdogNotifier, (notify) => notify({ id: 'run-1', sessionId: 'sess-a' }, [], 'x')],
+    [createCompletionNotifier, (notify) => notify('sess-a', 'x')],
+    [createInteractionNotifier, (notify) => notify('sess-a', 'x')],
+  ]) {
+    assert.throws(
+      () => invoke(create(ctxFor(unavailable))),
+      (error) => error.code === 'followup_unavailable' && error.message === 'agent followup unavailable',
+    )
+  }
 })
 
 test('completion notices are neither user responses nor delivered reminders', () => {

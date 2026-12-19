@@ -592,10 +592,14 @@ test('Pending interaction suppresses watchdog stall warnings and auto-stop until
   }
 })
 
-test('createInteractionNotifier sends distinct source and attachUserResponseListeners ignores it', () => {
+test('createInteractionNotifier steers with a distinct source and attachUserResponseListeners ignores it', () => {
   const calls = { 'sess-a': [] }
+  const followups = []
   const agents = {
-    'sess-a': { followup(msg) { calls['sess-a'].push(msg) } },
+    'sess-a': {
+      steer(msg) { calls['sess-a'].push(msg) },
+      followup(msg) { followups.push(msg) },
+    },
   }
   const listeners = new Map()
   const ctx = {
@@ -612,11 +616,13 @@ test('createInteractionNotifier sends distinct source and attachUserResponseList
 
   assert.equal(INTERACTION_MESSAGE_SOURCE, 'antigravity-monitor-interaction')
   const notify = createInteractionNotifier(ctx)
-  notify('sess-a', '请审批')
+  const ack = notify('sess-a', '请审批')
   assert.equal(calls['sess-a'].length, 1)
+  assert.equal(followups.length, 0, 'production notifier prefers steer over followup')
   assert.equal(calls['sess-a'][0].role, 'user')
   assert.deepEqual(calls['sess-a'][0].content, [{ type: 'text', text: '请审批' }])
   assert.deepEqual(calls['sess-a'][0].source, { kind: INTERACTION_MESSAGE_SOURCE })
+  assert.deepEqual(ack, { ok: true, messageId: calls['sess-a'][0].id, kind: INTERACTION_MESSAGE_SOURCE, accepted: true, yieldable: true })
 
   assert.throws(() => notify('sess-missing', 'x'), /no live agent/)
   assert.throws(() => notify('', 'x'), /missing session id/)
@@ -693,9 +699,12 @@ test('apply wires createInteractionNotifier so missing live agent triggers Launc
     assert.ok(launcher.diagnostics.some((d) => d.includes('no live agent')))
 
     agentsMap.set('sess-live-later', {
-      followup(msg) {
+      steer(msg) {
         delivered.push(msg)
         return Promise.resolve()
+      },
+      followup() {
+        throw new Error('followup must not be used when steer exists')
       },
     })
     fake.fireNext()
@@ -704,6 +713,8 @@ test('apply wires createInteractionNotifier so missing live agent triggers Launc
     assert.deepEqual(delivered[0].source, { kind: INTERACTION_MESSAGE_SOURCE })
     assert.match(delivered[0].content[0].text, /Wired Req/)
     assert.equal(fake.pendingTimeouts().length, 0)
+    assert.equal(launcher.outbox.size, 1)
+    assert.equal([...launcher.outbox.values()][0].type, 'interaction')
 
     const [req] = launcher.listRequests(run.id, 'sess-live-later')
     launcher.answerRequest(run.id, 'sess-live-later', req.requestId, { choice: 'allow' })

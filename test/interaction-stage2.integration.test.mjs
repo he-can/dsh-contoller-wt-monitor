@@ -79,9 +79,12 @@ function createHost(cwd) {
     agents: {
       get(sessionId) {
         return {
-          followup(message) {
-            delivered.push({ sessionId, message })
+          steer(message) {
+            delivered.push({ sessionId, message, via: 'steer' })
             return undefined
+          },
+          followup() {
+            throw new Error('followup must not be used when steer exists')
           },
         }
       },
@@ -296,8 +299,9 @@ test('stage2 e2e: real Codex fake approval enters /state, enforces answer route 
       assert.deepEqual(doneRun.requests[0].decision, { choice: 'decline' })
       assert.ok(host.delivered.some((entry) => entry.sessionId === 'sess-stage2'))
       const notices = host.delivered.map((entry) => entry.message.source?.kind)
-      assert.equal(notices.includes('antigravity-monitor-interaction'), true)
       assert.equal(notices.includes('user'), false)
+      assert.equal(host.delivered.some((entry) => entry.sessionId === 'sess-stage2' && entry.via === 'steer'), true)
+      assert.equal(notices.includes('antigravity-monitor-interaction'), true)
     })
   } finally {
     await cleanupHost(host, temp, runs)
