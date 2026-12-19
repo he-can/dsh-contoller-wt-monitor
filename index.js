@@ -22,6 +22,7 @@ export const inject = ['webServer']
 
 /** Route paths the client panel uses. */
 export const STATE_PATH = '/antigravity-monitor/state'
+export const CONVERSATIONS_PATH = '/antigravity-monitor/conversations'
 export const OPTIONS_PATH = '/antigravity-monitor/options'
 export const DEFAULTS_PATH = '/antigravity-monitor/defaults'
 export const CANCEL_PATH = '/antigravity-monitor/cancel'
@@ -591,6 +592,29 @@ export function apply(ctx, config = {}) {
       sendJson(res, 500, { error: 'stateUnavailable' })
     }
   }, 'antigravity-monitor: state route')
+
+  register(CONVERSATIONS_PATH, (req, res, peer) => {
+    if (!isOwner(peer)) {
+      sendJson(res, 403, { error: 'forbidden' })
+      return
+    }
+    if (req.method !== 'GET') {
+      methodNotAllowed(res, 'GET')
+      return
+    }
+    let sessionIds
+    try {
+      sessionIds = new URL(req.url ?? CONVERSATIONS_PATH, 'http://localhost').searchParams.getAll('sessionId')
+    } catch {
+      sendJson(res, 400, { error: 'invalidSession' })
+      return
+    }
+    if (sessionIds.length !== 1 || !SAFE_ID_RE.test(sessionIds[0])) {
+      sendJson(res, 400, { error: 'invalidSession' })
+      return
+    }
+    sendJson(res, 200, launcher.listConversations(sessionIds[0]))
+  }, 'antigravity-monitor: conversations route')
 
   register(OPTIONS_PATH, (req, res, peer) => {
     if (!isOwner(peer)) {

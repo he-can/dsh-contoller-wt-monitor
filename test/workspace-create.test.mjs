@@ -215,7 +215,8 @@ test('auto mode degrades for non-Git directories but rejects unborn, bare, missi
       const unborn = initRepo(path.join(root, 'unborn'))
       await assert.rejects(() => manager.createForRun({ sourceCwd: unborn, sessionId: 's1' }), /no commits yet|unborn HEAD/)
       assert.deepEqual(runGit(unborn, ['branch', '--list']).trim(), '')
-      assert.equal(runGit(unborn, ['worktree', 'list', '--porcelain']).includes('wt'), false)
+      const checkoutEntries = runGit(unborn, ['worktree', 'list', '--porcelain']).match(/^worktree /gm)
+      assert.equal(checkoutEntries?.length, 1, 'only the original checkout is listed')
 
       const bare = path.join(root, 'bare.git')
       fs.mkdirSync(bare)
