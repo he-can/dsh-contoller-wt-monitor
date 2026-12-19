@@ -747,6 +747,9 @@ window.__ModuleLoader__.load({
 .agm-conversation-context .agm-context { padding-top: 0; border-top: 0; gap: 5px; }
 .agm-conversation-context .agm-context-label { font-size: 11.5px; }
 .agm-conversation-context .agm-context-bar { height: 5px; }
+.agm-conversation-tokens { display: flex; flex-wrap: wrap; gap: 2px 10px; margin-top: 5px; min-width: 0; font-size: 11px; line-height: 1.4; font-variant-numeric: tabular-nums; color: var(--dsw-alias-label-secondary); }
+.agm-conversation-token { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.agm-conversation-token[data-kind='total'] { color: var(--dsw-alias-label-primary); font-weight: 500; }
 .agm-conversation-heading { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: 2px 8px; margin-bottom: 8px; }
 .agm-conversation-heading h2, .agm-conversation-header h2 { margin: 0; font-size: 14px; font-weight: 650; overflow-wrap: anywhere; }
 .agm-conversation-header h2 { font-size: 16px; line-height: 1.3; }
@@ -982,18 +985,65 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
       }
       return valid[0]
     }
+    function conversationTokenTotals(runs) {
+      if (!Array.isArray(runs)) return null
+      const amount = value => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0)
+      let input = 0
+      let cacheRead = 0
+      let output = 0
+      let total = 0
+      for (const run of runs) {
+        const tokens = run && run.tokens
+        if (!tokens || typeof tokens !== 'object') continue
+        const nextInput = amount(tokens.input)
+        const nextCache = amount(tokens.cacheRead)
+        const nextOutput = amount(tokens.output)
+        input += nextInput
+        cacheRead += nextCache
+        output += nextOutput
+        total += Number.isFinite(tokens.total) && tokens.total >= 0 ? tokens.total : nextInput + nextCache + nextOutput
+      }
+      return total > 0 ? { input, cacheRead, output, total } : null
+    }
+    function conversationTokenSummaryNode(totals, t) {
+      if (!totals) return null
+      const items = [
+        ['input', t('tokens.input', { n: number(totals.input) })],
+        ['cache', t('tokens.cache', { n: number(totals.cacheRead) })],
+        ['output', t('tokens.output', { n: number(totals.output) })],
+        ['total', t('tokens.total', { n: number(totals.total) })],
+      ]
+      const label = items.map(item => item[1]).join(' · ')
+      return h('div', {
+        className: 'agm-conversation-tokens',
+        role: 'group',
+        'aria-label': label,
+        title: label,
+        key: 'top-tokens',
+      }, items.map(item => h('span', {
+        className: 'agm-conversation-token',
+        'data-kind': item[0],
+        key: item[0],
+      }, item[1])))
+    }
     function conversationContextNode(runs, t) {
       const run = pickContextRun(runs)
-      if (!run) return null
-      const view = contextUsageInfo(run.context)
-      const text = contextUsageText(view, t)
+      const view = run ? contextUsageInfo(run.context) : null
+      const totals = conversationTokenTotals(runs)
+      if (!view && !totals) return null
+      const tokenNode = conversationTokenSummaryNode(totals, t)
+      const text = [view ? contextUsageText(view, t) : '', tokenNode ? tokenNode.props['aria-label'] : '']
+        .filter(Boolean).join(' · ')
       return h('div', {
         className: 'agm-conversation-context',
         role: 'group',
         'aria-label': text,
         title: text,
-        'data-context-run': run.key || '',
-      }, contextUsageNode(run.context, t, 'top-context'))
+        'data-context-run': run ? (run.key || '') : undefined,
+      }, [
+        view ? contextUsageNode(run.context, t, 'top-context') : null,
+        tokenNode,
+      ])
     }
     function toolStatusLabel(t, status) {
       if (status === 'failed') return t('tool.failed')
