@@ -54,9 +54,9 @@ window.__ModuleLoader__.load({
       'defaults.effort': '默认思考强度',
       'defaults.permission': '权限',
       'defaults.permission.readonly': '只读',
-      'defaults.permission.allow': '允许',
-      'defaults.permission.auto': '自动批准',
-      'defaults.permissionNote': '「只读」不可写入；「允许」可修改文件和执行命令，审批会暂停等待你确认；「自动批准」在保留现有沙箱限制下自动放行审批（不会取消沙箱，也不会代答提问）。可写权限在 Git 仓库内默认新建独立工作树，仓库外原地运行。只有用户能更改权限，AI 无法通过工具参数修改。',
+      'defaults.permission.auto': '工作区内放行',
+      'defaults.permission.allow': '完全允许',
+      'defaults.permissionNote': '「只读」不可写入，拒绝审批；「工作区内放行」沿用外部 agent 自身工作区限制并自动放行审批（Antigravity 的 --sandbox 在部分 Windows 版本可能不可用；Codex 在工作区内自动执行、越界请求仍暂停询问）；「完全允许」会移除沙箱并自动放行全部审批，可触及工作区外文件、敏感操作与外部命令，仅在信任任务时使用。用户提问始终由你本人回答；可写权限在 Git 仓库内默认新建独立工作树，仓库外原地运行。只有用户能更改权限，AI 无法通过工具参数修改。',
       'defaults.save': '保存',
       'defaults.saving': '保存中…',
       'defaults.saved': '默认模型已保存',
@@ -223,9 +223,9 @@ window.__ModuleLoader__.load({
       'defaults.effort': 'Default reasoning effort',
       'defaults.permission': 'Permission',
       'defaults.permission.readonly': 'Read-only',
-      'defaults.permission.allow': 'Allow',
-      'defaults.permission.auto': 'Auto-approve',
-      'defaults.permissionNote': 'Read-only blocks edits; Allow enables edits and commands while pausing for your approval; Auto-approve automatically allows approval requests within the existing sandbox (never removes the sandbox or answers questions). Writable runs default to a new worktree inside Git and run in place elsewhere. Only you can change this permission; the AI cannot.',
+      'defaults.permission.auto': 'Workspace auto-approve',
+      'defaults.permission.allow': 'Full access',
+      'defaults.permissionNote': 'Read-only blocks edits and refuses approvals; Workspace auto-approve keeps each agent\'s workspace boundary and auto-approves requests (Antigravity\'s --sandbox may be unavailable on some Windows versions; Codex runs automatically inside the workspace and still pauses for out-of-workspace requests); Full access removes the sandbox and auto-approves all tool permissions, allowing access to files outside the workspace, sensitive actions and external commands—use only for trusted tasks. User questions always wait for you. Writable runs default to a new worktree inside Git and run in place elsewhere. Only you can change this permission; the AI cannot.',
       'defaults.save': 'Save',
       'defaults.saving': 'Saving…',
       'defaults.saved': 'Default models saved',
@@ -666,7 +666,7 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
       return { model: chosen.id, effort }
     }
     function normalizePermission(value) {
-      return value === 'readonly' || value === 'allow' || value === 'auto' ? value : ''
+      return value === 'readonly' || value === 'auto' || value === 'allow' ? value : ''
     }
     function pickSavedSelection(harnessOptions, saved, fallbackPermission) {
       const subagents = subagentState(saved)
@@ -2187,14 +2187,14 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
                     disabled: busy,
                   }, [
                     h('option', { key: 'readonly', value: 'readonly' }, t('defaults.permission.readonly')),
-                    h('option', { key: 'allow', value: 'allow' }, t('defaults.permission.allow')),
                     h('option', { key: 'auto', value: 'auto' }, t('defaults.permission.auto')),
+                    h('option', { key: 'allow', value: 'allow' }, t('defaults.permission.allow')),
                   ]),
                   selectChevron(),
                 ]),
               ]),
             ]),
-            h('div', { className: 'agm-note', 'data-kind': 'muted', key: 'permission-note' }, renderNoteContent(t('defaults.permissionNote'))),
+            h('div', { className: 'agm-note', 'data-kind': normalizePermission(selection.permission) === 'allow' ? 'warn' : 'muted', key: 'permission-note' }, renderNoteContent(t('defaults.permissionNote'))),
             h('div', { className: 'agm-subagent', key: 'subagent' }, [
               h('label', { className: 'agm-checkbox', key: 'allow' }, [
                 h('input', {

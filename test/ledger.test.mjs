@@ -90,7 +90,7 @@ test('LedgerStore atomically persists versioned bounded control metadata without
     store.save({ schemaVersion: LEDGER_SCHEMA_VERSION, runs: [raw], outbox: [] })
     const text = fs.readFileSync(file, 'utf8')
     const envelope = JSON.parse(text)
-    assert.equal(envelope.schemaVersion, 1)
+    assert.equal(envelope.schemaVersion, 2)
     assert.equal(envelope.runs.length, 1)
     const saved = envelope.runs[0]
     assert.equal(saved.id, 'run-1')
@@ -107,7 +107,7 @@ test('LedgerStore atomically persists versioned bounded control metadata without
     assert.equal(text.includes(secret), false, 'arbitrary secret content never reaches the ledger')
 
     const loaded = store.load()
-    assert.equal(loaded.schemaVersion, 1)
+    assert.equal(loaded.schemaVersion, 2)
     assert.equal(loaded.runs[0].status, 'done')
     assert.equal(loaded.runs[0].summary, 'bounded summary')
     assert.equal('prompt' in loaded.runs[0], false)
@@ -145,25 +145,55 @@ test('ledger normalization tolerates missing fields, caps strings, turns loading
   assert.equal(normalizeLedgerRun({ id: 'bad id', sessionId: 's', harness: 'codex' }), null)
 })
 
-test('schemaVersion 0 migrates to v1 while an unknown newer schema is preserved byte-for-byte and runs read-only', () => {
+test('schemaVersion 0 and 1 migrate to v2 (legacy allow -> auto) while v2 allow is kept and unknown newer schema is read-only', () => {
   const dir = tempDir()
   try {
     const file = path.join(dir, 'ledger.json')
-    const legacy = { schemaVersion: 0, runs: [runRecord({ status: 'running' })] }
+    const legacy = { schemaVersion: 0, runs: [runRecord({ status: 'running', permission: 'allow' })] }
     fs.writeFileSync(file, JSON.stringify(legacy), 'utf8')
     const store = new LedgerStore(file, { now: () => 7000 })
     const migrated = store.load()
-    assert.equal(migrated.schemaVersion, 1)
+    assert.equal(migrated.schemaVersion, 2)
     assert.equal(migrated.runs[0].status, 'interrupted')
+    assert.equal(migrated.runs[0].permission, 'auto')
     assert.equal(store.migratedFrom, 0)
     assert.equal(store.readOnly, false)
     const onDisk = JSON.parse(fs.readFileSync(file, 'utf8'))
-    assert.equal(onDisk.schemaVersion, 1)
+    assert.equal(onDisk.schemaVersion, 2)
     assert.equal(onDisk.runs[0].status, 'interrupted')
+    assert.equal(onDisk.runs[0].permission, 'auto')
 
-    const migratedDirect = migrateLedger({ runs: [runRecord({ status: 'running' })] }, { now: 1 })
-    assert.equal(migratedDirect.schemaVersion, 1)
+    const v1 = {
+      schemaVersion: 1,
+      runs: [
+        runRecord({ id: 'old-allow', permission: 'allow', status: 'done' }),
+        runRecord({ id: 'old-auto', permission: 'auto', status: 'done' }),
+        runRecord({ id: 'old-ro', permission: 'readonly', status: 'done' }),
+      ],
+    }
+    fs.writeFileSync(file, JSON.stringify(v1), 'utf8')
+    const v1Store = new LedgerStore(file, { now: () => 7500 })
+    const v1Migrated = v1Store.load()
+    assert.equal(v1Migrated.schemaVersion, 2)
+    assert.equal(v1Store.migratedFrom, 1)
+    assert.equal(v1Migrated.runs.find((r) => r.id === 'old-allow').permission, 'auto')
+    assert.equal(v1Migrated.runs.find((r) => r.id === 'old-auto').permission, 'auto')
+    assert.equal(v1Migrated.runs.find((r) => r.id === 'old-ro').permission, 'readonly')
+    // Reloading migrated v2 is idempotent and does not trigger another migration.
+    const reloaded = new LedgerStore(file, { now: () => 7600 }).load()
+    assert.equal(reloaded.schemaVersion, 2)
+    assert.equal(reloaded.runs.find((r) => r.id === 'old-allow').permission, 'auto')
+
+    // v2 allow remains allow across save/load.
+    v1Store.save({ schemaVersion: 2, runs: [runRecord({ id: 'new-allow', permission: 'allow', status: 'done' })], outbox: [] })
+    const v2Reloaded = new LedgerStore(file, { now: () => 7700 }).load()
+    assert.equal(v2Reloaded.schemaVersion, 2)
+    assert.equal(v2Reloaded.runs.find((r) => r.id === 'new-allow').permission, 'allow')
+
+    const migratedDirect = migrateLedger({ runs: [runRecord({ status: 'running', permission: 'allow' })] }, { now: 1 })
+    assert.equal(migratedDirect.schemaVersion, 2)
     assert.equal(migratedDirect.runs[0].status, 'interrupted')
+    assert.equal(migratedDirect.runs[0].permission, 'auto')
 
     const futureText = JSON.stringify({ schemaVersion: 99, futureField: { keep: 'exactly' }, runs: [runRecord()] }, null, 2) + '\n'
     fs.writeFileSync(file, futureText, 'utf8')
@@ -196,7 +226,7 @@ test('corrupt ledger is quarantined with diagnostic evidence and a fresh valid l
     assert.equal(fs.readFileSync(store.corruptBackup, 'utf8'), '{"schemaVersion":1,"runs":[')
     assert.equal(diagnostics.some((line) => line.includes('ledger corrupt') && line.includes('quarantined')), true)
     store.save({ runs: [runRecord()], outbox: [] })
-    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).schemaVersion, 1)
+    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).schemaVersion, 2)
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }

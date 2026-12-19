@@ -702,7 +702,10 @@ test('i18n dictionaries and locale JSON files have full key parity for interacti
 
   const localeZhKeys = Object.keys(localeZh).filter(k => k !== 'meta').sort()
   const localeEnKeys = Object.keys(localeEn).filter(k => k !== 'meta').sort()
-  const lifecycleKeys = ['status.interrupted', 'run.error.interrupted', 'defaults.permission.auto', 'defaults.permissionNote']
+  const lifecycleKeys = [
+    'status.interrupted', 'run.error.interrupted',
+    'defaults.permission.readonly', 'defaults.permission.auto', 'defaults.permission.allow', 'defaults.permissionNote',
+  ]
   assert.deepEqual(localeZhKeys, [...zhNewKeys, ...lifecycleKeys].sort())
   assert.deepEqual(localeEnKeys, [...enNewKeys, ...lifecycleKeys].sort())
   for (const key of lifecycleKeys) {

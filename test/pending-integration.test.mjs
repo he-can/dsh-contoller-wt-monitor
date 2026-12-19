@@ -109,123 +109,66 @@ function isPidAlive(pid) {
   }
 }
 
-test('a) ACP allow full flow: pending inspection, invalidDecision guard, non-first option, alreadyAnswered, and cross-session isolation', async () => {
-  const dir = tempDir()
-  const launcher = createRealLauncher(dir)
-  const trackedRuns = []
-  try {
-    const { configFile, logFile } = writeAcpConfig(dir, {
-      mode: 'permission',
-      requestId: 901,
-      sessionId: 'acp-sess-a',
-      params: {
-        sessionId: 'acp-sess-a',
-        toolCall: {
-          toolCallId: 'tc-acp-1',
-          title: 'Run test suite',
-          kind: 'execute',
-          status: 'pending',
-          locations: [{ path: 'src/index.js', line: 10 }],
-          rawInput: { command: 'node --test' },
+test('a) ACP auto and allow auto-approve exact allow_once/allow_always without pending records or callbacks', async () => {
+  for (const permission of ['auto', 'allow']) {
+    const dir = tempDir()
+    const launcher = createRealLauncher(dir)
+    const trackedRuns = []
+    try {
+      const { configFile, logFile } = writeAcpConfig(dir, {
+        mode: 'permission',
+        requestId: 901,
+        sessionId: `acp-sess-${permission}`,
+        params: {
+          sessionId: `acp-sess-${permission}`,
+          toolCall: {
+            toolCallId: 'tc-acp-1',
+            title: 'Run test suite',
+            kind: 'execute',
+            status: 'pending',
+            locations: [{ path: 'src/index.js', line: 10 }],
+            rawInput: { command: 'node --test' },
+          },
+          options: ACP_OPTIONS,
         },
-        options: ACP_OPTIONS,
-      },
-    })
-
-    await withEnv({ FAKE_ACP_CONFIG: configFile }, async () => {
-      const run = launcher.startBackground({
-        sessionId: 'sess-a',
-        harness: 'antigravity',
-        model: 'gemini-4-neon',
-        effort: 'high',
-        permission: 'allow',
-        prompt: 'execute tests',
-      }, { cwd: dir })
-      trackedRuns.push(run)
-
-      assert.deepEqual(launcher.listRequests(run.id, 'sess-a'), [])
-
-      const pending = await waitFor(() => {
-        const list = launcher.listRequests(run.id, 'sess-a')
-        return list.find((item) => item.status === 'pending')
       })
 
-      assert.equal(run.status, 'running')
-      assert.equal(run.settled, false)
-      assert.equal(pending.harness, 'antigravity')
-      assert.equal(pending.kind, 'permission')
-      assert.equal(pending.type, 'approval')
-      assert.match(pending.summary, /Run test suite/)
-      assert.match(pending.summary, /node --test/)
-      assert.equal(pending.options.length, 5)
-      assert.equal(pending.options[4].kind, 'cancel')
-      assert.ok(pending.options[4].id.startsWith('__cancel__'))
+      await withEnv({ FAKE_ACP_CONFIG: configFile }, async () => {
+        const run = launcher.startBackground({
+          sessionId: 'sess-a',
+          harness: 'antigravity',
+          model: 'gemini-4-neon',
+          effort: 'high',
+          permission,
+          prompt: 'execute tests',
+        }, { cwd: dir })
+        trackedRuns.push(run)
 
-      const logsBefore = readJsonLines(logFile)
-      assert.equal(logsBefore.some((e) => e.kind === 'sent-permission'), true)
-      assert.equal(logsBefore.some((e) => e.kind === 'response'), false)
+        const waited = await launcher.waitRuns([run.id], 'sess-a', { timeoutMs: 10000 })
+        assert.equal(waited.allDone, true)
+        assert.equal(waited.runs[0].status, 'done')
+        assert.equal(waited.runs[0].finalText, 'RESULT:opt-allow-once')
+        assert.deepEqual(launcher.listRequests(run.id, 'sess-a'), [])
+        assert.throws(() => launcher.listRequests(run.id, 'sess-other'), isLaunchError(404, 'notFound'))
 
-      for (const bad of [
-        { choice: 'unknown-option' },
-        { choice: 'opt-allow-always', permission: 'allow' },
-        { choice: '' },
-        {},
-      ]) {
-        assert.throws(
-          () => launcher.answerRequest(run.id, 'sess-a', pending.requestId, bad),
-          isInteractionError('invalidDecision'),
-        )
-      }
-      assert.equal(launcher.getRequest(run.id, 'sess-a', pending.requestId).status, 'pending')
-      assert.equal(run.status, 'running')
-      assert.equal(readJsonLines(logFile).some((e) => e.kind === 'response'), false)
-
-      // Cross-session isolation before and after answering
-      assert.throws(() => launcher.listRequests(run.id, 'sess-other'), isLaunchError(404, 'notFound'))
-      assert.throws(() => launcher.getRequest(run.id, 'sess-other', pending.requestId), isLaunchError(404, 'notFound'))
-      assert.throws(
-        () => launcher.answerRequest(run.id, 'sess-other', pending.requestId, { choice: 'opt-allow-always' }),
-        isLaunchError(404, 'notFound'),
-      )
-
-      const answered = launcher.answerRequest(run.id, 'sess-a', pending.requestId, { choice: 'opt-allow-always' })
-      assert.equal(answered.status, 'answered')
-      assert.deepEqual(answered.decision, { choice: 'opt-allow-always' })
-
-      const waited = await launcher.waitRuns([run.id], 'sess-a', { timeoutMs: 10000 })
-      assert.equal(waited.allDone, true)
-      assert.equal(waited.runs[0].status, 'done')
-      assert.equal(waited.runs[0].finalText, 'RESULT:opt-allow-always')
-
-      const history = launcher.listRequests(run.id, 'sess-a')
-      assert.equal(history.length, 1)
-      assert.equal(history[0].status, 'answered')
-      assert.deepEqual(history[0].decision, { choice: 'opt-allow-always' })
-
-      const responseLog = readJsonLines(logFile).find((e) => e.kind === 'response')
-      assert.deepEqual(responseLog.message.result, {
-        outcome: { outcome: 'selected', optionId: 'opt-allow-always' },
+        const responseLog = readJsonLines(logFile).find((e) => e.kind === 'response')
+        assert.deepEqual(responseLog.message.result, {
+          outcome: { outcome: 'selected', optionId: 'opt-allow-once' },
+        })
       })
-
-      assert.throws(
-        () => launcher.answerRequest(run.id, 'sess-a', pending.requestId, { choice: 'opt-allow-once' }),
-        isInteractionError('alreadyAnswered'),
-      )
-      assert.throws(() => launcher.listRequests(run.id, 'sess-other'), isLaunchError(404, 'notFound'))
-    })
-  } finally {
-    launcher.stop()
-    await settleChildren(trackedRuns)
-    fs.rmSync(dir, { recursive: true, force: true })
+    } finally {
+      launcher.stop()
+      await settleChildren(trackedRuns)
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
   }
 })
 
-test('b) ACP allow synthetic cancel returns cancelled outcome and raw reject_once selects exact optionId', async () => {
+test('b) ACP auto/allow with reject-only options cancels safely and never sends synthetic cancel id', async () => {
   const dir = tempDir()
   const launcher = createRealLauncher(dir)
   const trackedRuns = []
   try {
-    // 1. Synthetic cancel
     const sub1 = path.join(dir, 'sub-cancel')
     fs.mkdirSync(sub1)
     const cfg1 = writeAcpConfig(sub1, {
@@ -235,7 +178,7 @@ test('b) ACP allow synthetic cancel returns cancelled outcome and raw reject_onc
       params: {
         sessionId: 'acp-sess-cancel',
         toolCall: { title: 'Write file', kind: 'edit' },
-        options: ACP_OPTIONS,
+        options: [{ optionId: 'opt-reject-once', name: 'Reject once', kind: 'reject_once' }],
       },
     })
     await withEnv({ FAKE_ACP_CONFIG: cfg1.configFile }, async () => {
@@ -249,55 +192,12 @@ test('b) ACP allow synthetic cancel returns cancelled outcome and raw reject_onc
       }, { cwd: sub1 })
       trackedRuns.push(run)
 
-      const pending = await waitFor(() => launcher.listRequests(run.id, 'sess-b')[0])
-      const cancelOpt = pending.options.find((opt) => opt.kind === 'cancel')
-      assert.ok(cancelOpt && cancelOpt.id.startsWith('__cancel__'))
-
-      const ans = launcher.answerRequest(run.id, 'sess-b', pending.requestId, { choice: cancelOpt.id })
-      assert.equal(ans.status, 'answered')
-      assert.deepEqual(ans.decision, { choice: cancelOpt.id })
-
       const settled = await run.promise
       assert.equal(settled.status, 'done')
       assert.equal(settled.finalText, 'CANCELLED')
+      assert.deepEqual(launcher.listRequests(run.id, 'sess-b'), [])
       const resp = readJsonLines(cfg1.logFile).find((e) => e.kind === 'response')
       assert.deepEqual(resp.message.result, { outcome: { outcome: 'cancelled' } })
-    })
-
-    // 2. Raw reject_once
-    const sub2 = path.join(dir, 'sub-reject')
-    fs.mkdirSync(sub2)
-    const cfg2 = writeAcpConfig(sub2, {
-      mode: 'permission',
-      requestId: 903,
-      sessionId: 'acp-sess-reject',
-      params: {
-        sessionId: 'acp-sess-reject',
-        toolCall: { title: 'Delete temp', kind: 'delete' },
-        options: ACP_OPTIONS,
-      },
-    })
-    await withEnv({ FAKE_ACP_CONFIG: cfg2.configFile }, async () => {
-      const run = launcher.startBackground({
-        sessionId: 'sess-b',
-        harness: 'antigravity',
-        model: 'gemini-4-neon',
-        effort: 'high',
-        permission: 'allow',
-        prompt: 'delete temp',
-      }, { cwd: sub2 })
-      trackedRuns.push(run)
-
-      const pending = await waitFor(() => launcher.listRequests(run.id, 'sess-b')[0])
-      launcher.answerRequest(run.id, 'sess-b', pending.requestId, { choice: 'opt-reject-once' })
-
-      const settled = await run.promise
-      assert.equal(settled.status, 'done')
-      assert.equal(settled.finalText, 'RESULT:opt-reject-once')
-      const resp = readJsonLines(cfg2.logFile).find((e) => e.kind === 'response')
-      assert.deepEqual(resp.message.result, {
-        outcome: { outcome: 'selected', optionId: 'opt-reject-once' },
-      })
     })
   } finally {
     launcher.stop()
@@ -346,7 +246,7 @@ test('c) ACP readonly auto-cancels permission request without creating pending r
   }
 })
 
-test('d) Codex allow commandApproval & fileChangeApproval: summary/options, invalidDecision guard, and exact delivery', async () => {
+test('d) Codex auto commandApproval & fileChangeApproval: summary/options, invalidDecision guard, and exact delivery', async () => {
   const dir = tempDir()
   const launcher = createRealLauncher(dir)
   const trackedRuns = []
@@ -385,7 +285,7 @@ test('d) Codex allow commandApproval & fileChangeApproval: summary/options, inva
         harness: 'codex',
         model: 'deepseek-v4.1-flash',
         effort: 'high',
-        permission: 'allow',
+        permission: 'auto',
         prompt: 'build app',
       }, { cwd: dir })
       trackedRuns.push(run)
@@ -445,7 +345,7 @@ test('d) Codex allow commandApproval & fileChangeApproval: summary/options, inva
   }
 })
 
-test('e) Codex legacy allow (approved/abort) and readonly modern auto-decline + auto-handled permissions/elicitation', async () => {
+test('e) Codex legacy auto (approved/abort) and readonly/allow modern auto-decline + auto-handled permissions/elicitation', async () => {
   const dir = tempDir()
   const launcher = createRealLauncher(dir)
   const trackedRuns = []
@@ -477,7 +377,7 @@ test('e) Codex legacy allow (approved/abort) and readonly modern auto-decline + 
         harness: 'codex',
         model: 'deepseek-v4.1-flash',
         effort: 'high',
-        permission: 'allow',
+        permission: 'auto',
         prompt: 'legacy approvals',
       }, { cwd: dir })
       trackedRuns.push(run)
@@ -690,32 +590,35 @@ test('f) Codex requestUserInput in readonly mode: multi-question validation, sec
   }
 })
 
-test('g1) stopRun while pending settles cancelled, rejects late answer, and exits child process', async () => {
+test('g1) stopRun while Codex auto approval is pending settles cancelled, rejects late answer, and exits child process', async () => {
   const dir = tempDir()
   const launcher = createRealLauncher(dir)
   const trackedRuns = []
   try {
-    const { configFile, readyFile } = writeAcpConfig(dir, {
-      mode: 'permission',
-      requestId: 905,
-      sessionId: 'acp-sess-stop',
-      params: { sessionId: 'acp-sess-stop', options: ACP_OPTIONS },
+    const codexSpec = writeCodexSpec(dir, {
+      requests: [{
+        id: 'stop-cmd',
+        method: 'item/commandExecution/requestApproval',
+        params: { command: 'sleep 999' },
+      }],
     })
 
-    await withEnv({ FAKE_ACP_CONFIG: configFile }, async () => {
+    await withEnv({
+      FAKE_CODEX_PENDING_SPEC_FILE: codexSpec.specFile,
+      FAKE_CODEX_PENDING_LOG_FILE: codexSpec.logFile,
+      FAKE_CODEX_PENDING_MARKER_FILE: codexSpec.markerFile,
+    }, async () => {
       const run = launcher.startBackground({
         sessionId: 'sess-g1',
-        harness: 'antigravity',
-        model: 'gemini-4-neon',
+        harness: 'codex',
+        model: 'deepseek-v4.1-flash',
         effort: 'high',
-        permission: 'allow',
+        permission: 'auto',
         prompt: 'stop while pending',
       }, { cwd: dir })
       trackedRuns.push(run)
 
       const pending = await waitFor(() => launcher.listRequests(run.id, 'sess-g1')[0])
-      const ready = await waitFor(() => readJson(readyFile))
-
       const stopped = launcher.stopRun(run.id, 'sess-g1')
       assert.equal(stopped.status, 'failed')
       assert.equal(stopped.errorCode, 'cancelled')
@@ -725,12 +628,13 @@ test('g1) stopRun while pending settles cancelled, rejects late answer, and exit
       assert.equal(reqView.reason, 'cancelled')
 
       assert.throws(
-        () => launcher.answerRequest(run.id, 'sess-g1', pending.requestId, { choice: 'opt-allow-once' }),
+        () => launcher.answerRequest(run.id, 'sess-g1', pending.requestId, { choice: 'accept' }),
         isInteractionError('cancelled'),
       )
 
       await settleChildren([run])
-      await waitFor(() => !isPidAlive(ready.pid))
+      const markerText = fs.existsSync(codexSpec.markerFile) ? fs.readFileSync(codexSpec.markerFile, 'utf8') : ''
+      assert.match(markerText, /exit:/)
     })
   } finally {
     launcher.stop()
@@ -744,42 +648,7 @@ test('g2) child exit while pending expires request with protocol and rejects lat
   const launcher = createRealLauncher(dir)
   const trackedRuns = []
   try {
-    // 1. ACP child exits while pending
-    const acpSub = path.join(dir, 'acp-exit')
-    fs.mkdirSync(acpSub)
-    const acpCfg = writeAcpConfig(acpSub, {
-      mode: 'permission',
-      requestId: 906,
-      sessionId: 'acp-sess-exit',
-      exitAfterReadyMs: 60,
-      params: { sessionId: 'acp-sess-exit', options: ACP_OPTIONS },
-    })
-    await withEnv({ FAKE_ACP_CONFIG: acpCfg.configFile }, async () => {
-      const run = launcher.startBackground({
-        sessionId: 'sess-g2',
-        harness: 'antigravity',
-        model: 'gemini-4-neon',
-        effort: 'high',
-        permission: 'allow',
-        prompt: 'acp abrupt exit',
-      }, { cwd: acpSub })
-      trackedRuns.push(run)
-
-      const settled = await run.promise
-      assert.equal(settled.status, 'failed')
-      assert.equal(settled.errorCode, 'protocol')
-
-      const [req] = launcher.listRequests(run.id, 'sess-g2')
-      assert.ok(req)
-      assert.equal(req.status, 'expired')
-      assert.equal(req.reason, 'protocol')
-      assert.throws(
-        () => launcher.answerRequest(run.id, 'sess-g2', req.requestId, { choice: 'opt-allow-once' }),
-        isInteractionError('expired'),
-      )
-    })
-
-    // 2. Codex child exits while pending
+    // 1. Codex auto child exits while approval pending
     const codexSub = path.join(dir, 'codex-exit')
     fs.mkdirSync(codexSub)
     const codexSpec = writeCodexSpec(codexSub, {
@@ -800,7 +669,7 @@ test('g2) child exit while pending expires request with protocol and rejects lat
         harness: 'codex',
         model: 'deepseek-v4.1-flash',
         effort: 'high',
-        permission: 'allow',
+        permission: 'auto',
         prompt: 'codex abrupt exit',
       }, { cwd: codexSub })
       trackedRuns.push(run)
@@ -818,6 +687,42 @@ test('g2) child exit while pending expires request with protocol and rejects lat
         isInteractionError('expired'),
       )
     })
+
+    // 2. Codex allow child exits while userInput pending
+    const codexSub2 = path.join(dir, 'codex-exit-q')
+    fs.mkdirSync(codexSub2)
+    const codexSpec2 = writeCodexSpec(codexSub2, {
+      requests: [{
+        id: 'exit-q',
+        method: 'item/tool/requestUserInput',
+        params: { questions: [{ id: 'q', header: 'Q', question: 'Confirm?' }] },
+      }],
+      exitAfterSentMs: 60,
+    })
+    await withEnv({
+      FAKE_CODEX_PENDING_SPEC_FILE: codexSpec2.specFile,
+      FAKE_CODEX_PENDING_LOG_FILE: codexSpec2.logFile,
+      FAKE_CODEX_PENDING_MARKER_FILE: codexSpec2.markerFile,
+    }, async () => {
+      const run = launcher.startBackground({
+        sessionId: 'sess-g2',
+        harness: 'codex',
+        model: 'deepseek-v4.1-flash',
+        effort: 'high',
+        permission: 'allow',
+        prompt: 'codex exit during question',
+      }, { cwd: codexSub2 })
+      trackedRuns.push(run)
+
+      const settled = await run.promise
+      assert.equal(settled.status, 'failed')
+      assert.equal(settled.errorCode, 'protocol')
+
+      const [req] = launcher.listRequests(run.id, 'sess-g2')
+      assert.ok(req)
+      assert.equal(req.status, 'expired')
+      assert.equal(req.reason, 'protocol')
+    })
   } finally {
     launcher.stop()
     await settleChildren(trackedRuns)
@@ -825,31 +730,35 @@ test('g2) child exit while pending expires request with protocol and rejects lat
   }
 })
 
-test('g3) launcher.stop() while pending settles cancelled/shutdown and blocks answerRequest', async () => {
+test('g3) launcher.stop() while Codex auto pending settles cancelled/shutdown and blocks answerRequest', async () => {
   const dir = tempDir()
   const launcher = createRealLauncher(dir)
   const trackedRuns = []
   try {
-    const { configFile, readyFile } = writeAcpConfig(dir, {
-      mode: 'permission',
-      requestId: 907,
-      sessionId: 'acp-sess-shutdown',
-      params: { sessionId: 'acp-sess-shutdown', options: ACP_OPTIONS },
+    const codexSpec = writeCodexSpec(dir, {
+      requests: [{
+        id: 'shutdown-cmd',
+        method: 'item/commandExecution/requestApproval',
+        params: { command: 'sleep 999' },
+      }],
     })
 
-    await withEnv({ FAKE_ACP_CONFIG: configFile }, async () => {
+    await withEnv({
+      FAKE_CODEX_PENDING_SPEC_FILE: codexSpec.specFile,
+      FAKE_CODEX_PENDING_LOG_FILE: codexSpec.logFile,
+      FAKE_CODEX_PENDING_MARKER_FILE: codexSpec.markerFile,
+    }, async () => {
       const run = launcher.startBackground({
         sessionId: 'sess-g3',
-        harness: 'antigravity',
-        model: 'gemini-4-neon',
+        harness: 'codex',
+        model: 'deepseek-v4.1-flash',
         effort: 'high',
-        permission: 'allow',
+        permission: 'auto',
         prompt: 'stop plugin while pending',
       }, { cwd: dir })
       trackedRuns.push(run)
 
       const pending = await waitFor(() => launcher.listRequests(run.id, 'sess-g3')[0])
-      const ready = await waitFor(() => readJson(readyFile))
 
       launcher.stop()
       assert.equal(run.status, 'failed')
@@ -860,12 +769,13 @@ test('g3) launcher.stop() while pending settles cancelled/shutdown and blocks an
       assert.equal(view.reason, 'shutdown')
 
       assert.throws(
-        () => launcher.answerRequest(run.id, 'sess-g3', pending.requestId, { choice: 'opt-allow-once' }),
+        () => launcher.answerRequest(run.id, 'sess-g3', pending.requestId, { choice: 'accept' }),
         isLaunchError(503, 'unavailable'),
       )
 
       await settleChildren(trackedRuns)
-      await waitFor(() => !isPidAlive(ready.pid))
+      const markerText = fs.existsSync(codexSpec.markerFile) ? fs.readFileSync(codexSpec.markerFile, 'utf8') : ''
+      assert.match(markerText, /exit:/)
     })
   } finally {
     launcher.stop()
@@ -874,26 +784,31 @@ test('g3) launcher.stop() while pending settles cancelled/shutdown and blocks an
   }
 })
 
-test('g4) real launchTimeoutMs expires pending interaction with expired/timeout', async () => {
+test('g4) real launchTimeoutMs expires pending Codex auto interaction with expired/timeout', async () => {
   const dir = tempDir()
   const launcher = createRealLauncher(dir)
   launcher.config.launchTimeoutMs = 900
   const trackedRuns = []
   try {
-    const { configFile } = writeAcpConfig(dir, {
-      mode: 'permission',
-      requestId: 908,
-      sessionId: 'acp-sess-timeout',
-      params: { sessionId: 'acp-sess-timeout', options: ACP_OPTIONS },
+    const codexSpec = writeCodexSpec(dir, {
+      requests: [{
+        id: 'timeout-cmd',
+        method: 'item/commandExecution/requestApproval',
+        params: { command: 'sleep 999' },
+      }],
     })
 
-    await withEnv({ FAKE_ACP_CONFIG: configFile }, async () => {
+    await withEnv({
+      FAKE_CODEX_PENDING_SPEC_FILE: codexSpec.specFile,
+      FAKE_CODEX_PENDING_LOG_FILE: codexSpec.logFile,
+      FAKE_CODEX_PENDING_MARKER_FILE: codexSpec.markerFile,
+    }, async () => {
       const run = launcher.startBackground({
         sessionId: 'sess-g4',
-        harness: 'antigravity',
-        model: 'gemini-4-neon',
+        harness: 'codex',
+        model: 'deepseek-v4.1-flash',
         effort: 'high',
-        permission: 'allow',
+        permission: 'auto',
         prompt: 'timeout while pending',
       }, { cwd: dir })
       trackedRuns.push(run)
@@ -909,7 +824,7 @@ test('g4) real launchTimeoutMs expires pending interaction with expired/timeout'
       assert.equal(view.status, 'expired')
       assert.equal(view.reason, 'timeout')
       assert.throws(
-        () => launcher.answerRequest(run.id, 'sess-g4', pending.requestId, { choice: 'opt-allow-once' }),
+        () => launcher.answerRequest(run.id, 'sess-g4', pending.requestId, { choice: 'accept' }),
         isInteractionError('expired'),
       )
     })
@@ -920,7 +835,7 @@ test('g4) real launchTimeoutMs expires pending interaction with expired/timeout'
   }
 })
 
-test('h) concurrent ACP + Codex pending isolation and ACP continueRun second round with preserved history', async () => {
+test('h) concurrent Codex pending isolation + ACP auto completion and Codex continueRun second round with preserved history', async () => {
   const dir = tempDir()
   const launcher = createRealLauncher(dir)
   const trackedRuns = []
@@ -938,27 +853,35 @@ test('h) concurrent ACP + Codex pending isolation and ACP continueRun second rou
         options: ACP_OPTIONS,
       },
     })
-    const codexSpec = writeCodexSpec(dir, {
+    const codexSpec1 = writeCodexSpec(dir, {
       requests: [{
-        id: 'conc-cmd',
+        id: 'conc-cmd-1',
         method: 'item/commandExecution/requestApproval',
-        params: { command: 'echo concurrent' },
+        params: { command: 'echo concurrent-1' },
       }],
-      completeText: 'CONC CODEX OK',
-    })
+      completeText: 'CONC CODEX 1 OK',
+    }, 'codex1')
+    const codexSpec2 = writeCodexSpec(dir, {
+      requests: [{
+        id: 'conc-cmd-2',
+        method: 'item/commandExecution/requestApproval',
+        params: { command: 'echo concurrent-2' },
+      }],
+      completeText: 'CONC CODEX 2 OK',
+    }, 'codex2')
 
     await withEnv({
       FAKE_ACP_CONFIG: acpCfg.configFile,
-      FAKE_CODEX_PENDING_SPEC_FILE: codexSpec.specFile,
-      FAKE_CODEX_PENDING_LOG_FILE: codexSpec.logFile,
-      FAKE_CODEX_PENDING_MARKER_FILE: codexSpec.markerFile,
+      FAKE_CODEX_PENDING_SPEC_FILE: codexSpec1.specFile,
+      FAKE_CODEX_PENDING_LOG_FILE: codexSpec1.logFile,
+      FAKE_CODEX_PENDING_MARKER_FILE: codexSpec1.markerFile,
     }, async () => {
       const acpRun = launcher.startBackground({
-        sessionId: 'sess-h1',
+        sessionId: 'sess-h-acp',
         harness: 'antigravity',
         model: 'gemini-4-neon',
         effort: 'high',
-        permission: 'allow',
+        permission: 'auto',
         prompt: 'concurrent acp',
       }, { cwd: dir })
       const codexRun = launcher.startBackground({
@@ -966,55 +889,53 @@ test('h) concurrent ACP + Codex pending isolation and ACP continueRun second rou
         harness: 'codex',
         model: 'deepseek-v4.1-flash',
         effort: 'high',
-        permission: 'allow',
+        permission: 'auto',
         prompt: 'concurrent codex',
       }, { cwd: dir })
       trackedRuns.push(acpRun, codexRun)
 
-      const [acpPending, codexPending] = await Promise.all([
-        waitFor(() => launcher.listRequests(acpRun.id, 'sess-h1')[0]),
-        waitFor(() => launcher.listRequests(codexRun.id, 'sess-h2')[0]),
-      ])
-      assert.notEqual(acpPending.requestId, codexPending.requestId)
-
-      // Cross-session and cross-run isolation
-      assert.throws(() => launcher.getRequest(acpRun.id, 'sess-h2', acpPending.requestId), isLaunchError(404, 'notFound'))
-      assert.throws(() => launcher.answerRequest(codexRun.id, 'sess-h1', codexPending.requestId, { choice: 'accept' }), isLaunchError(404, 'notFound'))
-
-      // Answer Codex first; ACP remains pending
-      launcher.answerRequest(codexRun.id, 'sess-h2', codexPending.requestId, { choice: 'accept' })
-      await codexRun.promise
-      assert.equal(codexRun.status, 'done')
-      assert.equal(launcher.getRequest(acpRun.id, 'sess-h1', acpPending.requestId).status, 'pending')
-
-      // Answer ACP round 1
-      launcher.answerRequest(acpRun.id, 'sess-h1', acpPending.requestId, { choice: 'opt-allow-once' })
+      // ACP auto completes without pending while Codex auto waits for approval.
       await acpRun.promise
       assert.equal(acpRun.status, 'done')
       assert.equal(acpRun.finalText, 'RESULT:opt-allow-once')
-      assert.equal(acpRun.externalId, 'acp-sess-conc')
+      assert.deepEqual(launcher.listRequests(acpRun.id, 'sess-h-acp'), [])
 
-      // Continue ACP run into round 2 (new process via session/resume, second pending interaction)
-      const continued = launcher.continueRun(acpRun.id, 'sess-h1', 'round 2 follow-up')
-      assert.equal(continued.turnCount, 2)
-      const secondPending = await waitFor(() => (
-        launcher.listRequests(acpRun.id, 'sess-h1').find((item) => item.status === 'pending')
-      ))
-      assert.notEqual(secondPending.requestId, acpPending.requestId)
-      launcher.answerRequest(acpRun.id, 'sess-h1', secondPending.requestId, { choice: 'opt-reject-once' })
+      const codexPending = await waitFor(() => launcher.listRequests(codexRun.id, 'sess-h2')[0])
+      assert.throws(() => launcher.getRequest(codexRun.id, 'sess-h-acp', codexPending.requestId), isLaunchError(404, 'notFound'))
+      assert.throws(() => launcher.answerRequest(codexRun.id, 'sess-h-acp', codexPending.requestId, { choice: 'accept' }), isLaunchError(404, 'notFound'))
 
-      const waited = await launcher.waitRuns([acpRun.id], 'sess-h1', { timeoutMs: 10000 })
-      assert.equal(waited.allDone, true)
-      assert.equal(waited.runs[0].status, 'done')
-      assert.equal(waited.runs[0].finalText, 'RESULT:opt-reject-once')
-      assert.equal(waited.runs[0].turnCount, 2)
+      launcher.answerRequest(codexRun.id, 'sess-h2', codexPending.requestId, { choice: 'accept' })
+      await codexRun.promise
+      assert.equal(codexRun.status, 'done')
+      assert.equal(codexRun.finalText, 'CONC CODEX 1 OK')
 
-      const allHistory = launcher.listRequests(acpRun.id, 'sess-h1')
-      assert.equal(allHistory.length, 2)
-      assert.deepEqual(
-        allHistory.map((item) => [item.status, item.decision.choice]),
-        [['answered', 'opt-allow-once'], ['answered', 'opt-reject-once']],
-      )
+      // Continue Codex run into round 2 with preserved approval history.
+      await withEnv({
+        FAKE_CODEX_PENDING_SPEC_FILE: codexSpec2.specFile,
+        FAKE_CODEX_PENDING_LOG_FILE: codexSpec2.logFile,
+        FAKE_CODEX_PENDING_MARKER_FILE: codexSpec2.markerFile,
+      }, async () => {
+        const continued = launcher.continueRun(codexRun.id, 'sess-h2', 'round 2 follow-up')
+        assert.equal(continued.turnCount, 2)
+        const secondPending = await waitFor(() => (
+          launcher.listRequests(codexRun.id, 'sess-h2').find((item) => item.status === 'pending')
+        ))
+        assert.notEqual(secondPending.requestId, codexPending.requestId)
+        launcher.answerRequest(codexRun.id, 'sess-h2', secondPending.requestId, { choice: 'decline' })
+
+        const waited = await launcher.waitRuns([codexRun.id], 'sess-h2', { timeoutMs: 10000 })
+        assert.equal(waited.allDone, true)
+        assert.equal(waited.runs[0].status, 'done')
+        assert.equal(waited.runs[0].finalText, 'CONC CODEX 2 OK')
+        assert.equal(waited.runs[0].turnCount, 2)
+
+        const allHistory = launcher.listRequests(codexRun.id, 'sess-h2')
+        assert.equal(allHistory.length, 2)
+        assert.deepEqual(
+          allHistory.map((item) => [item.status, item.decision.choice]),
+          [['answered', 'accept'], ['answered', 'decline']],
+        )
+      })
     })
 
     await sleep(30)

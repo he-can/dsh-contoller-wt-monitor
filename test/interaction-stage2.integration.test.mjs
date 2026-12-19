@@ -232,7 +232,7 @@ test('stage2 e2e: real Codex fake approval enters /state, enforces answer route 
         harness: 'codex',
         model: 'gpt-5',
         effort: 'high',
-        permission: 'allow',
+        permission: 'auto',
         prompt: 'stage2 approval',
       })
       runs.push(run)
@@ -308,81 +308,65 @@ test('stage2 e2e: real Codex fake approval enters /state, enforces answer route 
   }
 })
 
-test('stage2 e2e: real ACP fake permission pending flows through /state and /answer to the chosen non-first option', async () => {
-  const temp = tempDir()
-  const host = createHost(temp)
-  const runs = []
-  try {
-    const configFile = path.join(temp, 'acp-config.json')
-    const logFile = path.join(temp, 'acp-events.jsonl')
-    fs.writeFileSync(configFile, JSON.stringify({
-      mode: 'permission',
-      requestId: 911,
-      sessionId: 'sess-acp-stage2',
-      logFile,
-      readyFile: path.join(temp, 'acp-ready.json'),
-      params: {
-        sessionId: 'sess-acp-stage2',
-        toolCall: {
-          toolCallId: 'tc-stage2',
-          title: 'Run build',
-          kind: 'execute',
-          status: 'pending',
-          rawInput: { command: 'npm run build' },
+test('stage2 e2e: real ACP fake permission in auto and allow modes auto-approves without pending or /state requests', async () => {
+  for (const permission of ['auto', 'allow']) {
+    const temp = tempDir()
+    const host = createHost(temp)
+    const runs = []
+    try {
+      const configFile = path.join(temp, 'acp-config.json')
+      const logFile = path.join(temp, 'acp-events.jsonl')
+      fs.writeFileSync(configFile, JSON.stringify({
+        mode: 'permission',
+        requestId: 911,
+        sessionId: `sess-acp-${permission}`,
+        logFile,
+        readyFile: path.join(temp, 'acp-ready.json'),
+        params: {
+          sessionId: `sess-acp-${permission}`,
+          toolCall: {
+            toolCallId: 'tc-stage2',
+            title: 'Run build',
+            kind: 'execute',
+            status: 'pending',
+            rawInput: { command: 'npm run build' },
+          },
+          options: [
+            { optionId: 'opt-allow-always', name: 'Allow always', kind: 'allow_always' },
+            { optionId: 'opt-allow-once', name: 'Allow once', kind: 'allow_once' },
+            { optionId: 'opt-reject-once', name: 'Reject once', kind: 'reject_once' },
+          ],
         },
-        options: [
-          { optionId: 'opt-allow-once', name: 'Allow once', kind: 'allow_once' },
-          { optionId: 'opt-allow-always', name: 'Allow always', kind: 'allow_always' },
-          { optionId: 'opt-reject-once', name: 'Reject once', kind: 'reject_once' },
-        ],
-      },
-    }), 'utf8')
-    const stateRoute = host.routes.find((route) => route.path === STATE_PATH)
-    const answerRoute = host.routes.find((route) => route.path === ANSWER_PATH)
+      }), 'utf8')
+      const stateRoute = host.routes.find((route) => route.path === STATE_PATH)
 
-    await withEnv({ FAKE_ACP_CONFIG: configFile }, async () => {
-      const run = host.launcher.startBackground({
-        sessionId: 'sess-acp-stage2',
-        harness: 'antigravity',
-        model: 'gemini-4-neon',
-        effort: 'high',
-        permission: 'allow',
-        prompt: 'stage2 acp',
-      })
-      runs.push(run)
-      await waitFor(() => host.launcher.listRequests(run.id, 'sess-acp-stage2').some((item) => item.status === 'pending'))
-
-      const stateRes = await callRoute(stateRoute, { method: 'GET', url: STATE_PATH + '?sessionId=sess-acp-stage2' })
-      const stateRun = stateRes.body.runs.find((item) => item.key === run.key)
-      assert.equal(stateRun.status, 'running')
-      const request = stateRun.requests[0]
-      assert.equal(request.type, 'approval')
-      assert.equal(request.title, 'Antigravity permission: execute - Run build')
-      assert.match(request.summary, /Command: npm run build/)
-      assert.deepEqual(request.options.map((option) => option.id), ['opt-allow-once', 'opt-allow-always', 'opt-reject-once', '__cancel__'])
-
-      const chosen = request.options.find((option) => option.id === 'opt-allow-always')
-      const answered = await callRoute(answerRoute, {
-        body: {
+      await withEnv({ FAKE_ACP_CONFIG: configFile }, async () => {
+        const run = host.launcher.startBackground({
           sessionId: 'sess-acp-stage2',
-          runId: request.runId,
-          requestId: request.requestId,
-          decision: { choice: chosen.id },
-        },
-      })
-      assert.equal(answered.status, 200)
-      assert.equal(answered.body.request.status, 'answered')
-      assert.deepEqual(answered.body.request.decision, { choice: 'opt-allow-always' })
+          harness: 'antigravity',
+          model: 'gemini-4-neon',
+          effort: 'high',
+          permission,
+          prompt: `stage2 acp ${permission}`,
+        })
+        runs.push(run)
+        const final = await run.promise
+        assert.equal(final.status, 'done')
+        assert.equal(final.finalText, 'RESULT:opt-allow-once')
 
-      const final = await run.promise
-      assert.equal(final.status, 'done')
-      assert.equal(final.finalText, 'RESULT:opt-allow-always')
-      const responses = readJsonLines(logFile).filter((entry) => entry.kind === 'response')
-      assert.equal(responses.length, 1)
-      assert.deepEqual(responses[0].message.result, { outcome: { outcome: 'selected', optionId: 'opt-allow-always' } })
-    })
-  } finally {
-    await cleanupHost(host, temp, runs)
+        const doneState = await callRoute(stateRoute, { method: 'GET', url: STATE_PATH + '?sessionId=sess-acp-stage2' })
+        const doneRun = doneState.body.runs.find((item) => item.key === run.key)
+        assert.equal(doneRun.status, 'done')
+        assert.equal(doneRun.requests, undefined, 'ACP auto/allow creates no pending or history requests')
+        assert.equal(host.delivered.some((entry) => entry.message.source?.kind === 'antigravity-monitor-interaction'), false)
+
+        const responses = readJsonLines(logFile).filter((entry) => entry.kind === 'response')
+        assert.equal(responses.length, 1)
+        assert.deepEqual(responses[0].message.result, { outcome: { outcome: 'selected', optionId: 'opt-allow-once' } })
+      })
+    } finally {
+      await cleanupHost(host, temp, runs)
+    }
   }
 })
 

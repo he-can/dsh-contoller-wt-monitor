@@ -48,11 +48,11 @@ test('defaults read is tolerant and write is atomic and normalized', () => {
   const temp = tempDir()
   try {
     const file = path.join(temp, 'nested', 'defaults.json')
-    assert.deepEqual(readDefaults(file), { version: 1, harnesses: {} })
+    assert.deepEqual(readDefaults(file), { version: 2, harnesses: {} })
     fs.mkdirSync(path.dirname(file), { recursive: true })
     fs.writeFileSync(file, '{not json')
     const diagnostics = []
-    assert.deepEqual(readDefaults(file, { diag: message => diagnostics.push(message) }), { version: 1, harnesses: {} })
+    assert.deepEqual(readDefaults(file, { diag: message => diagnostics.push(message) }), { version: 2, harnesses: {} })
     assert.equal(diagnostics.length, 1)
     fs.writeFileSync(file, JSON.stringify({ harnesses: { antigravity: { model: 'bad model', effort: 'high' }, codex: 'nope' } }))
     assert.deepEqual(readDefaults(file).harnesses, {})
@@ -65,7 +65,7 @@ test('defaults read is tolerant and write is atomic and normalized', () => {
       extra: true,
     })
     assert.deepEqual(written, {
-      version: 1,
+      version: 2,
       harnesses: {
         antigravity: { model: 'gemini-4-neon', effort: 'high', ...defaultSubagents },
         codex: { model: 'deepseek-v4.1-flash', effort: 'high', ...defaultSubagents },
@@ -81,9 +81,9 @@ test('defaults read is tolerant and write is atomic and normalized', () => {
 })
 
 test('normalizeSavedDefaults drops malformed entries', () => {
-  assert.deepEqual(normalizeSavedDefaults({ harnesses: { antigravity: { model: 'm', effort: 'bad effort' } } }), { version: 1, harnesses: {} })
+  assert.deepEqual(normalizeSavedDefaults({ harnesses: { antigravity: { model: 'm', effort: 'bad effort' } } }), { version: 2, harnesses: {} })
   assert.deepEqual(normalizeSavedDefaults({ harnesses: { antigravity: { model: 'm', effort: '' } } }), {
-    version: 1,
+    version: 2,
     harnesses: { antigravity: { model: 'm', effort: '', ...defaultSubagents } },
   })
 })
@@ -251,29 +251,40 @@ test('resolveDefaults keeps saved subagent settings even when the saved model fa
   assert.equal(result.antigravity.maxConcurrent, 2)
 })
 
-test('normalizeSavedDefaults keeps valid per-harness permission and drops missing or invalid ones', () => {
-  const normalized = normalizeSavedDefaults({ harnesses: {
+test('normalizeSavedDefaults keeps valid v2 permission, migrates legacy allow to auto, and drops missing or invalid ones', () => {
+  const normalized = normalizeSavedDefaults({ version: 2, harnesses: {
     antigravity: { model: 'gemini-4-neon', effort: 'high', permission: 'allow' },
     codex: { model: 'gpt-x', effort: 'low', permission: 'admin' },
   } })
+  assert.equal(normalized.version, 2)
   assert.deepEqual(normalized.harnesses.antigravity, {
     model: 'gemini-4-neon', effort: 'high', ...defaultSubagents, permission: 'allow',
   })
   assert.deepEqual(normalized.harnesses.codex, { model: 'gpt-x', effort: 'low', ...defaultSubagents })
   assert.equal('permission' in normalized.harnesses.codex, false)
-  const missing = normalizeSavedDefaults({ harnesses: { antigravity: { model: 'gemini-4-neon', effort: 'high' } } })
+
+  const legacyUnversioned = normalizeSavedDefaults({ harnesses: {
+    antigravity: { model: 'gemini-4-neon', effort: 'high', permission: 'allow' },
+    codex: { model: 'gpt-x', effort: 'low', permission: 'auto' },
+  } })
+  assert.equal(legacyUnversioned.version, 2)
+  assert.equal(legacyUnversioned.harnesses.antigravity.permission, 'auto')
+  assert.equal(legacyUnversioned.harnesses.codex.permission, 'auto')
+
+  const missing = normalizeSavedDefaults({ version: 2, harnesses: { antigravity: { model: 'gemini-4-neon', effort: 'high' } } })
   assert.equal('permission' in missing.harnesses.antigravity, false)
 })
 
-test('defaults file round-trips permission and ignores invalid stored values', () => {
+test('defaults file round-trips v2 permission, migrates v1 allow to auto, and ignores invalid stored values', () => {
   const temp = tempDir()
   try {
     const file = path.join(temp, 'defaults.json')
-    writeDefaults(file, { harnesses: {
+    writeDefaults(file, { version: 2, harnesses: {
       antigravity: { model: 'gemini-4-neon', effort: 'high', permission: 'allow' },
       codex: { model: 'gpt-x', effort: 'high' },
     } })
     const stored = JSON.parse(fs.readFileSync(file, 'utf8'))
+    assert.equal(stored.version, 2)
     assert.equal(stored.harnesses.antigravity.permission, 'allow')
     assert.equal('permission' in stored.harnesses.codex, false)
     assert.equal(new DefaultsStore(file).read().harnesses.antigravity.permission, 'allow')
@@ -285,8 +296,9 @@ test('defaults file round-trips permission and ignores invalid stored values', (
     const diagnostics = []
     const read = readDefaults(file, { diag: message => diagnostics.push(message) })
     assert.equal(diagnostics.length, 0)
+    assert.equal(read.version, 2)
     assert.equal('permission' in read.harnesses.antigravity, false)
-    assert.equal(read.harnesses.codex.permission, 'allow')
+    assert.equal(read.harnesses.codex.permission, 'auto')
   } finally {
     fs.rmSync(temp, { recursive: true, force: true })
   }
@@ -327,7 +339,7 @@ test('resolveDefaults resolves permission per harness: saved valid wins, else op
 })
 
 test('validateDefaultsInput accepts valid permission and rejects invalid values with invalidPermission', () => {
-  for (const permission of ['readonly', 'allow']) {
+  for (const permission of ['readonly', 'auto', 'allow']) {
     const valid = validateDefaultsInput({ harnesses: { codex: { model: 'gpt-x', effort: 'high', permission } } })
     assert.equal(valid.error, undefined)
     assert.equal(valid.value.harnesses.codex.permission, permission)
@@ -404,18 +416,31 @@ test('mergeDefaults preserves a saved threshold when omitted and applies zero or
   assert.equal('autoCompactThresholdTokens' in absent, false)
 })
 
-test('mergeDefaults preserves a saved permission when omitted and applies a submitted one', () => {
-  const saved = { version: 1, harnesses: { codex: {
+test('mergeDefaults preserves a saved v2 permission when omitted, migrates legacy allow, and applies a submitted one', () => {
+  const savedV2 = { version: 2, harnesses: { codex: {
     model: 'gpt-x', effort: 'high', permission: 'allow',
   } } }
-  const kept = mergeDefaults(saved, { codex: { model: 'gpt-y', effort: 'low' } })
+  const kept = mergeDefaults(savedV2, { codex: { model: 'gpt-y', effort: 'low' } })
+  assert.equal(kept.version, 2)
   assert.equal(kept.harnesses.codex.permission, 'allow')
-  const changed = mergeDefaults(saved, { codex: { model: 'gpt-y', effort: 'low', permission: 'readonly' } })
+
+  const savedV1 = { version: 1, harnesses: { codex: {
+    model: 'gpt-x', effort: 'high', permission: 'allow',
+  } } }
+  const migrated = mergeDefaults(savedV1, { codex: { model: 'gpt-y', effort: 'low' } })
+  assert.equal(migrated.version, 2)
+  assert.equal(migrated.harnesses.codex.permission, 'auto')
+
+  const escalatedExplicitly = mergeDefaults(savedV1, { codex: { model: 'gpt-y', effort: 'low', permission: 'allow' } })
+  assert.equal(escalatedExplicitly.version, 2)
+  assert.equal(escalatedExplicitly.harnesses.codex.permission, 'allow')
+
+  const changed = mergeDefaults(savedV2, { codex: { model: 'gpt-y', effort: 'low', permission: 'readonly' } })
   assert.equal(changed.harnesses.codex.permission, 'readonly')
-  const fresh = mergeDefaults({ version: 1, harnesses: {} }, { codex: { model: 'gpt-x', effort: 'high' } })
+  const fresh = mergeDefaults({ version: 2, harnesses: {} }, { codex: { model: 'gpt-x', effort: 'high' } })
   assert.equal('permission' in fresh.harnesses.codex, false)
   const invalidSaved = mergeDefaults(
-    { version: 1, harnesses: { codex: { model: 'gpt-x', effort: 'high', permission: 'bad' } } },
+    { version: 2, harnesses: { codex: { model: 'gpt-x', effort: 'high', permission: 'bad' } } },
     { codex: { model: 'gpt-y', effort: 'low' } },
   )
   assert.equal('permission' in invalidSaved.harnesses.codex, false)
