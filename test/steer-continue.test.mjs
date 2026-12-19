@@ -230,6 +230,9 @@ test('B: Antigravity steering is queued FIFO and resumed as following turns on t
     assert.equal(run.turnCount, 2)
     assert.equal(run.finalText, '')
     assert.equal(run.result, null)
+    assert.deepEqual(launcher.merge({ runs: [] }, 'sess').runs[0].followUps, [
+      { turn: 2, taskText: 'second instruction' },
+    ])
     const between = launcher.getRun(run.id, 'sess')
     assert.equal(between.status, 'running')
     assert.equal(between.turnCount, 2)
@@ -241,6 +244,10 @@ test('B: Antigravity steering is queued FIFO and resumed as following turns on t
     await flush()
     assert.equal(agy.calls.length, 3)
     const third = agy.calls[2].options
+    assert.deepEqual(launcher.merge({ runs: [] }, 'sess').runs[0].followUps, [
+      { turn: 2, taskText: 'second instruction' },
+      { turn: 3, taskText: 'third instruction' },
+    ])
     assert.equal(third.prompt, 'third instruction')
     assert.equal(third.resumeSessionId, 'conv-agy-1')
     assert.notEqual(third.signal, second.signal)
@@ -413,6 +420,9 @@ test('E: continueRun reopens a finished Codex run on the same runId and waitRuns
     const oldPromise = run.promise
     const revisionBefore = launcher.revision
     const returned = launcher.continueRun(run.id, 'sess', 'second codex turn')
+    assert.deepEqual(launcher.merge({ runs: [] }, 'sess').runs[0].followUps, [
+      { turn: 2, taskText: 'second codex turn' },
+    ])
     assert.equal(returned, run)
     assert.equal(launcher.runs.size, 1)
     assert.equal(run.status, 'running')

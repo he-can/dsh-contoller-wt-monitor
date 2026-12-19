@@ -28,6 +28,7 @@ test('both parsers keep the first multiline task separately from matching, step 
   agy.ingest({ type: 'USER_INPUT', content: 'later' })
   for (const parser of [agy, codex]) {
     const view = parser.view()
+    assert.equal(view.steps.at(-1).text, 'later')
     assert.equal(view.taskText, first)
     assert.equal(view.title, normalizePrompt(first))
     assert.equal(parser.prompt, parser.normalizedPrompt)
@@ -52,7 +53,7 @@ test('both parsers keep the first multiline task separately from matching, step 
 test('state uses the original launch, bounds it and excludes it from tools, controls, navigation and ledger', () => {
   const prompt = first.padEnd(MAX_PROMPT_CHARS - 7, 'x') + 'PRIVATE'
   const launch = { id: 'task', sessionId: 'owner', harness: 'codex', status: 'done', startedAt: 10, updatedAt: 20,
-    externalId: 'ext', prompt, turnPrompt: 'QUEUED', turnCount: 2 }
+    externalId: 'ext', prompt, turnPrompt: 'QUEUED', turnCount: 2, _followUps: [{ turn: 2, taskText: 'PRIVATE follow-up' }] }
   const log = { harness: 'codex', externalId: 'ext', title: 'log', taskText: 'from log', taskTextTruncated: true,
     status: 'done', matched: true, _hidden: 'internal' }
   const launcher = new Launcher({ now: () => 50 })
@@ -61,6 +62,8 @@ test('state uses the original launch, bounds it and excludes it from tools, cont
     const state = launcher.merge({ runs, generatedAt: 50 }, 'owner')
     assert.equal(state.runs.length, 1)
     const [run] = state.runs
+    assert.deepEqual(run.followUps, [{ turn: 2, taskText: 'PRIVATE follow-up' }])
+    run.followUps[0].taskText = 'mutated'
     assert.equal(run.taskText, prompt)
     assert.equal(run.taskText.length, 20000)
     assert.equal(run.taskTextTruncated, undefined)
@@ -143,6 +146,46 @@ function client(lang) {
   }
   return { ...app, mount, t, state: states.current }
 }
+
+test('each started turn has an independent prompt outside the collapsed reply', () => {
+  for (const lang of ['zh', 'en']) for (const surface of ['sidebar', 'panel']) {
+    const app = client(lang)
+    const run = { ...app.state.runs[0], status: 'done', title: 'Original', taskText: 'Original',
+      control: { turnCount: 2 }, steps: [], followUps: [{ turn: 2, taskText: '**Again**' }] }
+    const render = app.mount(app.RunCard, { run, surface })
+    const boxes = () => find(render(), node => node.props.className === 'agm-title')
+    const toggle = box => byClass(box, 'agm-expand-btn')
+    const [one, two] = boxes()
+    assert.equal(byClass(byClass(render(), 'agm-body'), 'agm-title'), undefined)
+    assert.match(textOf(one), lang === 'zh' ? /第 1 轮提示词Original/ : /Turn 1 promptOriginal/)
+    assert.match(textOf(two), lang === 'zh' ? /第 2 轮提示词/ : /Turn 2 prompt/)
+    assert.notEqual(toggle(one).props['aria-controls'], toggle(two).props['aria-controls'])
+    toggle(two).props.onClick()
+    run.control.turnCount++
+    run.followUps.push({ turn: 3, taskText: '**Again**' })
+    assert.deepEqual(boxes().map(box => toggle(box).props['aria-expanded']), [false, true, false])
+    assert.equal(textOf(byClass(boxes()[1], 'agm-title-text')), 'Again')
+  }
+})
+
+test('historical user previews skip AGENTS instructions and preserve turn order', () => {
+  const app = client('zh')
+  const run = { ...app.state.runs[0], title: 'Second', taskText: 'Second', control: { turnCount: 2 },
+    steps: ['# AGENTS.md instructions for C:/repo <INSTRUCTIONS>hidden</INSTRUCTIONS>', 'First', 'Second']
+      .map(text => ({ kind: 'user', text })) }
+  const render = app.mount(app.RunCard, { run, surface: 'sidebar' })
+  const previews = () => find(render(), node => node.props.className === 'agm-title-text').map(textOf)
+  assert.deepEqual(previews(), ['First', 'Second'])
+  run.title = run.taskText = run.steps[0].text
+  run.followUps = [{ turn: 2, taskText: 'Second' }]
+  run.steps = run.steps.slice(0, 2)
+  assert.deepEqual(previews(), ['First', 'Second'])
+  delete run.followUps
+  run.steps.push({ kind: 'user', text: 'Second' })
+  run.title = run.taskText = 'First'
+  run.steps = run.steps.slice(-1)
+  assert.deepEqual(previews(), ['First', 'Second'])
+})
 
 test('sidebar and panel expose multiline tasks with accessible localized toggles, including truncation and history', () => {
   for (const lang of ['zh', 'en']) for (const surface of ['sidebar', 'panel']) {

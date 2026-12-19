@@ -7,6 +7,7 @@
   "sidebar.elapsed": "Elapsed {duration}",
   "sidebar.noSummary": "No final answer available",
   "sidebar.expandTask": "Expand task",
+  "conversations.turnPrompt": "Turn {count} prompt",
   "conversations.expandFullTask": "Expand full task ({lines} lines)",
   "conversations.expandOneLine": "Expand full task (1 line)",
   "conversations.expandPartialTask": "Expand task (truncated)",

@@ -63,6 +63,7 @@ window.__ModuleLoader__.load({
       'sidebar.elapsed': '已用 {duration}',
       'sidebar.noSummary': '没有可用的最终回答',
       'sidebar.expandTask': '展开任务',
+      'conversations.turnPrompt': '第 {count} 轮提示词',
       'conversations.expandFullTask': '展开完整派单内容（共 {lines} 行）',
       'conversations.expandOneLine': '展开完整派单内容（共 1 行）',
       'conversations.expandPartialTask': '展开派单内容（已截断）',
@@ -285,6 +286,7 @@ window.__ModuleLoader__.load({
       'sidebar.elapsed': 'Elapsed {duration}',
       'sidebar.noSummary': 'No final answer available',
       'sidebar.expandTask': 'Expand task',
+      'conversations.turnPrompt': 'Turn {count} prompt',
       'conversations.expandFullTask': 'Expand full task ({lines} lines)',
       'conversations.expandOneLine': 'Expand full task (1 line)',
       'conversations.expandPartialTask': 'Expand task (truncated)',
@@ -578,6 +580,8 @@ window.__ModuleLoader__.load({
 .agm-summary .agm-label { font-size: 10.5px; font-weight: 600; letter-spacing: 0.02em; color: var(--dsw-alias-label-tertiary); }
 .agm-summary[data-tone='warn'] .agm-label { color: var(--dsw-alias-state-warn-label, var(--dsw-alias-state-warn-primary, var(--dsw-alias-label-tertiary))); }
 .agm-summary-text { color: var(--dsw-alias-label-primary); font-size: 11.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 200px; overflow-y: auto; scrollbar-width: thin; }
+.agm-card .agm-title[data-turn] { border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--agm-radius-md); padding: 6px 8px; }
+.agm-title[data-turn] { flex-direction: column; align-items: stretch; }
 .agm-title { display: flex; align-items: flex-start; gap: 5px; color: var(--dsw-alias-label-primary); font-size: 12px; font-weight: 500; line-height: 1.45; min-width: 0; overflow-wrap: anywhere; }
 .agm-title-main { flex: 1 1 auto; min-width: 0; display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 6px; }
 .agm-title-text { min-width: 0; overflow-wrap: anywhere; }
@@ -1860,6 +1864,36 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
         expanded && !hasContent ? h('div', { className: 'agm-note', 'data-kind': 'muted', key: 'empty' }, status === 'running' ? t('details.waiting') : t('details.empty')) : null,
       ])
     }
+    function turnPrompts(run, count) {
+      const first = { turn: 1, title: run.title, taskText: run.taskText, taskTextTruncated: run.taskTextTruncated }
+      if (count <= 1) return [first]
+      const followUps = Array.isArray(run.followUps) ? run.followUps : []
+      const original = cleanPromptText(first.taskText || first.title)
+      const missingFirst = !original.display || original.boilerplateOnly
+      if (!missingFirst && followUps.length === count - 1) return [first, ...followUps]
+
+      // After reload only a trailing window of flattened log previews may survive.
+      const users = (run.steps || []).filter(step => step?.kind === 'user' && step.text?.trim())
+        .map(step => cleanPromptText(step.text)).filter(info => !info.boilerplateOnly)
+      const turns = new Map()
+      if (!missingFirst) turns.set(1, first)
+      if (users.length && users.length <= count) {
+        const loggedFirst = users[0].display
+        const matchesFirst = original.display.startsWith(loggedFirst.replace(/…$/, ''))
+        const beforeFollowUps = followUps.length && users.length === followUps[0].turn - 1
+        const offset = matchesFirst || beforeFollowUps ? 0 : count - users.length
+        if (!offset && (missingFirst || !matchesFirst)) turns.set(1, { turn: 1, title: loggedFirst })
+        users.forEach(({ display }, index) => {
+          const turn = offset + index + 1
+          if (turn > 1) {
+            turns.set(turn, { turn, title: display })
+          }
+        })
+      }
+      for (const item of followUps) turns.set(item.turn, item)
+      return [...turns.values()].sort((a, b) => a.turn - b.turn)
+    }
+
     function taskToggleLabel(t, text, expanded, truncated) {
       if (expanded) return t('sidebar.collapseTask')
       if (!text) return t('sidebar.expandTask')
@@ -2080,7 +2114,7 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
       const [stopping, setStopping] = React.useState(false)
       const [stopRequested, setStopRequested] = React.useState(false)
       const [stopFailure, setStopFailure] = React.useState(null)
-      const [titleExpanded, setTitleExpanded] = React.useState(false)
+      const [expandedTasks, setExpandedTasks] = React.useState({})
       const [deliveredMap, setDeliveredMap] = React.useState({})
       const seenPendingRef = React.useRef({})
       const [detailsOpen, setDetailsOpen] = React.useState(false)
@@ -2285,22 +2319,6 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
       const summaryWarn = hasWarningTone(runSummary)
       const errorText = runErrorText(t, run)
       const last = run.lastStep
-      const rawTitle = typeof run.title === 'string' ? run.title.trim() : ''
-      let titleInfo = sidebar ? { display: rawTitle } : cleanPromptText(rawTitle)
-      const taskText = typeof run.taskText === 'string' && run.taskText.trim() ? run.taskText : ''
-      if (!sidebar && !taskText && titleInfo.boilerplateOnly && steps.length) {
-        const realUserStep = steps.find(step => step && step.kind === 'user' && step.text && !cleanPromptText(step.text).boilerplateOnly)
-        if (realUserStep) {
-          const recovered = cleanPromptText(realUserStep.text)
-          titleInfo = { display: recovered.display, raw: rawTitle, tag: '', hadBoilerplate: true, boilerplateOnly: false }
-        }
-      }
-      // Legacy unbounded titles can still be unclamped. A stored 110-character title is only a preview.
-      const titleExpandable = Boolean(taskText || (!run.control?.recovered && rawTitle.length > 110))
-      const titleMarkdown = titleExpanded && Boolean(taskText)
-      const titleDisplay = titleExpanded && titleExpandable ? (taskText || rawTitle)
-        : (titleInfo.display || taskText.slice(0, 110) || t('untitled'))
-      const taskLabel = titleExpandable && taskToggleLabel(t, taskText, titleExpanded, run.taskTextTruncated)
       const hasTokens = (tokens.input || 0) + (tokens.cacheRead || 0) + (tokens.output || 0) + (tokens.total || 0) > 0
       const updatedTime = clock(run.updatedAt, true)
       const shortTime = clock(run.updatedAt, false)
@@ -2496,29 +2514,54 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
         h('div', { className: 'agm-label', key: 'label' }, t('summary')),
         h('div', { className: 'agm-summary-text', key: 'text' }, isOpen ? renderMarkdown(runSummary) : runSummary),
       ]) : null
-      const title = h('div', {
-        className: 'agm-title',
-        'data-task': taskText ? 'true' : undefined,
-        'data-clamped': titleExpandable && !titleExpanded ? 'true' : undefined,
-        'data-boilerplate': titleInfo.boilerplateOnly && !titleExpanded ? 'true' : undefined,
-        title: !sidebar && titleExpandable && !titleExpanded ? rawTitle : undefined,
-        key: 'title',
-      }, [
-        h('span', { className: 'agm-title-main', key: 'main' }, [
-          titleInfo.tag && !titleExpanded ? h('span', { className: 'agm-prompt-tag', key: 'tag' }, titleInfo.tag) : null,
-          h(titleMarkdown ? 'div' : 'span', { className: 'agm-title-text', id: bodyId + '-task', key: 'text' },
-            titleMarkdown ? renderMarkdown(taskText) : titleDisplay),
-        ]),
-        titleExpandable ? h('button', {
-          type: 'button',
-          className: 'agm-expand-btn',
-          'aria-expanded': titleExpanded,
-          'aria-label': taskLabel,
-          'aria-controls': bodyId + '-task',
-          onClick: () => setTitleExpanded(prev => !prev),
-          key: 'expand',
-        }, h(ChevronIcon, { size: 11 }), taskText ? taskLabel : null) : null,
-      ])
+      const multi = control.turnCount > 1
+      const titles = turnPrompts(run, control.turnCount).map(item => {
+        const turn = item.turn
+        const turnLabel = multi ? t('conversations.turnPrompt', { count: turn }) : ''
+        const taskId = bodyId + '-task' + (multi ? '-' + turn : '')
+        const titleExpanded = Boolean(expandedTasks[turn])
+        const rawTitle = typeof item.title === 'string' ? item.title.trim() : ''
+        let titleInfo = sidebar && !multi ? { display: rawTitle } : cleanPromptText(rawTitle)
+        const taskText = typeof item.taskText === 'string' && item.taskText.trim() ? item.taskText : ''
+        if (!multi && !sidebar && !taskText && titleInfo.boilerplateOnly && steps.length) {
+          const realUserStep = steps.find(step => step && step.kind === 'user' && step.text && !cleanPromptText(step.text).boilerplateOnly)
+          if (realUserStep) {
+            const recovered = cleanPromptText(realUserStep.text)
+            titleInfo = { display: recovered.display, raw: rawTitle, tag: '', hadBoilerplate: true, boilerplateOnly: false }
+          }
+        }
+        // Legacy unbounded titles can still be unclamped. A stored 110-character title is only a preview.
+        const titleExpandable = Boolean(taskText || ((multi || !run.control?.recovered) && rawTitle.length > 110))
+        const titleMarkdown = titleExpanded && Boolean(taskText)
+        const titleDisplay = titleExpanded && titleExpandable ? (taskText || rawTitle)
+          : (titleInfo.display || taskText.slice(0, 110) || t('untitled'))
+        const taskLabel = titleExpandable && taskToggleLabel(t, taskText, titleExpanded, item.taskTextTruncated)
+        return h('div', {
+          className: 'agm-title',
+          'data-task': taskText ? 'true' : undefined,
+          'data-clamped': titleExpandable && !titleExpanded ? 'true' : undefined,
+          'data-boilerplate': titleInfo.boilerplateOnly && !titleExpanded ? 'true' : undefined,
+          title: !sidebar && titleExpandable && !titleExpanded ? rawTitle : undefined,
+          key: 'title-' + turn,
+          'data-turn': multi ? turn : undefined,
+        }, [
+          multi ? h('span', { className: 'agm-label', key: 'turn' }, turnLabel) : null,
+          h('span', { className: 'agm-title-main', key: 'main' }, [
+            titleInfo.tag && !titleExpanded ? h('span', { className: 'agm-prompt-tag', key: 'tag' }, titleInfo.tag) : null,
+            h(titleMarkdown ? 'div' : 'span', { className: 'agm-title-text', id: taskId, key: 'text' },
+              titleMarkdown ? renderMarkdown(taskText) : titleDisplay),
+          ]),
+          titleExpandable ? h('button', {
+            type: 'button',
+            className: 'agm-expand-btn',
+            'aria-expanded': titleExpanded,
+            'aria-label': multi ? turnLabel + ' · ' + taskLabel : taskLabel,
+            'aria-controls': taskId,
+            onClick: () => setExpandedTasks(prev => ({ ...prev, [turn]: !prev[turn] })),
+            key: 'expand',
+          }, h(ChevronIcon, { size: 11 }), taskText ? taskLabel : null) : null,
+        ])
+      })
       const interaction = requests.length ? h(InteractionPanel, {
         key: 'interactions',
         requests,
@@ -2617,7 +2660,7 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
         const missingAnswer = status === 'done' && !runSummary
           ? h('div', { className: 'agm-note', key: 'missing' }, t('sidebar.noSummary')) : null
         return h('li', { ...cardProps, className: 'agm-turn' }, [
-          title,
+          ...titles,
           header,
           h('div', { className: 'agm-reply', key: 'reply' }, [
             warningList,
@@ -2643,9 +2686,10 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
           controls,
           preview,
         ]) : null,
+        ...(multi ? titles : []),
         warningList,
         h('div', { className: 'agm-body', key: 'body', id: bodyId, hidden: !isOpen }, [
-          answer, title, ...(interaction ? [interaction] : []), lastLine, metrics, details, runError, stepList,
+          answer, ...(!multi ? titles : []), ...(interaction ? [interaction] : []), lastLine, metrics, details, runError, stepList,
         ]),
       ])
     }
