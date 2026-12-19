@@ -41,7 +41,10 @@ function loadClient(fetch) {
     window: { __ModuleLoader__: { load: mod => mod.factory(() => React) } },
   })
   vm.runInContext(source.replace(/    return \{\r?\n      inject:/, `
-    globalThis.client = { ConversationWorkspace, ConversationList, ConversationRuns, RunCard, CSS, zh, en }
+    globalThis.client = {
+      ConversationWorkspace, ConversationList, ConversationRuns, RunCard, CSS, zh, en,
+      contextUsageInfo, contextUsageText, contextUsageNode, pickContextRun, conversationContextNode,
+    }
     return {
       inject:`), ctx)
   const client = ctx.client
@@ -79,13 +82,32 @@ test('conversation navigation groups ledger entries, searches titles and folders
     const calls = []
     const app = loadClient(async (url, init) => {
       calls.push({ url, signal: init.signal })
-      return reply(url.includes('/conversations') ? list : states.history)
+      if (url.includes('/conversations')) return reply(list)
+      return reply(url.includes('sessionId=current') ? states.current : states.history)
     })
     const t = translate(app[lang])
     const workspace = app.mount(app.ConversationWorkspace, { monitorSessionId: 'current', t })
     workspace.render()
     await flush()
     let tree = workspace.render()
+    const currentContext = byClass(tree, 'agm-conversation-context')
+    assert.equal(currentContext.length, 1)
+    assert.equal(nodeText(currentContext[0]), t('context.known', {
+      used: (12400).toLocaleString(), window: (128000).toLocaleString(), percent: 9.7,
+    }))
+    const ordered = []
+    const walk = node => {
+      if (Array.isArray(node)) return node.forEach(walk)
+      if (!node || typeof node !== 'object' || !node.type) return
+      ordered.push(node)
+      walk(node.children)
+    }
+    walk(tree)
+    const headerAt = ordered.findIndex(node => node.props?.className === 'agm-conversation-header')
+    const contextAt = ordered.findIndex(node => node.props?.className === 'agm-conversation-context')
+    const defaultsAt = ordered.findIndex(node => typeof node.type === 'function' && node.type.name === 'DefaultsForm')
+    assert.ok(headerAt >= 0 && headerAt < contextAt && contextAt < defaultsAt, 'top context sits after the header and before DefaultsForm')
+    assert.equal(byClass(byClass(tree, 'agm-conversation-scroll')[0], 'agm-conversation-context').length, 0, 'top context stays outside the scrolling content')
     const listNode = find(tree, node => node.type === app.ConversationList)[0]
     const sidebarList = app.mount(app.ConversationList, listNode.props)
     let sidebar = sidebarList.render()
@@ -128,20 +150,115 @@ test('conversation navigation groups ledger entries, searches titles and folders
     assert.equal(byClass(tree, 'agm-conversation-layout')[0].props['data-view'], 'content')
     assert.equal(content().props.key, 'history', 'selection mounts a separate subtree for the cards and their details')
     assert.equal(find(tree, node => node.type.name === 'DefaultsForm')[0].props.monitorSessionId, 'current')
-    const history = app.mount(app.ConversationRuns, content().props)
-    assert.equal(byClass(history.render(), 'agm-loading-row').length, 1)
+    assert.equal(byClass(tree, 'agm-conversation-context').length, 0, 'switching sessions clears the previous home context')
     await flush()
+    tree = workspace.render()
+    const history = app.mount(app.ConversationRuns, content().props)
     const cards = find(history.render(), node => node.type === app.RunCard)
     assert.equal(cards.length, 1)
     assert.equal(cards[0].props.monitorSessionId, 'history')
     assert.deepEqual(calls.map(({ url }) => url), [
-      '/antigravity-monitor/conversations?sessionId=current', '/antigravity-monitor/state?sessionId=history',
+      '/antigravity-monitor/conversations?sessionId=current',
+      '/antigravity-monitor/state?sessionId=current',
+      '/antigravity-monitor/state?sessionId=history',
     ])
     assert.equal([...app.scheduled.values()].some(({ delay }) => delay === 2000), true)
     history.unmount()
     workspace.unmount()
     assert.equal(app.scheduled.size, 0)
   }
+})
+
+test('top context picks the newest running context, else the first valid context, and hides without valid data', () => {
+  const app = loadClient(async () => reply({}))
+  const t = translate(app.zh)
+  const run = (key, status, context, updatedAt = 0) => ({ key, status, context, updatedAt })
+  const valid = { used: 1000, window: 10000, percent: 10 }
+  assert.equal(app.pickContextRun([]), null)
+  assert.equal(app.pickContextRun([run('none', 'done', null)]), null)
+  assert.equal(app.pickContextRun([run('bad', 'done', { used: -1, window: 100 })]), null)
+  const first = run('first', 'done', valid, 30)
+  const second = run('second', 'done', { used: 2000, window: 10000, percent: 20 }, 20)
+  assert.equal(app.pickContextRun([first, second]), first, 'first valid context in run order wins when nothing is running')
+  const runningOld = run('running-old', 'running', { used: 3000, window: 10000, percent: 30 }, 10)
+  const runningNew = run('running-new', 'running', { used: 4000, window: 10000, percent: 40 }, 50)
+  assert.equal(app.pickContextRun([first, runningOld, runningNew]), runningNew, 'newest running run with valid context wins')
+  assert.equal(app.pickContextRun([first, run('running-bad', 'running', { used: null }, 99)]), first,
+    'invalid running context falls back to the first valid context')
+  const noWindow = run('no-window', 'done', { used: 20, window: null, percent: null }, 1)
+  assert.equal(app.pickContextRun([run('bad-number', 'done', { used: Number.NaN }), noWindow]), noWindow)
+  const node = app.conversationContextNode([first], t)
+  assert.equal(node.props.className, 'agm-conversation-context')
+  assert.equal(node.props.role, 'group')
+  assert.match(node.props['aria-label'], /10%/)
+  assert.equal(nodeText(byClass(node, 'agm-context')[0]), t('context.known', {
+    used: (1000).toLocaleString(), window: (10000).toLocaleString(), percent: 10,
+  }))
+  assert.equal(byClass(node, 'agm-context-fill')[0].props.style.width, '10%')
+  assert.equal(app.conversationContextNode([run('none', 'done', null)], t), null)
+  const noWindowNode = app.conversationContextNode([noWindow], t)
+  assert.equal(nodeText(byClass(noWindowNode, 'agm-context')[0]), t('context.noWindow', { used: (20).toLocaleString() }))
+  const high = app.conversationContextNode([run('high', 'done', { used: 90, window: 100, percent: 90 }, 1)], t)
+  assert.equal(byClass(high, 'agm-context-fill')[0].props['data-level'], 'high')
+  assert.equal(app.contextUsageInfo({ used: 70, window: 100, percent: 70 }).level, 'warn')
+})
+
+test('workspace top context follows the selected session state, shows a loading gap, and updates after refresh', async () => {
+  const { list, states } = conversationFixture('en')
+  states.history.runs[0].context = { used: 50000, window: 100000, percent: 50 }
+  states.current.runs[0].context = { used: 12400, window: 128000, percent: 9.7 }
+  const app = loadClient(async url => {
+    if (url.includes('/conversations')) return reply(list)
+    return reply(url.includes('sessionId=history') ? states.history : states.current)
+  })
+  const t = translate(app.en)
+  const workspace = app.mount(app.ConversationWorkspace, { monitorSessionId: 'current', t })
+  workspace.render()
+  await flush()
+  let tree = workspace.render()
+  const topText = tree => nodeText(byClass(tree, 'agm-conversation-context')[0] || '')
+  assert.match(topText(tree), /9\.7%/)
+  find(tree, node => node.type === app.ConversationList)[0].props.onSelect('history')
+  tree = workspace.render()
+  assert.equal(byClass(tree, 'agm-conversation-context').length, 0, 'leaving the session hides its context immediately')
+  await flush()
+  tree = workspace.render()
+  assert.match(topText(tree), /50%/)
+  find(tree, node => node.type === app.ConversationList)[0].props.onSelect('current')
+  tree = workspace.render()
+  assert.equal(byClass(tree, 'agm-conversation-context').length, 0)
+  await flush()
+  tree = workspace.render()
+  assert.match(topText(tree), /9\.7%/)
+  states.current.runs[0].context = { used: 115200, window: 128000, percent: 90 }
+  for (const entry of [...app.scheduled.values()]) entry.fn()
+  await flush()
+  tree = workspace.render()
+  assert.match(topText(tree), /90%/)
+  assert.equal(byClass(tree, 'agm-context-fill')[0].props['data-level'], 'high')
+  workspace.unmount()
+})
+
+test('sidebar RunCards drop the bottom context block while panel RunCards keep their context usage', () => {
+  const app = loadClient(async () => reply({}))
+  const t = translate(app.zh)
+  const run = {
+    key: 'launch:ctx', harness: 'codex', shortId: 'ctx', status: 'done', title: 'Task', steps: [],
+    tokens: { input: 10, cacheRead: 0, output: 5, total: 15 }, context: { used: 6005, window: 380000, percent: 2 },
+  }
+  const sidebar = app.mount(app.RunCard, { run, t, monitorSessionId: 's', surface: 'sidebar' })
+  const sidebarTree = sidebar.render()
+  assert.equal(byClass(sidebarTree, 'agm-context').length, 0)
+  assert.equal(byClass(sidebarTree, 'agm-stats-grid').length, 1)
+  assert.equal(byClass(sidebarTree, 'agm-context-fill').length, 0)
+  sidebar.unmount()
+  const panel = app.mount(app.RunCard, { run, t, monitorSessionId: 's' })
+  const panelTree = panel.render()
+  assert.equal(byClass(panelTree, 'agm-context').length, 1)
+  assert.equal(nodeText(byClass(panelTree, 'agm-context')[0]), t('context.known', {
+    used: (6005).toLocaleString(), window: (380000).toLocaleString(), percent: 2,
+  }))
+  panel.unmount()
 })
 
 test('current log-only fallback survives switching and a discarded state response cannot publish stale data', async () => {
@@ -158,27 +275,30 @@ test('current log-only fallback survives switching and a discarded state respons
   const workspace = app.mount(app.ConversationWorkspace, { monitorSessionId: 'current', t })
   const listNode = tree => find(tree, node => node.type === app.ConversationList)[0]
   const content = tree => find(tree, node => node.type === app.ConversationRuns)[0]
-  const current = app.mount(app.ConversationRuns, content(workspace.render()).props)
-  current.render()
+  workspace.render()
   await flush()
-  current.render()
   let tree = workspace.render()
+  const current = app.mount(app.ConversationRuns, content(tree).props)
+  current.render()
+  tree = workspace.render()
   const [fallback] = listNode(tree).props.conversations
   assert.equal(fallback.sessionId, 'current')
   assert.equal(fallback.isCurrent, true)
   assert.equal(fallback.title, states.current.runs[0].title)
   listNode(tree).props.onSelect('history')
   current.unmount()
-  const history = app.mount(app.ConversationRuns, content(workspace.render()).props)
-  history.render()
   tree = workspace.render()
+  const historySignal = calls.at(-1).signal
+  const history = app.mount(app.ConversationRuns, content(tree).props)
+  history.render()
   listNode(tree).props.onSelect('current')
   history.unmount()
-  assert.ok(calls.at(-1).signal.aborted)
+  tree = workspace.render()
+  assert.ok(historySignal.aborted)
   finish(reply(states.history))
   await flush()
   assert.equal(content(workspace.render()).props.sessionId, 'current')
-  assert.equal(app.scheduled.size, 1, 'the stale state request did not restart its timer')
+  assert.equal(app.scheduled.size, 2, 'the stale state request did not restart its timer')
   workspace.unmount()
 })
 
@@ -210,9 +330,10 @@ test('selected session owns details, stop and answers, and leaving clears an ope
   const content = () => find(tree, node => node.type === app.ConversationRuns)[0]
   nav().props.onSelect('history')
   tree = workspace.render()
+  await flush()
+  tree = workspace.render()
   const history = app.mount(content().type, content().props)
   history.render()
-  await flush()
   const [cardNode] = find(history.render(), node => node.type === app.RunCard)
   const card = app.mount(app.RunCard, cardNode.props)
   let turn = card.render()
@@ -243,9 +364,10 @@ test('selected session owns details, stop and answers, and leaving clears an ope
   finishDetails(reply({ revision: 1, items: [] }))
   tree = workspace.render()
   assert.equal(content().props.key, 'current')
+  await flush()
+  tree = workspace.render()
   const current = app.mount(content().type, content().props)
   current.render()
-  await flush()
   const [newCard] = find(current.render(), node => node.type === app.RunCard)
   const remounted = app.mount(newCard.type, newCard.props)
   assert.equal(byClass(remounted.render(), 'agm-details-toggle')[0].props['aria-expanded'], false)
@@ -281,11 +403,13 @@ test('Chromium keeps the sidebar workspace inside the DSH height chain across co
     const app = loadClient(async url => reply(url.includes('/conversations') ? list : state))
     const t = translate(app[lang])
     const workspace = app.mount(app.ConversationWorkspace, { monitorSessionId: 'current', t })
+    workspace.render()
+    await flush()
     const tree = workspace.render()
+    assert.equal(byClass(tree, 'agm-conversation-context').length, 1)
     const content = find(tree, node => node.type === app.ConversationRuns)[0]
     const runs = app.mount(app.ConversationRuns, content.props)
     runs.render()
-    await flush()
     const instances = []
     templates[lang] = conversationHostMarkup(t('section.title'), staticMarkup(workspace.render(), node => {
       if (node.type === app.ConversationRuns) return runs.render()
@@ -314,6 +438,7 @@ test('Chromium keeps the sidebar workspace inside the DSH height chain across co
       const main = grid.querySelector('.agm-conversation-main');
       const pane = main.querySelector('.agm-conversation-pane');
       const back = main.querySelector('.agm-conversation-back');
+      const context = main.querySelector('.agm-conversation-context');
       for (const width of [280, 300, 313, 360, 420, 600, 900]) for (const view of ['list', 'content']) {
         panel.style.width = width + 'px';
         grid.dataset.view = view;
@@ -330,9 +455,11 @@ test('Chromium keeps the sidebar workspace inside the DSH height chain across co
           lang, theme, width, view, nav: visible(nav), main: visible(main), back: visible(back),
           navWidth: nav.getBoundingClientRect().width, rootHeight: root.clientHeight,
           available: panel.clientHeight - 38, listTop: list.scrollTop, paneTop: pane.scrollTop,
+          context: visible(context), contextText: context ? context.textContent : '',
+          contextCount: document.querySelectorAll('.agm-context').length,
           hostTop: document.querySelector('.host-tab-host-body').scrollTop, pageTop: window.scrollY,
-          fits: [root, grid, nav, list, main, pane].every(fits)
-            && within(search, nav) && within(row, nav) && within(back, main),
+          fits: [root, grid, nav, list, main, pane, context].every(fits)
+            && within(search, nav) && within(row, nav) && within(back, main) && within(context, main),
           independent: right === pane.scrollTop,
           colors: [getComputedStyle(nav).backgroundColor, getComputedStyle(search).color],
         });
@@ -360,6 +487,9 @@ test('Chromium keeps the sidebar workspace inside the DSH height chain across co
       const label = [item.lang, item.theme, item.width, item.view].join('/')
       assert.equal(item.nav, wide || item.view === 'list', label)
       assert.equal(item.main, wide || item.view === 'content', label)
+      assert.equal(item.context, item.main, label + ' top context is visible with the content view')
+      assert.ok(item.contextText.includes('9.7%'), label + ' top context text')
+      assert.equal(item.contextCount, 1, label + ' only the top context block exists')
       assert.equal(item.back, !wide && item.view === 'content', label)
       assert.equal(item.rootHeight, item.available, label)
       if (wide) assert.equal(item.navWidth, 224, label)
