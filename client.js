@@ -64,6 +64,8 @@ window.__ModuleLoader__.load({
       'sidebar.noSummary': '没有可用的最终回答',
       'sidebar.expandTask': '展开任务',
       'conversations.turnPrompt': '第 {count} 轮提示词',
+      'conversations.turnReply': '第 {count} 轮回答',
+      'conversations.missingPrompt': '没有可用的提示词',
       'conversations.expandFullTask': '展开完整派单内容（共 {lines} 行）',
       'conversations.expandOneLine': '展开完整派单内容（共 1 行）',
       'conversations.expandPartialTask': '展开派单内容（已截断）',
@@ -287,6 +289,8 @@ window.__ModuleLoader__.load({
       'sidebar.noSummary': 'No final answer available',
       'sidebar.expandTask': 'Expand task',
       'conversations.turnPrompt': 'Turn {count} prompt',
+      'conversations.turnReply': 'Turn {count} reply',
+      'conversations.missingPrompt': 'Prompt unavailable',
       'conversations.expandFullTask': 'Expand full task ({lines} lines)',
       'conversations.expandOneLine': 'Expand full task (1 line)',
       'conversations.expandPartialTask': 'Expand task (truncated)',
@@ -580,7 +584,8 @@ window.__ModuleLoader__.load({
 .agm-summary .agm-label { font-size: 10.5px; font-weight: 600; letter-spacing: 0.02em; color: var(--dsw-alias-label-tertiary); }
 .agm-summary[data-tone='warn'] .agm-label { color: var(--dsw-alias-state-warn-label, var(--dsw-alias-state-warn-primary, var(--dsw-alias-label-tertiary))); }
 .agm-summary-text { color: var(--dsw-alias-label-primary); font-size: 11.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 200px; overflow-y: auto; scrollbar-width: thin; }
-.agm-card .agm-title[data-turn] { border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--agm-radius-md); padding: 6px 8px; }
+.agm-card .agm-title[data-turn] { align-self: flex-end; max-width: 90%; border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--agm-radius-md); padding: 6px 8px; }
+.agm-summary[data-turn] .agm-summary-text[data-clamped] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; overflow: hidden; }
 .agm-title[data-turn] { flex-direction: column; align-items: stretch; }
 .agm-title { display: flex; align-items: flex-start; gap: 5px; color: var(--dsw-alias-label-primary); font-size: 12px; font-weight: 500; line-height: 1.45; min-width: 0; overflow-wrap: anywhere; }
 .agm-title-main { flex: 1 1 auto; min-width: 0; display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 6px; }
@@ -818,6 +823,7 @@ window.__ModuleLoader__.load({
 .agm-reply { display: flex; flex-direction: column; gap: 8px; min-width: 0; margin-inline-end: 3%; padding: 10px; border: 1px solid color-mix(in srgb, var(--agm-reply-accent) 24%, var(--dsw-alias-border-l1)); border-radius: 4px 13px 13px 13px; background: color-mix(in srgb, var(--agm-reply-accent) 3%, var(--dsw-alias-bg-layer-1)); }
 .agm-turn[data-status='running'] .agm-reply, .agm-turn[data-awaiting] .agm-reply { border-color: color-mix(in srgb, var(--agm-reply-accent) 50%, var(--dsw-alias-border-l1)); }
 .agm-turn[data-status='done'] .agm-reply { background: var(--dsw-alias-bg-layer-1); }
+.agm-turn .agm-reply[data-history] { --agm-reply-accent: var(--agm-accent); margin-bottom: 8px; }
 .agm-turn .agm-body { gap: 9px; padding: 0; border: 0; }
 .agm-turn .agm-summary, .agm-turn .agm-head-summary { padding: 0; border: 0; background: none; }
 .agm-turn .agm-summary[data-tone='warn'] { border-inline-start: 2px solid var(--dsw-alias-state-warn-primary, var(--agm-reply-accent)); padding-inline-start: 8px; }
@@ -1864,33 +1870,54 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
         expanded && !hasContent ? h('div', { className: 'agm-note', 'data-kind': 'muted', key: 'empty' }, status === 'running' ? t('details.waiting') : t('details.empty')) : null,
       ])
     }
-    function turnPrompts(run, count) {
+    function conversationTurns(run, count) {
       const first = { turn: 1, title: run.title, taskText: run.taskText, taskTextTruncated: run.taskTextTruncated }
       if (count <= 1) return [first]
       const followUps = Array.isArray(run.followUps) ? run.followUps : []
       const original = cleanPromptText(first.taskText || first.title)
       const missingFirst = !original.display || original.boilerplateOnly
-      if (!missingFirst && followUps.length === count - 1) return [first, ...followUps]
-
-      // After reload only a trailing window of flattened log previews may survive.
-      const users = (run.steps || []).filter(step => step?.kind === 'user' && step.text?.trim())
-        .map(step => cleanPromptText(step.text)).filter(info => !info.boilerplateOnly)
+      // Only the last assistant message between user prompts is the reply.
+      // Tool calls, progress updates and injected instructions stay in the step log.
+      const logged = []
+      for (const step of run.steps || []) {
+        if (typeof step?.text !== 'string' || !step.text.trim()) continue
+        if (step.kind === 'user') {
+          const info = cleanPromptText(step.text)
+          if (!info.boilerplateOnly) logged.push({ title: info.display })
+        } else if (step.kind === 'assistant' && !step.tools?.length && logged.length) {
+          logged.at(-1).reply = step.text.trim()
+        }
+      }
       const turns = new Map()
       if (!missingFirst) turns.set(1, first)
-      if (users.length && users.length <= count) {
-        const loggedFirst = users[0].display
-        const matchesFirst = original.display.startsWith(loggedFirst.replace(/…$/, ''))
-        const beforeFollowUps = followUps.length && users.length === followUps[0].turn - 1
-        const offset = matchesFirst || beforeFollowUps ? 0 : count - users.length
-        if (!offset && (missingFirst || !matchesFirst)) turns.set(1, { turn: 1, title: loggedFirst })
-        users.forEach(({ display }, index) => {
+      for (const item of followUps) turns.set(item.turn, item)
+      // A partial log can start mid-run or lag behind a just-started follow-up.
+      const matches = (text, preview) => text === preview ||
+        (preview.endsWith('…') && text.startsWith(preview.slice(0, -1))) ||
+        (text.endsWith('…') && preview.startsWith(text.slice(0, -1)))
+      if (logged.length > count && turns.size === count) {
+        // With all original prompts available, fold mid-turn injections into their turn.
+        let turn = 0
+        for (const entry of logged) {
+          const next = turns.get(turn + 1)
+          if (next && matches(cleanPromptText(next.taskText || next.title).display, entry.title)) turn++
+          if (turn) turns.set(turn, { ...turns.get(turn), logged: true, reply: entry.reply || turns.get(turn).reply })
+        }
+      } else if (logged.length && logged.length <= count) {
+        const matchesFirst = !missingFirst && matches(original.display, logged[0].title)
+        const lastPrompt = logged.length < count && followUps.findLast(item =>
+          matches(cleanPromptText(item.taskText).display, logged.at(-1).title))
+        const beforeFollowUps = followUps.length && logged.length === followUps[0].turn - 1
+        const end = lastPrompt?.turn || (matchesFirst || beforeFollowUps ? logged.length : count)
+        const offset = Math.max(0, end - logged.length)
+        logged.forEach(({ title, reply }, index) => {
           const turn = offset + index + 1
-          if (turn > 1) {
-            turns.set(turn, { turn, title: display })
-          }
+          const known = turns.get(turn)
+          const prompt = turn === 1 && !matchesFirst && !followUps.length ? null : known
+          turns.set(turn, { ...(prompt || { turn, title }), logged: true, reply })
         })
       }
-      for (const item of followUps) turns.set(item.turn, item)
+      if (!turns.has(count)) turns.set(count, { turn: count })
       return [...turns.values()].sort((a, b) => a.turn - b.turn)
     }
 
@@ -2314,11 +2341,18 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
       const modelName = run.modelFamily || run.model || ''
       const effortName = run.effort || ''
       const modelText = runModelText(t, run)
-      const summary = lastStepText(t, run)
-      const runSummary = typeof run.summary === 'string' ? run.summary.trim() : ''
+      const control = normalizeRunControl(run)
+      const multi = control.turnCount > 1
+      const turns = conversationTurns(run, control.turnCount)
+      // A resumed run may still have the previous turn's summary until the log catches up.
+      const currentTurn = turns.at(-1)
+      const awaitingLog = multi && !currentTurn.logged && turns.some(item => item.logged)
+      const last = awaitingLog ? null : run.lastStep
+      const summary = last ? lastStepText(t, run) : ''
+      let runSummary = typeof run.summary === 'string' ? run.summary.trim() : ''
+      if (multi) runSummary = status === 'done' ? runSummary || currentTurn.reply || '' : ''
       const summaryWarn = hasWarningTone(runSummary)
       const errorText = runErrorText(t, run)
-      const last = run.lastStep
       const hasTokens = (tokens.input || 0) + (tokens.cacheRead || 0) + (tokens.output || 0) + (tokens.total || 0) > 0
       const updatedTime = clock(run.updatedAt, true)
       const shortTime = clock(run.updatedAt, false)
@@ -2336,7 +2370,6 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
       const warningList = warningItems.some(Boolean)
         ? h('div', { className: 'agm-warnings', key: 'warnings', role: 'status' }, warningItems)
         : null
-      const control = normalizeRunControl(run)
       const displayShortId = control.nativeShortId || run.shortId || ''
       const firstPending = pendingRequests[0] || null
       let pendingApprovals = 0
@@ -2449,14 +2482,15 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
       ]) : null
       const shortId = displayShortId ? h('span', { className: 'agm-id', key: 'id' }, displayShortId) : null
       const controls = controlBadges.length > 0 ? h('div', { className: 'agm-control-strip', key: 'control' }, controlBadges) : null
-      const recentThought = sidebar && status === 'running' && !last?.text && last?.kind !== 'user'
+      const recentThought = sidebar && status === 'running' && !awaitingLog && !last?.text && last?.kind !== 'user'
         ? steps.findLast(step => step.think && step.kind !== 'user' && step.kind !== 'system')?.think : ''
       let latest = summary
       if (sidebar && last) {
         if (last.kind === 'user') latest = ''
         else if (last.text && (last.kind === 'assistant' || last.kind === 'thinking') && !last.tools?.length) latest = last.text
       }
-      const previewText = runSummary || recentThought || latest
+      const shownInDialogue = multi && (last?.kind === 'user' || (runSummary && last?.kind === 'assistant'))
+      const previewText = multi && (runSummary || shownInDialogue) ? '' : runSummary || recentThought || latest
       const preview = !isOpen && (firstPending || previewText)
         ? h('span', {
           className: 'agm-head-summary',
@@ -2510,12 +2544,29 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
           stopFailure ? h('span', { className: 'agm-error', key: 'failure', role: 'alert' }, cancelErrorText(t, stopFailure)) : null,
         ]) : null,
       ])
-      const answer = runSummary ? h('div', { className: 'agm-summary', 'data-tone': summaryWarn ? 'warn' : undefined, key: 'summary' }, [
+      const answer = !multi && runSummary ? h('div', { className: 'agm-summary', 'data-tone': summaryWarn ? 'warn' : undefined, key: 'summary' }, [
         h('div', { className: 'agm-label', key: 'label' }, t('summary')),
         h('div', { className: 'agm-summary-text', key: 'text' }, isOpen ? renderMarkdown(runSummary) : runSummary),
       ]) : null
-      const multi = control.turnCount > 1
-      const titles = turnPrompts(run, control.turnCount).map(item => {
+      function turnReply(item) {
+        const current = item.turn === control.turnCount
+        const text = current ? runSummary : item.reply
+        if (!text && current && status !== 'done') return null
+        const label = t('conversations.turnReply', { count: item.turn })
+        const content = h('div', {
+          className: 'agm-summary', key: 'reply-' + item.turn, 'data-turn': item.turn,
+          'data-tone': hasWarningTone(text) ? 'warn' : undefined,
+        }, [
+          h('div', { className: 'agm-label', key: 'label' }, sidebar && current ? label : harnessName(run.harness) + ' · ' + label),
+          text ? h('div', { className: 'agm-summary-text', 'data-clamped': !isOpen ? 'true' : undefined, key: 'text' },
+            isOpen ? renderMarkdown(text) : markdownPreview(text))
+            : h('div', { className: 'agm-note', key: 'missing' }, t('sidebar.noSummary')),
+        ])
+        return sidebar && !current
+          ? h('div', { className: 'agm-reply', 'data-history': 'true', key: 'history-' + item.turn }, content)
+          : content
+      }
+      function turnTitle(item) {
         const turn = item.turn
         const turnLabel = multi ? t('conversations.turnPrompt', { count: turn }) : ''
         const taskId = bodyId + '-task' + (multi ? '-' + turn : '')
@@ -2534,7 +2585,7 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
         const titleExpandable = Boolean(taskText || ((multi || !run.control?.recovered) && rawTitle.length > 110))
         const titleMarkdown = titleExpanded && Boolean(taskText)
         const titleDisplay = titleExpanded && titleExpandable ? (taskText || rawTitle)
-          : (titleInfo.display || taskText.slice(0, 110) || t('untitled'))
+          : (titleInfo.display || taskText.slice(0, 110) || t(multi ? 'conversations.missingPrompt' : 'untitled'))
         const taskLabel = titleExpandable && taskToggleLabel(t, taskText, titleExpanded, item.taskTextTruncated)
         return h('div', {
           className: 'agm-title',
@@ -2561,7 +2612,10 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
             key: 'expand',
           }, h(ChevronIcon, { size: 11 }), taskText ? taskLabel : null) : null,
         ])
-      })
+      }
+      // The sidebar's current reply owns the shared run header, controls and details.
+      const dialogue = turns.flatMap(item => multi && (!sidebar || item.turn !== control.turnCount)
+        ? [turnTitle(item), turnReply(item)] : [turnTitle(item)])
       const interaction = requests.length ? h(InteractionPanel, {
         key: 'interactions',
         requests,
@@ -2572,7 +2626,7 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
         onUserInteracted: handleUserInteracted,
         onDelivered: handleDelivered,
       }) : null
-      const lastLine = last ? h('div', { className: 'agm-line', key: 'last' }, [
+      const lastLine = last && !shownInDialogue ? h('div', { className: 'agm-line', key: 'last' }, [
         h('span', { className: 'agm-label' }, t('lastStep') + ': '),
         summary,
       ]) : null
@@ -2657,14 +2711,15 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
             narration ? h('div', { key: 'last' }, prose ? renderMarkdown(narration) : narration) : null,
             recentThought ? h('div', { key: 'think' }, renderMarkdown(recentThought)) : null,
           ]) : null
-        const missingAnswer = status === 'done' && !runSummary
+        const missingAnswer = !multi && status === 'done' && !runSummary
           ? h('div', { className: 'agm-note', key: 'missing' }, t('sidebar.noSummary')) : null
         return h('li', { ...cardProps, className: 'agm-turn' }, [
-          ...titles,
+          ...dialogue,
           header,
           h('div', { className: 'agm-reply', key: 'reply' }, [
             warningList,
             runError,
+            multi ? turnReply(currentTurn) : null,
             missingAnswer,
             preview,
             h('div', { className: 'agm-body', key: 'body', id: bodyId, hidden: !isOpen }, [
@@ -2686,10 +2741,10 @@ aside .agm-section[data-agm-surface='panel']:has(.agm-defaults-form) { overscrol
           controls,
           preview,
         ]) : null,
-        ...(multi ? titles : []),
+        ...(multi ? dialogue : []),
         warningList,
         h('div', { className: 'agm-body', key: 'body', id: bodyId, hidden: !isOpen }, [
-          answer, ...(!multi ? titles : []), ...(interaction ? [interaction] : []), lastLine, metrics, details, runError, stepList,
+          answer, ...(!multi ? dialogue : []), ...(interaction ? [interaction] : []), lastLine, metrics, details, runError, stepList,
         ]),
       ])
     }
