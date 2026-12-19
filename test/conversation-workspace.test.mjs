@@ -45,6 +45,7 @@ function loadClient(fetch) {
     globalThis.client = {
       ConversationWorkspace, ConversationList, ConversationRuns, RunCard, CSS, zh, en,
       contextUsageInfo, contextUsageText, contextUsageNode, pickContextRun, conversationContextNode,
+      conversationTokenTotals,
     }
     return {
       inject:`), ctx)
@@ -92,9 +93,10 @@ test('conversation navigation lists one entry per harness + externalId conversat
     let tree = workspace.render()
     const currentContext = byClass(tree, 'agm-conversation-context')
     assert.equal(currentContext.length, 1)
-    assert.equal(nodeText(currentContext[0]), t('context.known', {
+    assert.equal(nodeText(byClass(currentContext[0], 'agm-context')[0]), t('context.known', {
       used: (12400).toLocaleString(), window: (128000).toLocaleString(), percent: 9.7,
     }))
+    assert.equal(byClass(currentContext[0], 'agm-conversation-tokens').length, 1)
     const ordered = []
     const walk = node => {
       if (Array.isArray(node)) return node.forEach(walk)
@@ -172,7 +174,8 @@ test('conversation navigation lists one entry per harness + externalId conversat
     assert.equal(content().props.conversationId, 'antigravity:agy-thread-current')
     assert.equal(content().props.key, 'antigravity:agy-thread-current')
     assert.equal(find(tree, node => node.type.name === 'DefaultsForm')[0].props.monitorSessionId, 'current')
-    assert.equal(byClass(tree, 'agm-conversation-context').length, 0, 'switching conversations hides the previous conversation context immediately')
+    assert.equal(byClass(tree, 'agm-context').length, 0, 'switching conversations hides the previous conversation context immediately')
+    assert.equal(byClass(tree, 'agm-conversation-tokens').length, 1, 'the selected conversation token summary is visible immediately')
     const antigravity = app.mount(app.ConversationRuns, content().props)
     assert.equal(find(antigravity.render(), node => node.type === app.RunCard).length, 1)
     await flush()
@@ -254,6 +257,106 @@ test('top context picks the newest running context, else the first valid context
   const high = app.conversationContextNode([run('high', 'done', { used: 90, window: 100, percent: 90 }, 1)], t)
   assert.equal(byClass(high, 'agm-context-fill')[0].props['data-level'], 'high')
   assert.equal(app.contextUsageInfo({ used: 70, window: 100, percent: 70 }).level, 'warn')
+})
+
+test('conversationTokenTotals sums run tokens robustly and conversationContextNode shows tokens without context', () => {
+  const app = loadClient(async () => reply({}))
+  const t = translate(app.zh)
+  const totals = runs => { const value = app.conversationTokenTotals(runs); return value && { ...value } }
+  assert.equal(app.conversationTokenTotals(null), null)
+  assert.equal(app.conversationTokenTotals([]), null)
+  assert.equal(app.conversationTokenTotals([{}, { tokens: null }, { tokens: {} }]), null)
+  assert.equal(app.conversationTokenTotals([{ tokens: { input: 0, cacheRead: 0, output: 0, total: 0 } }]), null)
+  assert.deepEqual(totals([
+    { tokens: { input: 8300, cacheRead: 3900, output: 812, total: 13012 } },
+    { tokens: { input: 2600, cacheRead: 1800, output: 420, total: 4820 } },
+  ]), { input: 10900, cacheRead: 5700, output: 1232, total: 17832 })
+  assert.deepEqual(totals([{ tokens: { input: 1, cacheRead: 2, output: 3 } }]),
+    { input: 1, cacheRead: 2, output: 3, total: 6 }, 'missing total falls back to input + cacheRead + output')
+  assert.deepEqual(totals([{ tokens: { input: 1, cacheRead: 2, output: 3, total: Number.NaN } }]),
+    { input: 1, cacheRead: 2, output: 3, total: 6 }, 'non-finite total falls back')
+  assert.deepEqual(totals([
+    { tokens: { input: 4, cacheRead: 5, output: 6, total: 15 } },
+    { tokens: { input: Number.NaN, cacheRead: -2, output: 1, total: Number.POSITIVE_INFINITY } },
+    null,
+  ]), { input: 4, cacheRead: 5, output: 7, total: 16 }, 'non-finite and negative values count as zero')
+  assert.deepEqual(totals([{ tokens: { input: 99, cacheRead: 99, output: 99, total: 3 } }]),
+    { input: 99, cacheRead: 99, output: 99, total: 3 }, 'a finite total is preferred over the field sum')
+
+  const tokenRun = {
+    key: 'tokens-only', status: 'done', context: null,
+    tokens: { input: 8300, cacheRead: 3900, output: 812, total: 13012 },
+  }
+  const node = app.conversationContextNode([tokenRun], t)
+  assert.ok(node, 'a token summary exists without context data')
+  assert.equal(node.props.className, 'agm-conversation-context')
+  assert.equal(byClass(node, 'agm-context').length, 0)
+  const tokensNode = byClass(node, 'agm-conversation-tokens')[0]
+  assert.ok(tokensNode)
+  assert.deepEqual(byClass(tokensNode, 'agm-conversation-token').map(item => item.props['data-kind']),
+    ['input', 'cache', 'output', 'total'])
+  const tokenTexts = [
+    t('tokens.input', { n: (8300).toLocaleString() }),
+    t('tokens.cache', { n: (3900).toLocaleString() }),
+    t('tokens.output', { n: (812).toLocaleString() }),
+    t('tokens.total', { n: (13012).toLocaleString() }),
+  ]
+  assert.equal(nodeText(tokensNode), tokenTexts.join(''))
+  for (const text of tokenTexts) {
+    assert.ok(tokensNode.props['aria-label'].includes(text))
+    assert.ok(tokensNode.props.title.includes(text))
+    assert.ok(node.props['aria-label'].includes(text))
+  }
+  assert.equal(app.conversationContextNode([{
+    key: 'zero', status: 'done', tokens: { input: 0, cacheRead: 0, output: 0, total: 0 },
+  }], t), null, 'zero tokens do not render a summary')
+  const withContext = app.conversationContextNode([{
+    key: 'both', status: 'done', context: { used: 1000, window: 10000, percent: 10 },
+    tokens: { input: 10, cacheRead: 20, output: 30, total: 60 },
+  }], t)
+  assert.equal(byClass(withContext, 'agm-context').length, 1)
+  assert.equal(byClass(withContext, 'agm-conversation-tokens').length, 1)
+  assert.equal(withContext.props['data-context-run'], 'both')
+  assert.match(withContext.props['aria-label'], /10%/)
+  assert.ok(withContext.props['aria-label'].includes(t('tokens.total', { n: (60).toLocaleString() })))
+  const contextOnly = app.conversationContextNode([{
+    key: 'ctx-only', status: 'done', context: { used: 1000, window: 10000, percent: 10 },
+  }], t)
+  assert.equal(byClass(contextOnly, 'agm-conversation-tokens').length, 0, 'no token data does not render an empty summary')
+})
+
+test('workspace top token summary sums every run of the selected conversation and never mixes other conversations', async () => {
+  for (const lang of ['zh', 'en']) {
+    const { list, states } = conversationFixture(lang)
+    const app = loadClient(async url => reply(url.includes('/conversations') ? list : stateOf(url, states)))
+    const t = translate(app[lang])
+    const workspace = app.mount(app.ConversationWorkspace, { monitorSessionId: 'current', t })
+    workspace.render()
+    await flush()
+    let tree = workspace.render()
+    const summaryText = () => nodeText(byClass(tree, 'agm-conversation-tokens')[0] || '')
+    const summary = (input, cacheRead, output, total) => [
+      t('tokens.input', { n: input.toLocaleString() }),
+      t('tokens.cache', { n: cacheRead.toLocaleString() }),
+      t('tokens.output', { n: output.toLocaleString() }),
+      t('tokens.total', { n: total.toLocaleString() }),
+    ].join('')
+    assert.equal(summaryText(), summary(10900, 5700, 1232, 17832), 'codex conversation sums current + currentDone tokens')
+    assert.equal(summaryText().includes(t('tokens.total', { n: (22652).toLocaleString() })), false,
+      'does not add the antigravity conversation run from the same session')
+    find(tree, node => node.type === app.ConversationList)[0].props.onSelect('antigravity:agy-thread-current')
+    tree = workspace.render()
+    assert.equal(summaryText(), summary(2600, 1800, 420, 4820), 'switching conversation switches the top token summary')
+    assert.equal(summaryText().includes(t('tokens.total', { n: (17832).toLocaleString() })), false,
+      'does not keep the previous conversation total')
+    await flush()
+    tree = workspace.render()
+    assert.equal(summaryText(), summary(2600, 1800, 420, 4820))
+    find(tree, node => node.type === app.ConversationList)[0].props.onSelect('codex:codex-thread-current')
+    tree = workspace.render()
+    assert.equal(summaryText(), summary(10900, 5700, 1232, 17832))
+    workspace.unmount()
+  }
 })
 
 test('workspace top context follows the selected conversation state, shows a loading gap, and updates after refresh', async () => {
@@ -382,7 +485,8 @@ test('a log-only current session gets fallback conversations grouped by conversa
   tree = workspace.render()
   assert.equal(content(tree).props.conversationId, 'antigravity:agy-thread-current')
   assert.equal(content(tree).props.sessionId, 'current')
-  assert.equal(byClass(tree, 'agm-conversation-context').length, 0)
+  assert.equal(byClass(tree, 'agm-context').length, 0, 'switching conversations hides its context immediately')
+  assert.equal(byClass(tree, 'agm-conversation-tokens').length, 1, 'the selected conversation token summary comes from its own runs')
   bootstrap.unmount()
   workspace.unmount()
 })
@@ -528,11 +632,19 @@ test('Chromium keeps the sidebar workspace inside the DSH height chain across co
   const browser = findChromiumBrowser()
   assert.ok(browser, 'local Chromium is required for the sidebar layout regression')
   const templates = {}
+  const expectedTopTokens = {}
   for (const lang of ['zh', 'en']) {
     const { list, states } = conversationFixture(lang, 12)
     const state = { ...states.current, runs: Array(4).fill(states.current.runs).flat() }
     const app = loadClient(async url => reply(url.includes('/conversations') ? list : state))
     const t = translate(app[lang])
+    const tokenTexts = [
+      t('tokens.input', { n: (43600).toLocaleString() }),
+      t('tokens.cache', { n: (22800).toLocaleString() }),
+      t('tokens.output', { n: (4928).toLocaleString() }),
+      t('tokens.total', { n: (71328).toLocaleString() }),
+    ]
+    expectedTopTokens[lang] = { text: tokenTexts.join(''), label: tokenTexts.join(' · ') }
     const workspace = app.mount(app.ConversationWorkspace, { monitorSessionId: 'current', t })
     workspace.render()
     await flush()
@@ -554,6 +666,7 @@ test('Chromium keeps the sidebar workspace inside the DSH height chain across co
   }
   const layoutScript = `
     const templates = ${JSON.stringify(templates).replaceAll('<', '\\u003c')};
+    const expectedTopTokens = ${JSON.stringify(expectedTopTokens).replaceAll('<', '\\u003c')};
     const results = [];
     const visible = node => node.getClientRects().length > 0;
     for (const lang of ['zh', 'en']) for (const theme of ['light', 'dark']) {
@@ -570,6 +683,8 @@ test('Chromium keeps the sidebar workspace inside the DSH height chain across co
       const pane = main.querySelector('.agm-conversation-pane');
       const back = main.querySelector('.agm-conversation-back');
       const context = main.querySelector('.agm-conversation-context');
+      const tokens = main.querySelector('.agm-conversation-tokens');
+      const tokenItems = tokens ? [...tokens.querySelectorAll('.agm-conversation-token')] : [];
       for (const width of [280, 300, 313, 360, 420, 600, 900]) for (const view of ['list', 'content']) {
         panel.style.width = width + 'px';
         grid.dataset.view = view;
@@ -588,6 +703,11 @@ test('Chromium keeps the sidebar workspace inside the DSH height chain across co
           available: panel.clientHeight - 38, listTop: list.scrollTop, paneTop: pane.scrollTop,
           context: visible(context), contextText: context ? context.textContent : '',
           contextCount: document.querySelectorAll('.agm-context').length,
+          tokensVisible: visible(tokens), tokensText: tokens ? tokens.textContent : '',
+          tokensLabel: tokens ? (tokens.getAttribute('aria-label') || '') : '',
+          tokensCount: document.querySelectorAll('.agm-conversation-tokens').length,
+          tokenKinds: tokenItems.map(item => item.getAttribute('data-kind')).join(','),
+          tokensFit: !tokens || !visible(tokens) || (fits(tokens) && within(tokens, main) && tokenItems.every(item => fits(item) && within(item, tokens))),
           hostTop: document.querySelector('.host-tab-host-body').scrollTop, pageTop: window.scrollY,
           fits: [root, grid, nav, list, main, pane, context].every(fits)
             && within(search, nav) && within(row, nav) && within(back, main) && within(context, main),
@@ -621,6 +741,12 @@ test('Chromium keeps the sidebar workspace inside the DSH height chain across co
       assert.equal(item.context, item.main, label + ' top context is visible with the content view')
       assert.ok(item.contextText.includes('9.7%'), label + ' top context text')
       assert.equal(item.contextCount, 1, label + ' only the top context block exists')
+      assert.equal(item.tokensVisible, item.main, label + ' top token summary is visible with the content view')
+      assert.equal(item.tokensCount, 1, label + ' only the top token summary exists')
+      assert.equal(item.tokenKinds, 'input,cache,output,total', label + ' top token summary fields')
+      assert.equal(item.tokensText, expectedTopTokens[item.lang].text, label + ' top token summary text')
+      assert.equal(item.tokensLabel, expectedTopTokens[item.lang].label, label + ' top token summary aria label')
+      assert.ok(item.tokensFit, label + ' top token summary fits')
       assert.equal(item.back, !wide && item.view === 'content', label)
       assert.equal(item.rootHeight, item.available, label)
       if (wide) assert.equal(item.navWidth, 224, label)
